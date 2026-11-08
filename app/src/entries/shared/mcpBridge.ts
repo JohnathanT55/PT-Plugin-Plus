@@ -1,7 +1,24 @@
 import type { IAiAssistRequest, IAiAssistResponse } from "./aiAssistant.ts";
 import type { IMcpPageState } from "./mcpPageState.ts";
 export type { IMcpPageState } from "./mcpPageState.ts";
-export type TMcpPageName = "search" | "my-data" | "snapshot" | "download-history" | "collection" | "reseed" | "downloaders";
+export type TMcpPageName =
+  | "search"
+  | "my-data"
+  | "snapshot"
+  | "download-history"
+  | "collection"
+  | "reseed"
+  | "downloaders"
+  | "settings-downloader"
+  | "settings-base"
+  | "settings-site"
+  | "settings-download-paths"
+  | "settings-search-solution"
+  | "settings-backup"
+  | "about"
+  | "timeline"
+  | "statistic"
+  | "link-push";
 
 export interface IMcpBridgeConfig {
   enabled: boolean;
@@ -75,6 +92,7 @@ export type TMcpCapabilityName =
   | "ptpp.collections.list"
   | "ptpp.download_history.list"
   | "ptpp.reseed.list"
+  | "ptpp.reseed.get"
   | "ptpp.snapshots.list"
   | "ptpp.snapshots.get"
   | "ptpp.snapshots.open"
@@ -100,6 +118,7 @@ export type TMcpCapabilityName =
   | "ptpp.reseed.update"
   | "ptpp.reseed.set_base"
   | "ptpp.reseed.send"
+  | "ptpp.reseed.copy_links"
   | "ptpp.downloaders.delete"
   | "ptpp.backups.run"
   | "ptpp.backups.cancel_retry"
@@ -117,6 +136,10 @@ export type TMcpCapabilityName =
   | "ptpp.backups.restore_status"
   | "ptpp.operations.list"
   | "ptpp.operations.get"
+  | "ptpp.operations.pending"
+  | "ptpp.operations.cancel"
+  | "ptpp.ui.routes"
+  | "ptpp.ui.open"
   | "ptpp.movies.search"
   | "ptpp.movies.get"
   | "ptpp.search.plans"
@@ -180,6 +203,7 @@ export type TMcpCommandName =
   | "reseed.update"
   | "reseed.set_base"
   | "reseed.send"
+  | "reseed.copy_links"
   | "downloaders.pause"
   | "downloaders.resume"
   | "downloaders.delete"
@@ -209,6 +233,16 @@ export interface IMcpCommandRequest {
   command: TMcpCommandName;
   input?: unknown;
   source?: TMcpCommandSource;
+}
+
+/** Stable, non-reversible fingerprint used to bind reseed confirmations to the exact task members. */
+export function getReseedItemsSignature(items: readonly { site?: unknown; url?: unknown; link?: unknown; title?: unknown; size?: unknown }[]): string {
+  const payload = JSON.stringify(items.map((item) => [item.site, item.url, item.link, item.title, item.size]));
+  let hash = 2166136261;
+  for (let index = 0; index < payload.length; index += 1) {
+    hash = Math.imul(hash ^ payload.charCodeAt(index), 16777619);
+  }
+  return `${items.length}:${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 export type TMcpCapabilityKind = "query" | "action";

@@ -43,7 +43,9 @@ assert(worker.includes("createPtppCollectionGroup"), "service worker exposes fav
 assert(worker.includes("setPtppCollectionItemGroup"), "service worker exposes favorite-group assignment");
 assert(!worker.includes("com.ptd.native"), "service worker excludes the PTD-only native messaging bridge");
 assert(
-  !offscreenModule.includes("togglePtppCollection"),
+  !offscreenModule.includes("mutateCollection") &&
+    !offscreenModule.includes("reconcileCollectionState") &&
+    !offscreenModule.includes("removeCollectionItems"),
   "offscreen module does not construct the favorites repository",
 );
 assert(
@@ -294,7 +296,9 @@ assert(
   "favorites hide redundant group cards and restore the PTPP cover-title row layout",
 );
 assert(
-  collectionSource.includes("ActionTd") && collectionSource.includes("setPtppCollectionItemGroup"),
+  collectionSource.includes("ActionTd") &&
+    (collectionSource.includes('command: "collections.group_assign"') ||
+      collectionSource.includes("setPtppCollectionItemGroup")),
   "favorites support downloader actions and group assignment",
 );
 assert(
@@ -325,7 +329,8 @@ assert(
     searchActionSource.includes("request === favoriteStateRequest") &&
     searchActionSource.includes("singleFavoriteState ? 'mdi-heart' : 'mdi-heart-outline'") &&
     collectionGroupMenuSource.includes("getPtppCollectionState") &&
-    collectionGroupMenuSource.includes("createPtppCollectionGroup") &&
+    (collectionGroupMenuSource.includes("createPtppCollectionGroup") ||
+      collectionGroupMenuSource.includes('command: "collections.group_create"')) &&
     collectionGroupMenuSource.includes('role="menu"'),
   "batch favorites restore the archived PTPP group menu and refresh every row's favorite state",
 );
@@ -385,7 +390,8 @@ assert(
   backupCleanupDialogSource.includes("previewBackupCleanup") &&
     backupCleanupDialogSource.includes("includeLegacyOnce") &&
     backupCleanupDialogSource.includes("showConfirm") &&
-    backupCleanupDialogSource.includes("executeBackupCleanup") &&
+    (backupCleanupDialogSource.includes("executeBackupCleanup") ||
+      backupCleanupDialogSource.includes('command: "backups.cleanup"')) &&
     backupCleanupDialogSource.includes('item-selectable="selectable"'),
   "backup history offers a deselectable preview and a separate second confirmation",
 );
@@ -492,18 +498,24 @@ assert(
   "failed retries and background batches survive worker eviction and avoid replaying completed history",
 );
 assert(
-  downloadDispatchSource.includes("executeSerialBatch") &&
+  (downloadDispatchSource.includes("executeSerialBatch") ||
+    downloadDispatchSource.includes('command: "downloads.submit"')) &&
     downloadDispatchSource.includes("batchDownloadInterval") &&
     downloadDispatchSource.includes("shouldConfirmBatchSize") &&
-    downloadDispatchSource.includes('sendMessage("queueDownloadBatch"'),
+    (downloadDispatchSource.includes('sendMessage("queueDownloadBatch"') ||
+      downloadDispatchSource.includes('sendMessage("executePtpCommand"')),
   "all download entry points share foreground serial, background, interval and size-confirmation policy",
 );
 assert(
-  searchActionSource.includes("dispatchDownloadOptions") && keepUploadTaskSource.includes("dispatchDownloadOptions"),
+  searchActionSource.includes("dispatchDownloadOptions") &&
+    (keepUploadTaskSource.includes("dispatchDownloadOptions") ||
+      (keepUploadTaskSource.includes('command: "reseed.send"') &&
+        keepUploadTaskSource.includes('sendMessage("executePtpCommand"'))),
   "local search downloads and keep-upload batches use the shared PTPP execution policy",
 );
 assert(
-  downloadHistorySource.includes('sendMessage("clearDownloadHistory"') &&
+  (downloadHistorySource.includes('sendMessage("clearDownloadHistory"') ||
+    downloadHistorySource.includes('command: "download_history.clear"')) &&
     downloadHistorySource.includes("clearAllDownloadHistory") &&
     snapshotSource.includes("clearAllSearchSnapshots") &&
     snapshotSource.includes("clearSearchSnapshotData"),

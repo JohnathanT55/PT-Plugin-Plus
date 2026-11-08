@@ -1,5 +1,6 @@
 import type { IAiAssistantConfig } from "./types/storages/config.ts";
 import { projectLevelStats, redactMcpText } from "./mcpRedaction.ts";
+import { inspectMcpConfirmationOutcome } from "./mcpOperationPresentation.ts";
 
 /** Legacy config type kept only for old backup parsing; runtime AI config now lives in MCP. */
 export type { IAiAssistantConfig } from "./types/storages/config.ts";
@@ -134,31 +135,13 @@ export function inspectAiConfirmationResult(result: {
   result?: unknown;
   error?: string;
 }): IAiConfirmationResult {
-  const operation = result.result && typeof result.result === "object" && !Array.isArray(result.result)
-    ? result.result as Record<string, unknown>
-    : undefined;
-  const business = operation?.result && typeof operation.result === "object" && !Array.isArray(operation.result)
-    ? operation.result as Record<string, unknown>
-    : undefined;
-  const status = typeof business?.status === "string"
-    ? business.status
-    : typeof operation?.status === "string"
-      ? operation.status
-      : undefined;
-  const operationError = operation?.error && typeof operation.error === "object" && !Array.isArray(operation.error)
-    ? operation.error as Record<string, unknown>
-    : undefined;
-  const error = typeof operationError?.message === "string"
-    ? operationError.message
-    : result.error;
-  const succeeded = result.ok && (
-    status === "applied"
-    || status === "no_change"
-    || business?.success === true
-  );
-  const expired = status === "expired" || status === "not_found" || status === "cancelled"
-    || /expired|过期|已取消/i.test(error ?? "");
-  return { succeeded, expired, ...(status ? { status } : {}), ...(error ? { error } : {}) };
+  const outcome = inspectMcpConfirmationOutcome(result);
+  return {
+    succeeded: outcome.succeeded,
+    expired: outcome.expired,
+    ...(outcome.status ? { status: outcome.status } : {}),
+    ...(outcome.error ? { error: outcome.error } : {}),
+  };
 }
 
 function sanitizeSiteSummary(item: IAiSiteSummaryContext): IAiSiteSummaryContext | undefined {

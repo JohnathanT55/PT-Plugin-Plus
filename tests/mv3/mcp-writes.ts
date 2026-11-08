@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { createMcpWriteCapabilities } from "../../app/src/entries/offscreen/utils/mcpWriteCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 import { projectBackupFile } from "../../app/src/entries/offscreen/utils/mcpBackupProjection.ts";
+import { getReseedItemsSignature } from "../../app/src/entries/shared/mcpBridge.ts";
 
 const history = [{ id: "download-1", title: "fixture" }];
-const tasks = [{ id: "task-1", title: "fixture", size: 10, downloadOptions: { downloaderId: "qb", savePath: "/downloads" }, items: [{ title: "base", size: 10 }, { title: "alternate", size: 20 }] }];
+const tasks = [{ id: "task-1", title: "fixture", size: 10, downloadOptions: { downloaderId: "qb", savePath: "/downloads" }, items: [{ title: "base", size: 10, site: "site-a", url: "https://tracker.invalid/base" }, { title: "alternate", size: 20, site: "site-a", url: "https://tracker.invalid/alternate" }] }];
 const sites = [{ id: "site-a", name: "A", url: "https://a.example/", offline: false }, { id: "site-b", name: "B", url: "https://b.example/", offline: false }, { id: "dead", name: "Dead", url: "https://dead.example/", offline: true }];
 const calls: Array<{ type: string; data: unknown }> = [];
 const torrentMessages: Array<{ type: string; data: unknown }> = [];
-const downloaderTorrents = new Set(["torrent-1", "torrent-2", "torrent-fail"]);
+const failedReseedIds = new Set<string>();
+const reseedDeleteCalls: string[] = [];
+const downloaderTorrents = new Set(["torrent-1", "torrent-2", "torrent-fail", "torrent-throw"]);
 const collection = {
   groups: [{ id: "group-1", name: "One" }],
   defaultGroupId: undefined,
@@ -35,7 +38,20 @@ const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
     if (command === "collections.group_create" || command === "collections.group_update" || command === "collections.group_delete" || command === "collections.group_assign" || command === "collections.group_default") return collection;
     if (command === "snapshots.rename") { metadata.snapshots.snap1.name = String(input.name); return { status: "executed" }; }
     if (command === "download_history.delete") { history.splice(0, 1); return { status: "executed" }; }
-    if (command === "reseed.delete") { tasks.splice(0, 1); return { status: "executed" }; }
+    if (command === "reseed.delete") {
+      const taskIds = Array.isArray(input.taskIds) ? input.taskIds.map(String) : typeof input.taskId === "string" ? [input.taskId] : [];
+      let successCount = 0;
+      let failedCount = 0;
+      for (const taskId of taskIds) {
+        try {
+          await sendMessage("deleteKeepUploadTask", taskId);
+          successCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+      return { status: failedCount ? "partial_failure" : "executed", totalCount: taskIds.length, successCount, failedCount };
+    }
     if (command === "sites.open") return { status: "executed", openedCount: input.siteIds?.length ?? 2, requestedCount: input.siteIds?.length ?? 2 };
     if (command === "download_history.clear") { history.splice(0); return { status: "executed" }; }
     if (command === "reseed.clear") { tasks.splice(0); return { status: "executed" }; }
@@ -68,17 +84,22 @@ const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
       return { status: "executed", taskId: input.taskId, itemIndex: index };
     }
     if (command === "reseed.send") return { status: "queued", taskId: input.taskId, mode: input.mode, totalCount: input.mode === "base" ? 1 : 2 };
+    if (command === "reseed.copy_links") return { status: "executed", taskId: input.taskId, copiedCount: 2 };
     if (typeof command === "string" && command.startsWith("downloaders.")) {
       const action = command.slice("downloaders.".length);
       const ids = Array.isArray(input.torrentIds) ? input.torrentIds : [input.torrentId];
       const results = [];
       for (const id of ids) {
         const message = action === "pause" ? "pauseClientTorrent" : action === "resume" ? "resumeClientTorrent" : "deleteClientTorrent";
-        const result = await sendMessage(message, { downloaderId: input.downloaderId, id, ...(action === "delete" ? { removeData: input.removeData === true } : {}) });
-        results.push({ torrentId: id, success: result === true || (result as any)?.success === true });
+        try {
+          const result = await sendMessage(message, { downloaderId: input.downloaderId, id, ...(action === "delete" ? { removeData: input.removeData === true } : {}) });
+          results.push({ torrentId: id, success: result === true || (result as any)?.success === true });
+        } catch {
+          results.push({ torrentId: id, success: false });
+        }
       }
       const successCount = results.filter((item) => item.success).length;
-      return { status: successCount === results.length ? "executed" : "partial", totalCount: results.length, successCount, failedCount: results.length - successCount, results };
+      return { status: successCount === results.length ? "executed" : "partial_failure", totalCount: results.length, successCount, failedCount: results.length - successCount, results };
     }
     return { status: "executed" };
   }
@@ -88,10 +109,18 @@ const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
   if (type === "cancelBackupRetry") return true;
   if (type === "updatePtppCollectionItem") return collection;
   if (type === "deleteDownloadHistoryById") { history.splice(0, 1); return undefined; }
-  if (type === "deleteKeepUploadTask") { tasks.splice(0, 1); return undefined; }
+  if (type === "deleteKeepUploadTask") {
+    const taskId = String(data);
+    reseedDeleteCalls.push(taskId);
+    if (failedReseedIds.has(taskId)) throw new Error("fixture delete failure");
+    const index = tasks.findIndex((item) => item.id === taskId);
+    if (index >= 0) tasks.splice(index, 1);
+    return undefined;
+  }
   if (type === "updateKeepUploadTask") { const next = data as any; const index = tasks.findIndex((item) => item.id === next.id); if (index >= 0) tasks[index] = { ...tasks[index], ...next }; return undefined; }
   if (type === "pauseClientTorrent" || type === "resumeClientTorrent") {
     torrentMessages.push({ type, data });
+    if ((data as any)?.id === "torrent-throw") throw new Error("fixture transport failure");
     return (data as any)?.id === "torrent-fail" ? { success: false, error: "fixture failure" } : true;
   }
   if (type === "deleteClientTorrent") {
@@ -185,18 +214,37 @@ assert.equal(history.length, 0);
 const deleteTask = handler("ptpp.reseed.delete");
 const missing: any = await deleteTask({ taskId: "missing" }, request("ptpp.reseed.delete", { taskId: "missing" }));
 assert.equal(missing.status, "not_found");
+await assert.rejects(() => deleteTask({ taskIds: [] }, request("ptpp.reseed.delete", { taskIds: [] })), /taskId or taskIds is required/);
+await assert.rejects(() => deleteTask({ taskIds: Array.from({ length: 101 }, (_, index) => `task-${index}`) }, request("ptpp.reseed.delete", { taskIds: Array.from({ length: 101 }, (_, index) => `task-${index}`) })), /At most 100/);
+const batchDeleteProposal: any = await deleteTask({ taskIds: ["task-1"] }, request("ptpp.reseed.delete", { taskIds: ["task-1"] }));
+assert.equal(batchDeleteProposal.status, "confirmation_required", "reseed deletion accepts canonical taskIds batches");
+assert.match(batchDeleteProposal.summary, /辅种任务/);
+confirmations.revoke(batchDeleteProposal.confirmationId);
 
 const updateTask = handler("ptpp.reseed.update");
 const taskInput = { taskId: "task-1", savePath: "/downloads/new", autoStart: true };
 const taskProposal: any = await updateTask(taskInput, request("ptpp.reseed.update", taskInput));
 assert.equal(taskProposal.status, "confirmation_required");
 const taskToken = confirmations.approve(taskProposal.confirmationId);
-const taskResult: any = await updateTask(taskInput, request("ptpp.reseed.update", taskInput, taskToken));
+const storedTaskExecution = confirmations.getExecution(taskProposal.confirmationId)!;
+assert.deepEqual(storedTaskExecution.input, { taskId: "task-1", patch: { savePath: "/downloads/new", autoStart: true } }, "reseed update stores its canonical patch input");
+const taskResult: any = await updateTask(storedTaskExecution.input, request("ptpp.reseed.update", storedTaskExecution.input, taskToken));
 assert.equal(taskResult.status, "executed");
 assert.equal((tasks[0] as any).downloadOptions.savePath, "/downloads/new");
+assert.equal((tasks[0] as any).downloadOptions.addTorrentOptions.addAtPaused, false, "approved reseed update replays nested patch fields");
 
 const setBase = handler("ptpp.reseed.set_base");
 const baseInput = { taskId: "task-1", itemIndex: 1 };
+const staleBaseProposal: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput));
+assert.equal(staleBaseProposal.status, "confirmation_required");
+const staleBaseToken = confirmations.approve(staleBaseProposal.confirmationId);
+const taskItems = tasks[0].items;
+taskItems.reverse();
+const staleBaseAttempt: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput, staleBaseToken));
+assert.equal(staleBaseAttempt.status, "confirmation_required", "reseed set_base confirmation must be rebound when task membership/order changes");
+confirmations.revoke(staleBaseAttempt.confirmationId);
+taskItems.reverse();
+confirmations.revoke(staleBaseProposal.confirmationId);
 const baseProposal: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput));
 assert.equal(baseProposal.status, "confirmation_required");
 const baseToken = confirmations.approve(baseProposal.confirmationId);
@@ -212,6 +260,36 @@ const sendToken = confirmations.approve(sendProposal.confirmationId);
 const sendResult: any = await sendReseed(sendInput, request("ptpp.reseed.send", sendInput, sendToken));
 assert.equal(sendResult.status, "executed");
 assert.ok(calls.some((call) => call.type === "executePtpCommand" && (call.data as any)?.command === "reseed.send"));
+const copyLinks = handler("ptpp.reseed.copy_links");
+const copyInput = { taskId: "task-1" };
+const copyProposal: any = await copyLinks(copyInput, request("ptpp.reseed.copy_links", copyInput));
+assert.equal(copyProposal.status, "confirmation_required");
+assert.match(copyProposal.summary, /辅种链接/);
+assert.equal(JSON.stringify(copyProposal).includes("https://"), false, "confirmation proposal must not return private task links");
+const copyToken = confirmations.approve(copyProposal.confirmationId);
+const copyResult: any = await copyLinks(copyInput, request("ptpp.reseed.copy_links", copyInput, copyToken));
+assert.equal(copyResult.status, "executed");
+assert.equal(copyResult.result.copiedCount, 2);
+assert.ok(calls.some((call) => call.type === "executePtpCommand" && (call.data as any)?.command === "reseed.copy_links" && (call.data as any).input.expectedItemsSignature === getReseedItemsSignature(tasks[0].items)));
+
+tasks.push(
+  { ...tasks[0], id: "task-2", title: "fixture 2" },
+  { ...tasks[0], id: "task-fail", title: "fixture failing delete" },
+);
+failedReseedIds.add("task-fail");
+const batchInput = { taskIds: ["task-1", "task-2", "task-fail"] };
+const batchProposal: any = await deleteTask(batchInput, request("ptpp.reseed.delete", batchInput));
+assert.equal(batchProposal.status, "confirmation_required");
+assert.equal(reseedDeleteCalls.length, 0, "batch delete must not execute before explicit approval");
+const batchToken = confirmations.approve(batchProposal.confirmationId);
+const batchResult: any = await deleteTask(batchInput, request("ptpp.reseed.delete", batchInput, batchToken));
+assert.equal(batchResult.status, "executed");
+assert.equal(batchResult.result.status, "partial_failure");
+assert.equal(batchResult.result.totalCount, 3);
+assert.equal(batchResult.result.successCount, 2);
+assert.equal(batchResult.result.failedCount, 1);
+assert.deepEqual(reseedDeleteCalls, ["task-1", "task-2", "task-fail"]);
+assert.equal(tasks.some((task) => task.id === "task-fail"), true, "failed task remains available for retry");
 
 const openSites = handler("ptpp.sites.open");
 const openInput = { siteIds: ["site-a"] };
@@ -237,12 +315,25 @@ for (const action of ["pause", "resume"] as const) {
   assert.equal(torrentMessages.length, before, "missing approval must not mutate downloader tasks");
   const actionToken = confirmations.approve(pendingAction.confirmationId);
   assert.ok(actionToken);
-  const actionResult: any = await actionHandler(input, request(capability, input, actionToken));
+  const storedActionExecution = confirmations.getExecution(pendingAction.confirmationId)!;
+  const actionResult: any = await actionHandler(storedActionExecution.input, request(capability, storedActionExecution.input, actionToken));
   assert.equal(actionResult.status, "executed");
-  assert.equal(actionResult.result.status, action === "resume" ? "partial" : "executed");
+  assert.equal(actionResult.result.status, action === "resume" ? "partial_failure" : "executed");
   assert.equal(actionResult.result.totalCount, action === "resume" ? 2 : 1);
   assert.equal(actionResult.result.failedCount, action === "resume" ? 1 : 0);
 }
+
+const throwBatchInput = { downloaderId: "qb", torrentIds: ["torrent-fail", "torrent-throw"] };
+const throwBatchHandler: any = handler("ptpp.downloaders.pause");
+const throwProposal: any = await throwBatchHandler(throwBatchInput, request("ptpp.downloaders.pause", throwBatchInput));
+assert.equal(throwProposal.status, "confirmation_required");
+const throwToken = confirmations.approve(throwProposal.confirmationId);
+const throwResult: any = await throwBatchHandler(throwBatchInput, request("ptpp.downloaders.pause", throwBatchInput, throwToken));
+assert.equal(throwResult.status, "executed");
+assert.equal(throwResult.result.status, "partial_failure");
+assert.equal(throwResult.result.totalCount, 2);
+assert.equal(throwResult.result.successCount, 0);
+assert.equal(throwResult.result.failedCount, 2, "one failed response and one thrown transport error are both reported");
 
 const missingDownloaderTask: any = await handler("ptpp.downloaders.pause")(
   { downloaderId: "qb", torrentIds: ["missing"] },

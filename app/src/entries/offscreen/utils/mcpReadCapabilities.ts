@@ -44,6 +44,7 @@ const reseedListSchema = objectSchema({
   siteId: { type: "string", maxLength: 120 },
   downloaderId: { type: "string", maxLength: 120 },
 });
+const reseedGetSchema = objectSchema({ taskId: { type: "string", minLength: 1, maxLength: 160 } }, ["taskId"]);
 
 function page(input: unknown, defaultLimit = 25) {
   const value = input && typeof input === "object" ? input as JsonObject : {};
@@ -122,7 +123,7 @@ function projectCollection(input: unknown) {
         };
       })
     : [];
-  return { groups, defaultGroupId: text(state.defaultGroupId, 120), ...paginate(items, undefined) };
+  return { groups, defaultGroupId: text(state.defaultGroupId, 120), items };
 }
 
 function projectDownloadHistory(input: unknown) {
@@ -131,7 +132,7 @@ function projectDownloadHistory(input: unknown) {
     const value = entry && typeof entry === "object" ? entry as JsonObject : {};
     const torrent = value.torrent && typeof value.torrent === "object" ? value.torrent as JsonObject : {};
     return {
-      id: text(value.id, 160) ?? `history-${index}`,
+      id: (typeof value.id === "string" && value.id.trim() ? text(value.id, 160) : typeof value.id === "number" && Number.isSafeInteger(value.id) && value.id >= 0 ? String(value.id) : undefined) ?? `history-${index}`,
       siteId: text(value.siteId),
       title: text(value.title) ?? text(torrent.title),
       subTitle: text(value.subTitle) ?? text(torrent.subTitle),
@@ -142,7 +143,7 @@ function projectDownloadHistory(input: unknown) {
       error: text(value.errorMessage, 240),
     };
   });
-  return paginate(items, undefined);
+  return { items };
 }
 
 function projectKeepUploadTasks(input: unknown) {
@@ -165,7 +166,7 @@ function projectKeepUploadTasks(input: unknown) {
       }),
     };
   });
-  return paginate(items, undefined);
+  return { items };
 }
 
 function projectTorrentList(input: unknown, downloaderId: string) {
@@ -174,21 +175,23 @@ function projectTorrentList(input: unknown, downloaderId: string) {
   const items = values.map((entry, index) => {
     const value = entry && typeof entry === "object" ? entry as JsonObject : {};
     return {
-      id: text(value.id, 200) ?? `torrent-${index}`,
+      id: (typeof value.id === "string" && value.id.trim() ? text(value.id, 200) : typeof value.id === "number" && Number.isSafeInteger(value.id) && value.id >= 0 ? String(value.id) : undefined) ?? `torrent-${index}`,
       name: text(value.name, 300),
-      hash: text(value.hash, 160),
-      status: text(value.status, 80),
+      // getClientTorrents returns the normalized CTorrent shape. Keep the
+      // legacy aliases for older downloader adapters and test fixtures.
+      hash: text(value.infoHash, 160) ?? text(value.hash, 160),
+      status: text(value.state, 80) ?? text(value.status, 80),
       progress: number(value.progress),
-      size: number(value.size),
-      uploaded: number(value.uploaded),
-      downloaded: number(value.downloaded),
+      size: number(value.totalSize) ?? number(value.size),
+      uploaded: number(value.totalUploaded) ?? number(value.uploaded),
+      downloaded: number(value.totalDownloaded) ?? number(value.downloaded),
       uploadSpeed: number(value.uploadSpeed),
       downloadSpeed: number(value.downloadSpeed),
-      addedAt: number(value.addedAt),
+      addedAt: number(value.dateAdded) ?? number(value.addedAt),
       downloaderId,
     };
   });
-  return { ...paginate(items, undefined), sourceStatus: text(raw.success === true ? "ok" : "error"), error: text(raw.error, 240) };
+  return { items, sourceStatus: text(raw.success === true ? "ok" : "error"), error: text(raw.error, 240) };
 }
 
 function projectDownloadBatchStatus(input: unknown) {
@@ -245,6 +248,7 @@ export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusines
     ["ptpp.collections.list", "读取收藏项目与分组摘要，不返回详情链接；支持按文字、站点、IMDb 或分组过滤。", collectionListSchema],
     ["ptpp.download_history.list", "读取下载历史摘要并按文字、站点、下载器、状态、大小或时间过滤，不返回下载链接、请求头或保存路径。", downloadHistoryListSchema],
     ["ptpp.reseed.list", "读取辅种任务摘要并按文字、站点或下载器过滤，不返回磁链、下载链接或保存路径。", reseedListSchema],
+    ["ptpp.reseed.get", "读取一个辅种任务及其成员摘要，不返回磁链、下载链接或保存路径。", reseedGetSchema],
     ["ptpp.downloaders.torrents", "读取指定下载器的任务摘要，不返回地址、凭据或完整保存路径。", objectSchema({ downloaderId: { type: "string", minLength: 1 }, ...pagination }, ["downloaderId"])],
     ["ptpp.downloads.status", "读取批量下载任务的排队进度和逐项结果，不返回种子链接或保存路径。", objectSchema({ batchId: { type: "string", minLength: 1, maxLength: 200 }, ...pagination })],
     ["ptpp.snapshots.list", "读取搜索快照的摘要和有限结果，不返回详情链接。", objectSchema(pagination)],
@@ -329,6 +333,14 @@ export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusines
       return [item.taskId, item.title, item.downloaderId, ...item.sites, ...item.items.map((child) => child.title)].filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
     });
     return paginate(filtered, input);
+  });
+  handlers.set("ptpp.reseed.get", async (input) => {
+    const value = input && typeof input === "object" ? input as JsonObject : {};
+    const taskId = text(value.taskId, 160);
+    if (!taskId) throw new Error("taskId is required");
+    const tasks = await sendMessage("getKeepUploadTasks");
+    const projected = projectKeepUploadTasks(tasks).items.find((item) => item.taskId === taskId);
+    return projected ? { status: "ok", task: projected } : { status: "not_found", taskId };
   });
   handlers.set("ptpp.downloaders.torrents", async (input) => {
     const value = input && typeof input === "object" ? input as JsonObject : {};

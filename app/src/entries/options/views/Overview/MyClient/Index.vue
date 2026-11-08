@@ -236,27 +236,42 @@ async function runTorrentOperation(action: "pause" | "resume", torrentList: CTor
   if (torrentList.length === 0 || operationBusy.value) return;
   operationBusy.value = true;
   try {
-    const results = await Promise.all(
-      torrentList.map((torrent) =>
-        sendMessage("executePtpCommand", {
-          command: action === "pause" ? "downloaders.pause" : "downloaders.resume",
-          input: { downloaderId: torrent.clientId, torrentId: String(torrent.id) },
-          source: "ui",
-        }).then((result) => ({
-          success: Boolean(result && typeof result === "object" && (result as { status?: unknown }).status === "executed"),
-          action,
-          downloaderId: torrent.clientId,
-          data: result,
-        }) as IClientOperationResult<unknown>).catch(
-          (error): IClientOperationResult => ({
-            success: false,
-            action,
-            downloaderId: torrent.clientId,
-            error: sanitizeDownloadErrorMessage(error) || t("MyClient.unknownError"),
-          }),
-        ),
-      ),
-    );
+    const grouped = new Map<string, CTorrent[]>();
+    for (const torrent of torrentList) {
+      const group = grouped.get(torrent.clientId) ?? [];
+      group.push(torrent);
+      grouped.set(torrent.clientId, group);
+    }
+    const groupResults = await Promise.all([...grouped.entries()].map(async ([downloaderId, torrents]) => {
+      const output: IClientOperationResult<unknown>[] = [];
+      const uniqueTorrents = [...new Map(torrents.map((torrent) => [String(torrent.id), torrent])).values()];
+      for (let offset = 0; offset < uniqueTorrents.length; offset += 100) {
+        const batch = uniqueTorrents.slice(offset, offset + 100);
+        try {
+          const result = await sendMessage("executePtpCommand", {
+            command: action === "pause" ? "downloaders.pause" : "downloaders.resume",
+            input: { downloaderId, torrentIds: batch.map((torrent) => String(torrent.id)) },
+            source: "ui",
+          }) as { status?: string; successCount?: number; failedCount?: number; error?: string } | undefined;
+          const successCount = Math.max(0, Math.min(batch.length, Number(result?.successCount ?? (result?.status === "executed" ? batch.length : 0))));
+          const failedCount = batch.length - successCount;
+          output.push(
+            ...Array.from({ length: successCount }, () => ({ success: true, action, downloaderId, data: result })),
+            ...Array.from({ length: failedCount }, () => ({
+              success: false,
+              action,
+              downloaderId,
+              error: sanitizeDownloadErrorMessage(result?.error ?? "") || t("MyClient.unknownError"),
+            })),
+          );
+        } catch (error) {
+          const message = sanitizeDownloadErrorMessage(error) || t("MyClient.unknownError");
+          output.push(...batch.map(() => ({ success: false, action, downloaderId, error: message })));
+        }
+      }
+      return output;
+    }));
+    const results = groupResults.flat();
     showOperationSummary(action, results);
     const affectedIds = [...new Set(torrentList.map((torrent) => torrent.clientId))];
     await Promise.all(affectedIds.map(loadSingleDownloader));

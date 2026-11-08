@@ -102,6 +102,18 @@ function error(code: keyof typeof errors): IMcpOperationError {
   return { code, message: errors[code] };
 }
 
+function terminalStatus(value: unknown, fallback: TMcpOperationStatus = "done"): TMcpOperationStatus {
+  return value === "done" || value === "failed" || value === "unknown" ? value : fallback;
+}
+
+function safeOperationError(value: unknown): IMcpOperationError | undefined {
+  const item = object(value);
+  const code = typeof item?.code === "string" && Object.hasOwn(errors, item.code)
+    ? item.code as keyof typeof errors
+    : undefined;
+  return code ? error(code) : undefined;
+}
+
 /** Summaries may contain user-provided names; strip common credential/address forms. */
 export function redactOperationSummary(value: string): string {
   return value
@@ -131,7 +143,11 @@ function projectOutcome(value: unknown): IMcpOperationOutcome {
 }
 
 /** A successful transport envelope is not proof of a successful mutation. */
-function outcome(value: unknown, depth = 0): Pick<IMcpOperationResult, "status" | "result" | "error"> {
+export function classifyMcpOperationOutcome(value: unknown): Pick<IMcpOperationResult, "status" | "result" | "error"> {
+  return classifyOutcome(value);
+}
+
+function classifyOutcome(value: unknown, depth = 0): Pick<IMcpOperationResult, "status" | "result" | "error"> {
   const result = projectOutcome(value);
   if (value === true) return { status: "done", result };
   if (value === false) return { status: "failed", result, error: error("action_failed") };
@@ -145,7 +161,7 @@ function outcome(value: unknown, depth = 0): Pick<IMcpOperationResult, "status" 
   }
   if (typeof item.status === "string" && incompleteStates.has(item.status)) return { status: "failed", result, error: error("not_executed") };
   if ("result" in item) {
-    const nested = outcome(item.result, depth + 1);
+    const nested = classifyOutcome(item.result, depth + 1);
     // A wrapper may label an operation "executed" while its concrete result
     // reports a remote failure. Prefer that nested outcome over the transport
     // envelope; otherwise an HTTP-success response could be audited as done.
@@ -290,6 +306,8 @@ export class McpOperationService {
     await this.ready();
     return await this.transaction(() => {
       const timestamp = this.now();
+      const savedError = safeOperationError(request.error);
+      const status = terminalStatus(request.status, savedError ? "failed" : "done");
       const record: IMcpOperationRecord = {
         operationId: this.createId(),
         confirmationId: request.confirmationId && identifier(request.confirmationId) ? request.confirmationId : this.createId(),
@@ -299,10 +317,10 @@ export class McpOperationService {
         summary: redactOperationSummary(request.summary ?? ""),
         createdAt: timestamp,
         updatedAt: timestamp,
-        status: request.status ?? (request.error ? "failed" : "done"),
+        status,
         ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}),
         ...(request.result ? { result: projectOutcome(request.result) } : {}),
-        ...(request.error ? { error: request.error } : {}),
+        ...(savedError ? { error: savedError } : {}),
       };
       this.records.push(record);
       return structuredClone(record);
@@ -365,7 +383,7 @@ export class McpOperationService {
       return { operationId, status: "failed", error: error("storage_unavailable") };
     }
     let completion: Pick<IMcpOperationResult, "status" | "result" | "error">;
-    try { completion = outcome(await run()); }
+    try { completion = classifyMcpOperationOutcome(await run()); }
     catch { completion = { status: "unknown", error: error("execution_uncertain") }; }
     try {
       return resultOf(await this.transition(record.operationId, completion));
@@ -387,25 +405,27 @@ export class McpOperationService {
     });
   }
 
-  async get(operationId: string, scope = ""): Promise<IMcpOperationRecord | undefined> {
+  async get(operationId: string, scope?: string): Promise<IMcpOperationRecord | undefined> {
     await this.ready();
     await this.serial;
     const before = this.records.length;
     this.prune();
     if (before !== this.records.length) await this.persist();
-    const item = this.records.find((candidate) => candidate.operationId === operationId && candidate.scope === scope);
+    const item = this.records.find((candidate) => candidate.operationId === operationId && (scope === undefined || candidate.scope === scope));
     return item ? structuredClone(item) : undefined;
   }
 
-  async list(options: { scope?: string; offset?: number; limit?: number } = {}): Promise<{ items: IMcpOperationRecord[]; total: number; offset: number; limit: number }> {
+  async list(options: { scope?: string; status?: TMcpOperationStatus; offset?: number; limit?: number } = {}): Promise<{ items: IMcpOperationRecord[]; total: number; offset: number; limit: number }> {
     await this.ready();
     await this.serial;
     const before = this.records.length;
     this.prune();
     if (before !== this.records.length) await this.persist();
-    const offset = Math.max(0, Math.floor(options.offset ?? 0));
-    const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 30)));
-    const records = this.records.filter((item) => item.scope === (options.scope ?? "")).sort((a, b) => b.createdAt - a.createdAt);
+    const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
+    const limit = Number.isFinite(options.limit) ? Math.min(100, Math.max(1, Math.floor(options.limit!))) : 30;
+    const records = this.records
+      .filter((item) => (options.scope === undefined || item.scope === options.scope) && (!options.status || item.status === options.status))
+      .sort((a, b) => b.createdAt - a.createdAt);
     return { items: structuredClone(records.slice(offset, offset + limit)), total: records.length, offset, limit };
   }
 }

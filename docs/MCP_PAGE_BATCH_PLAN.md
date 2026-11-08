@@ -17,14 +17,14 @@
 
 | 批次 | 页面/操作范围 | 主要交付 | 状态 |
 | --- | --- | --- | --- |
-| B0 | `ui.*`、`forms.*`、`operations.*`、`audit.*`、`files.*` | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 页面上下文实例 ID和受限状态投影第一批已接入；本批新增本地写操作 command 入口和 UI terminal audit，完整表单/选择同步/文件引用仍待补 |
+| B0 | `ui.*`、`forms.*`、`operations.*`、`audit.*`、`files.*` | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | **固定内部路由目录、受限页面打开、概览/设置/关于等根路由状态发布，以及 pending 查询/取消和终态审计错误收口已接入**；完整表单/选择同步/文件引用仍待补 |
 | B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 批量打开站点已由 UI 与 MCP 复用 `sites.open` command；UI 单站刷新/取消和历史删除已复用共享 command；历史分页/详情、确认删除和脱敏导出预览已接入；MCP 批量刷新、统一进度、目标冲突、真实验收、文件输出、页面同步及图表仍待补 |
 | B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。内容页、稳定搜索结果引用、完整目标冲突和真实下载回归仍待补 |
-| B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | 页面实例/选中/筛选/排序/分页状态已接入；本批新增快照创建、搜索结果收藏切换、下载历史重试、辅种下载设置/基准种子/推送，并与既有删除/清空及下载器批量控制共同收口到 `executePtpCommand`；我的下载器的刷新、自动刷新、忙碌状态和列选择已发布到 `page_context`；复制链接、完整页面同步和真实页面回归仍待补 |
+| B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及内容页写操作仍待补 |
 | B4 | 下载服务器、站点设置、下载目录、搜索方案 | 动态表单描述/草稿/校验/保存、连接测试、引用清理、导入导出 | 动态下载器、站点、搜索方案表单及 import/export 已接入；敏感字段仍通过页面本地输入或受控引用处理；真实写入和页面同步验收尚未执行 |
 | B5 | 备份服务器、备份执行、恢复、清理 | 预览、确认、保留/覆盖、部分失败、清理候选与保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度及部分失败状态已接入；真实恢复写入、远端清理和页面同步验收尚未执行 |
 | B6 | 常规设置与 AI/MCP 设置 | 非敏感设置读写、条件字段、计划任务副作用、设置确认 | 常规设置的非敏感标量分组已统一到 `settings.form`/`settings.propose_patch`/`settings.apply_patch`（包含下载本地方法、用户数据显示、影片缓存参数等）；动态字段、敏感值、即时副作用和真实页面验收仍待补 |
-| B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索、工具栏位置及右键/浏览器入口已接入；真实 Chrome 的扩展信息、站点、备份和表单只读调用已通过，内容页读取因当前 tab 未注册内容桥而安全失败，真实写操作未执行 |
+| B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索和工具栏位置已接入；`browser.push_link` 已具备独立 HTTP(S) 输入、站点默认目标解析和引用冲突保护，链接仅在扩展本地消费。自动测试覆盖确认/隐私/非法协议；内容页真实写操作和完整内容页实机闭环仍待完成 |
 | B8 | 全量回归 | 多 profile、重启/断线、确认过期、并发冲突、真实 Chrome 页面同步 | 每批完成后局部验收，最后集中回归 |
 
 ## 完整操作族映射
@@ -33,7 +33,7 @@
 
 `ui.routes/ui.open`、`ui.page_state`、`ui.selection/ui.table`、`forms.describe/forms.draft/forms.validate`、`operations.prepare/confirm/status`、`audit.list/get/export`、`files.stage/export`、`ai.session`。
 
-当前 B0 第一小批为页面上下文基础：`setMcpPageContext` 支持稳定 `instanceId` 与受限 route/selection/filter/sort/page/form 草稿状态；`ptpp.page_context` 可按实例读取并兼容旧的页面级调用。非敏感设置表单和本地写操作已逐步收口到共享 command；它不开放 DOM、任意 storage 或凭据，具体表格仍需逐页发布稳定选择 ID。
+当前 B0 第一小批为页面上下文基础：`setMcpPageContext` 支持稳定 `instanceId` 与受限 route/selection/filter/sort/page/form 草稿状态；`ptpp.page_context` 可按实例读取并兼容旧的页面级调用。**`ptpp.ui.routes` 提供固定内部路由目录，`ptpp.ui.open` 只允许打开目录内页面；Options 根路由会发布并在离开时清理 `route/visible` 状态。`ptpp.operations.pending` 和 `ptpp.operations.cancel` 让确认提案可恢复、可取消，`recordCompleted` 只持久化终态与固定脱敏错误。** 非敏感设置表单和本地写操作已逐步收口到共享 command；它不开放 DOM、任意 storage 或凭据，具体表格仍需逐页发布稳定选择 ID。
 
 验收重点：稳定的页面/行/表单引用；取消草稿不写入；确认令牌绑定参数指纹、资源 revision 和 session；重复调用不重复执行。
 
@@ -53,7 +53,7 @@
 
 `snapshots.list/get/open`、`snapshots.rename/delete/clear`、`download_history.list/get`、`download_history.retry`、`download_history.delete/clear`、`collections.list/get/search`、`collections.update`、`collections.delete/clear`、`collection_groups.save/delete/default/assign`、`reseed.list/get`、`reseed.update/set_base`、`reseed.send/copy_links`、`reseed.delete/clear`、`downloaders.list/status/torrents`、`downloaders.pause/resume/delete`、`downloads.import`、`downloaders.display`。
 
-当前 B3 已完成两层基础：页面发布与 MCP 兼容的实例、选中项、筛选、排序和分页状态；以及一组共享写操作 command。`executePtpCommand` 只承载业务 command，不模拟 DOM；UI 在自身确认后记录 terminal audit，MCP 继续由 proposal/one-time token 负责确认。收藏选择使用与读写 capability 相同的不可逆条目 ID，下载任务使用下载器与任务复合 ID，辅种编辑、基准切换和推送会在同一入口解析站点绑定目标，页面卸载会清理实例状态。复制链接、完整页面同步和真实页面验收仍未标记完成。
+当前 B3 已完成两层基础：页面发布与 MCP 兼容的实例、选中项、筛选、排序和分页状态；以及一组共享写操作 command。`executePtpCommand` 只承载业务 command，不模拟 DOM；UI 在自身确认后记录 terminal audit，MCP 继续由 proposal/one-time token 负责确认。收藏选择使用与读写 capability 相同的不可逆条目 ID，下载任务使用下载器与任务复合 ID，辅种编辑、基准切换和推送会在同一入口解析站点绑定目标，页面卸载会清理实例状态。辅种详情最多投影 20 个成员，复制链接仅落本机剪贴板；下载器投影使用 `CTorrent` 的规范字段并由 handler 在过滤后统一分页。真实 Chrome 已验证临时下载器任务的确认、状态切换和清理；辅种真实任务与内容页写操作仍未验收。
 
 验收重点：删除后页面选择立即清空；收藏标题编辑不改变稳定引用；辅种基准种子和保存目录一致；下载器批量操作返回逐项结果；远端任务失败不得被 HTTP 成功包装成成功。
 
@@ -81,7 +81,7 @@
 
 `browser.open_options`、`browser.search_selection/browser.search_movie`、`browser.push_link`、`content.context/content.parse`、`content.detail_actions`、`content.list_actions`、`content.batch_selection`、`content.movie_actions`、`content.toolbar_position`、`logs.list/logs.get`、`about.info/help.open`、`ui.theme/ui.navigation`。
 
-验收重点：多 tab 必须显式指定目标；内容页只返回解析后的安全投影；列表选中使用稳定条目 ID；右键入口复用搜索/下载 command；不提供任意 DOM、任意 storage 或任意脚本执行。真实 Chrome 的扩展信息、站点、备份和动态表单只读回归已通过；`browser.tabs`、`content.context`、`content.parse` 在当前未注册内容桥的 tab 上返回受控失败，未泄露链接、Cookie 或凭据；下载、收藏、复制和工具栏位置等写操作未执行。
+验收重点：多 tab 必须显式指定目标；内容页只返回解析后的安全投影；列表选中使用稳定条目 ID；右键入口复用搜索/下载 command；不提供任意 DOM、任意 storage 或任意脚本执行。真实 Chrome 的扩展信息、站点、备份和动态表单只读回归已通过；`browser.tabs`、`content.context`、`content.parse` 在当前未注册内容桥的 tab 上返回受控失败，未泄露链接、Cookie 或凭据；`browser.push_link` 的 schema、默认目标和引用冲突已覆盖自动测试，内容页下载/收藏/复制和工具栏位置写操作仍未执行。
 
 ## 每批完成定义
 

@@ -14,6 +14,7 @@ const object = (properties: Json, required: string[] = []) => ({ type: "object",
 const refSchema = { tabId: tab, snapshotId: id, itemKeys: keys };
 function record(raw: unknown): Json { if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Expected object"); return raw as Json; }
 function string(value: unknown): string { if (typeof value !== "string" || !value.trim() || value.length > 200) throw new Error("Invalid reference"); return value.trim(); }
+function linkValue(value: unknown): string { if (typeof value !== "string" || !value.trim() || value.length > 4096) throw new Error("Invalid HTTP link"); return value.trim(); }
 function tabId(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error("tabId required"); return Number(value); }
 function refs(raw: unknown) { const v = record(raw); if (!Array.isArray(v.itemKeys) || !v.itemKeys.length || v.itemKeys.length > 100) throw new Error("Select 1-100 items"); return { tabId: tabId(v.tabId), snapshotId: string(v.snapshotId), itemKeys: [...new Set(v.itemKeys.map(string))] }; }
 function safeContext(value: Json) {
@@ -66,7 +67,7 @@ export function createMcpContentCapabilities(send: Send, options: { confirmation
     if (result.status !== "ready") return result;
     const offset = Number.isInteger(value.offset) ? Math.max(0, value.offset) : 0;
     const limit = Number.isInteger(value.limit) ? Math.max(1, Math.min(100, value.limit)) : 50;
-    return { ...safeContext(result), keywords: redactMcpText(result.keywords, 500), total: result.items?.length ?? 0, offset, limit, items: (result.items ?? []).slice(offset, offset + limit).map(safeTorrent), movies: (result.movieItems ?? []).slice(0, 100).map(safeMovie) };
+    return { ...safeContext(result), keywords: redactMcpText(typeof result.keywords === "string" ? result.keywords : "", 500), total: result.items?.length ?? 0, offset, limit, items: (result.items ?? []).slice(offset, offset + limit).map(safeTorrent), movies: (result.movieItems ?? []).slice(0, 100).map(safeMovie) };
   });
   register("ptpp.content.selection", "action", "设置内容页高级列表的选中项或全选/取消/有做种/未做种筛选；只改变选择，不下载。", object({ tabId: tab, snapshotId: id, itemKeys: { ...keys, minItems: 0 }, mode: { enum: ["all", "none", "seeding", "not_seeding"] } }, ["tabId", "snapshotId"]), async (raw) => {
     const v = record(raw); if (v.mode !== undefined && !["all", "none", "seeding", "not_seeding"].includes(v.mode)) throw new Error("Invalid selection mode");
@@ -89,9 +90,35 @@ export function createMcpContentCapabilities(send: Send, options: { confirmation
   };
   const downloadSchema = object({ ...refSchema, downloaderId: id }, ["tabId", "snapshotId", "itemKeys"]);
   register("ptpp.content.download_prepare", "query", "预检内容页所选种子的默认或指定下载器，沿用站点绑定优先级；不下载，不返回链接或目录。", downloadSchema, async (raw) => { const p = await plan(raw); return p.error ?? { status: "ready", ...p.summary }; });
-  for (const name of ["ptpp.content.download", "ptpp.browser.push_link"]) register(name, "action", "把内容页已解析的种子引用推送到默认/指定下载器或 local；确认后调用共享下载入口。", downloadSchema, async (raw, request) => {
+  register("ptpp.content.download", "action", "把内容页已解析的种子引用推送到默认/指定下载器或 local；确认后调用共享下载入口。", downloadSchema, async (raw, request) => {
     const p = await plan(raw); if (p.error) return p.error;
-    return guarded(name, p.input, request, `下载 ${p.items!.length} 个内容页种子`, p.fingerprint!, async () => await send("executePtpCommand", { command: "downloads.submit", input: { items: p.items }, source: "mcp" }));
+    return guarded("ptpp.content.download", p.input, request, `下载 ${p.items!.length} 个内容页种子`, p.fingerprint!, async () => await send("executePtpCommand", { command: "downloads.submit", input: { items: p.items }, source: "mcp" }));
+  }, "required");
+  const linkSchema = object({ link: { type: "string", minLength: 8, maxLength: 4096, pattern: "^https?://" }, downloaderId: id }, ["link"]);
+  register("ptpp.browser.push_link", "action", "把用户明确提供的 HTTP(S) 下载链接推送到默认或指定下载器；链接只在扩展本地消费，不返回 MCP。", linkSchema, async (raw, request) => {
+    const value = record(raw);
+    const link = linkValue(value.link);
+    let parsed: URL;
+    try { parsed = new URL(link); } catch { return { status: "invalid", reason: "http_link_required" }; }
+    if (!["http:", "https:"].includes(parsed.protocol)) return { status: "invalid", reason: "http_link_required" };
+    const metadata = await send("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
+    const siteId = metadata?.siteHostMap?.[parsed.host];
+    const requestedDownloader = value.downloaderId === undefined ? undefined : string(value.downloaderId);
+    if (requestedDownloader === "local") return { status: "invalid", reason: "local_download_not_available_for_browser_link" };
+    const target = resolveSiteDownloadTarget(metadata, siteId, requestedDownloader);
+    if (target.requiresSelection || !target.downloaderId) return { status: "invalid", reason: "download_target_required" };
+    const torrent = { link, ...(siteId ? { site: siteId } : {}) } as IDownloadTorrentOption["torrent"];
+    // Keep the original choice, not the resolved default, in the approval.
+    // On confirmation resolve it again so changed site/default routing is a
+    // conflict instead of silently pinning yesterday's downloader.
+    const input = { link, ...(requestedDownloader ? { downloaderId: requestedDownloader } : {}) };
+    const addTorrentOptions = { localDownload: true, savePath: target.savePath, label: target.label, addAtPaused: !target.autoStart, advanceAddTorrentOptions: target.downloader?.advanceAddTorrentOptions ?? {} };
+    const fingerprint = JSON.stringify([link, siteId, target.downloaderId, addTorrentOptions]);
+    return guarded("ptpp.browser.push_link", input, request, "推送浏览器链接到下载器", fingerprint, async () => await send("executePtpCommand", {
+      command: "downloads.submit",
+      input: { items: [{ torrent, downloaderId: target.downloaderId, addTorrentOptions }] },
+      source: "mcp",
+    }));
   }, "required");
   register("ptpp.content.copy_links", "action", "把所选种子下载链接复制到该页面的本机剪贴板；链接不返回 MCP。需明确确认，剪贴板不可用会返回失败。", object(refSchema, ["tabId", "snapshotId", "itemKeys"]), async (raw, request) => {
     const input = refs(raw); const result = await resolve(input); if (result.status !== "ready") return result;

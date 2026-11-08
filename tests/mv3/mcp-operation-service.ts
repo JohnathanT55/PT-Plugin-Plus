@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { McpOperationService, type IMcpOperationSnapshot } from "../../app/src/entries/offscreen/utils/mcpOperationService.ts";
+import { classifyMcpOperationOutcome, McpOperationService, type IMcpOperationSnapshot } from "../../app/src/entries/offscreen/utils/mcpOperationService.ts";
+
+assert.equal(classifyMcpOperationOutcome({ status: "failed" }).status, "failed");
+assert.equal(classifyMcpOperationOutcome({ status: "conflict" }).error?.code, "conflict");
+assert.equal(classifyMcpOperationOutcome({ status: "not_found" }).error?.code, "not_found");
+assert.equal(classifyMcpOperationOutcome({ status: "queued", totalCount: 2 }).status, "done");
+assert.equal(classifyMcpOperationOutcome(undefined).status, "unknown");
 
 let clock = 1_000_000;
 let snapshot: IMcpOperationSnapshot = { version: 1, records: [] };
@@ -19,6 +25,12 @@ const request = { confirmationId: "confirmation-1", capability: "ptpp.settings.a
 const proposal = await first.recordProposal({ ...request, confirmationId: "confirmation-proposal", summary: "修改 http://127.0.0.1:19799 token=secret" });
 assert.equal(proposal?.status, "pending", "a confirmation proposal is persisted before approval");
 assert.equal(proposal?.summary.includes("secret"), false, "proposal summaries are redacted before persistence");
+const defaultPendingPage = await first.list({ status: "pending", offset: Number(undefined), limit: Number(undefined) });
+assert.equal(defaultPendingPage.offset, 0, "omitted bridge pagination cannot become NaN");
+assert.equal(defaultPendingPage.limit, 30);
+assert.equal(defaultPendingPage.items.length, 1, "default pending queries must return their confirmations");
+// The UI can recover the exact local approval input, while MCP operation
+// listings continue to expose only the safe journal projection.
 const duplicateProposal = await first.recordProposal({ ...request, confirmationId: "confirmation-proposal", summary: "different summary" });
 assert.equal(duplicateProposal?.operationId, proposal?.operationId, "duplicate proposals reuse one audit record");
 assert.equal(await first.decide("confirmation-proposal", "cancelled", "session-1"), true, "cancellation closes a pending proposal");
@@ -77,6 +89,16 @@ assert.equal(uiRecord?.status, "done", "UI commands can record an already-confir
 assert.equal(uiRecord?.source, "ui");
 assert.equal(uiRecord?.error, undefined);
 assert.equal(JSON.stringify(uiRecord).includes("19799"), false, "UI operation summaries are redacted too");
+const unsafeError = await first.recordCompleted({
+  capability: "ptpp.settings.apply_patch",
+  source: "scheduler",
+  summary: "计划保存设置",
+  status: "pending",
+  error: { code: "action_failed", message: "secret http://127.0.0.1:19799" },
+});
+assert.equal(unsafeError?.status, "failed", "completed audit records cannot remain pending");
+assert.equal(unsafeError?.error?.message.includes("secret"), false, "audit errors use fixed safe messages");
+assert.equal((await first.list({ status: "pending" })).items.some((item) => item.operationId === unsafeError?.operationId), false, "terminal audit records do not appear as pending");
 
 // A non-terminal record loaded after process shutdown is unknown and must not
 // cause a caller to execute the side effect again.

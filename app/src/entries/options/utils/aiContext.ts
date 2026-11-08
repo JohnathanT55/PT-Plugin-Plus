@@ -58,10 +58,10 @@ export function clearAiPageContext(key: string) {
   }
 }
 
-export function setMcpPageState(page: Exclude<TMcpPageName, "search" | "my-data">, state: IMcpPageState) {
+export function setMcpPageState(page: TMcpPageName, state: IMcpPageState) {
   void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page), state }).catch(() => undefined);
 }
 
-export function clearMcpPageState(page: Exclude<TMcpPageName, "search" | "my-data">) {
+export function clearMcpPageState(page: TMcpPageName) {
   void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page) }).catch(() => undefined);
 }

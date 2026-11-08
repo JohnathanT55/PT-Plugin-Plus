@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { sendMessage } from "@/messages.ts";
 import { inspectAiConfirmationResult, type IAiAssistRequest, type IAiAssistResponse } from "@/shared/aiAssistant.ts";
+import { mcpOperationOutcomeKey } from "@/shared/mcpOperationPresentation.ts";
 import { useAiSession } from "@/options/utils/aiSession.ts";
 import MarkdownContent from "./utils/MarkdownContent.vue";
 
@@ -29,6 +30,19 @@ const pendingActionId = ref<string>();
 const pendingActionType = ref<"confirm" | "cancel">();
 const actionFeedback = ref<{ type: "success" | "error"; message: string }>();
 const confirmationErrors = ref<Record<string, string>>({});
+type OperationSummary = {
+  operationId: string;
+  capability: string;
+  source: string;
+  summary: string;
+  createdAt: number;
+  updatedAt: number;
+  status: string;
+  result?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
+const recentOperations = ref<OperationSummary[]>([]);
+const operationsLoading = ref(false);
 function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]): Array<{ path: string; before?: unknown; after?: unknown }> {
   return Array.isArray(item.diff) ? item.diff.filter((change): change is { path: string; before?: unknown; after?: unknown } => Boolean(change && typeof change === "object" && typeof (change as any).path === "string")) : [];
 }
@@ -109,8 +123,59 @@ function mergePendingConfirmations(
   }
 }
 
+async function hydratePendingConfirmations() {
+  try {
+    const stored = await sendMessage("getMcpPendingConfirmations", undefined);
+    const pending = Array.isArray(stored)
+      ? stored.flatMap((item) => {
+          if (!item || typeof item !== "object") return [];
+          const value = item as unknown as Record<string, unknown>;
+          if (typeof value.confirmationId !== "string" || typeof value.capability !== "string" || typeof value.summary !== "string") return [];
+          const input = value.input && typeof value.input === "object" && !Array.isArray(value.input) ? value.input as Record<string, unknown> : {};
+          return [{
+            confirmationId: value.confirmationId,
+            capability: value.capability,
+            input,
+            summary: value.summary,
+            diff: value.diff,
+            expiresAt: typeof value.expiresAt === "number" ? value.expiresAt : 0,
+          }];
+        })
+      : [];
+    const validIds = new Set(pending.map((item) => item.confirmationId));
+    pendingConfirmations.value = pending;
+    confirmationErrors.value = Object.fromEntries(Object.entries(confirmationErrors.value).filter(([id]) => validIds.has(id)));
+  } catch {
+    // A disconnected bridge simply leaves the current local list untouched.
+  }
+}
+
+async function refreshOperationHistory() {
+  if (operationsLoading.value) return;
+  operationsLoading.value = true;
+  try {
+    const records = await sendMessage("getMcpOperations", { limit: 10 });
+    recentOperations.value = Array.isArray(records) ? records.filter((item): item is OperationSummary =>
+      Boolean(item && typeof item === "object" && typeof item.operationId === "string" && typeof item.summary === "string" && typeof item.status === "string"),
+    ) : [];
+  } catch {
+    recentOperations.value = [];
+  } finally {
+    operationsLoading.value = false;
+  }
+}
+
+function operationStatusLabel(operation: OperationSummary) {
+  return t(`Logger.operations.status.${mcpOperationOutcomeKey(operation)}`);
+}
+
+function operationStatusColor(operation: OperationSummary) {
+  const outcome = mcpOperationOutcomeKey(operation);
+  return outcome === "success" ? "success" : outcome === "failed" || outcome === "partial" || outcome === "cancelled" || outcome === "expired" || outcome === "rejected" ? "error" : "warning";
+}
+
 function confirmationStatusMessage(status: string) {
-  const supported = ["conflict", "invalid", "confirmation_required", "failed", "not_found", "cancelled"];
+  const supported = ["conflict", "invalid", "confirmation_required", "failed", "not_found", "cancelled", "partial_failure"];
   return supported.includes(status) ? t(`aiAssistant.changeStatus.${status}`) : t("aiAssistant.changeUnknown");
 }
 
@@ -132,6 +197,7 @@ async function confirmChange(item: NonNullable<IAiAssistResponse["pendingConfirm
       delete nextErrors[item.confirmationId];
       confirmationErrors.value = nextErrors;
       actionFeedback.value = { type: "success", message: t("aiAssistant.changeApplied") };
+      void refreshOperationHistory();
       return;
     }
 
@@ -152,6 +218,8 @@ async function confirmChange(item: NonNullable<IAiAssistResponse["pendingConfirm
   } finally {
     pendingActionId.value = undefined;
     pendingActionType.value = undefined;
+    await hydratePendingConfirmations();
+    void refreshOperationHistory();
   }
 }
 
@@ -168,6 +236,7 @@ async function cancelChange(item: NonNullable<IAiAssistResponse["pendingConfirma
       delete nextErrors[item.confirmationId];
       confirmationErrors.value = nextErrors;
       actionFeedback.value = { type: "success", message: t("aiAssistant.changeCancelled") };
+      void refreshOperationHistory();
     } else {
       pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
       actionFeedback.value = { type: "error", message: t("aiAssistant.changeCancelUnavailable") };
@@ -180,6 +249,8 @@ async function cancelChange(item: NonNullable<IAiAssistResponse["pendingConfirma
   } finally {
     pendingActionId.value = undefined;
     pendingActionType.value = undefined;
+    await hydratePendingConfirmations();
+    void refreshOperationHistory();
   }
 }
 
@@ -188,6 +259,8 @@ watch(
   async (open) => {
     if (!open) return;
     session.expireIfNeeded();
+    await hydratePendingConfirmations();
+    await refreshOperationHistory();
     if (!conversationMessages.value.length && !prompt.value.trim() && props.suggestions?.[0]) {
       prompt.value = props.suggestions[0];
     }
@@ -240,6 +313,7 @@ async function ask() {
     if (!disposed) {
       session.completeTurn(token, userPrompt, response.text);
       mergePendingConfirmations(response.pendingConfirmations);
+      void refreshOperationHistory();
     }
   } catch (error) {
     if (!disposed && session.revision.value === token) {
@@ -330,6 +404,22 @@ onBeforeUnmount(() => {
       <v-alert v-if="actionFeedback" class="ai-chat-notice" density="compact" :type="actionFeedback.type" variant="tonal">
         {{ actionFeedback.message }}
       </v-alert>
+      <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
+        <div class="d-flex align-center mb-1">
+          <span class="text-caption font-weight-medium">{{ t("Logger.operations.historyTitle") }}</span>
+          <v-spacer />
+          <v-btn icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
+        </div>
+        <div v-for="operation in recentOperations" :key="operation.operationId" class="ai-operation-row">
+          <div class="d-flex align-center ga-2">
+            <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
+              {{ operationStatusLabel(operation) }}
+            </v-chip>
+            <span class="text-caption text-truncate">{{ operation.summary }}</span>
+          </div>
+          <div v-if="operation.error" class="text-caption text-medium-emphasis mt-1">{{ operation.error.message }}</div>
+        </div>
+      </section>
     </div>
     <div class="ptpp-ai-panel__composer">
       <p v-if="contextLabel" class="text-caption text-medium-emphasis mb-2">{{ contextLabel }}</p>
@@ -427,6 +517,17 @@ onBeforeUnmount(() => {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+}
+.ai-operation-history {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.ai-operation-row + .ai-operation-row {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
 }
 .ai-chat-notice {
   flex: 0 0 auto;

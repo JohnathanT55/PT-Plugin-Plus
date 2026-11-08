@@ -1,4 +1,4 @@
-import type { IMcpCapabilityDescriptor, TMcpCapabilityName, IMcpToolRequest } from "@/shared/mcpBridge.ts";
+import { getReseedItemsSignature, type IMcpCapabilityDescriptor, type TMcpCapabilityName, type IMcpToolRequest } from "@/shared/mcpBridge.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
@@ -169,11 +169,12 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     { id: "ptpp.download_history.delete", description: "删除一条下载历史；必须明确确认。", inputSchema: objectSchema({ downloadId: id }, ["downloadId"]) },
     { id: "ptpp.download_history.clear", description: "清空下载历史；必须明确确认。", inputSchema: objectSchema({}) },
     { id: "ptpp.download_history.retry", description: "按当前站点绑定或默认下载器策略重新排队下载历史；必须明确确认。", inputSchema: retrySchema },
-    { id: "ptpp.reseed.delete", description: "删除一个辅种任务；必须明确确认。", inputSchema: objectSchema({ taskId: id }, ["taskId"]) },
+    { id: "ptpp.reseed.delete", description: "删除一个或多个辅种任务；必须明确确认。", inputSchema: objectSchema({ taskId: id, taskIds: { type: "array", items: id, minItems: 1, maxItems: 100 } }) },
     { id: "ptpp.reseed.clear", description: "清空全部辅种任务；必须明确确认。", inputSchema: objectSchema({}) },
     { id: "ptpp.reseed.update", description: "修改辅种任务的下载器、保存目录或标签；必须明确确认。", inputSchema: objectSchema({ taskId: id, downloaderId: id, savePath: { type: "string", maxLength: 500 }, label: { type: "string", maxLength: 200 }, autoStart: { type: "boolean" } }, ["taskId"]) },
     { id: "ptpp.reseed.set_base", description: "切换辅种任务的基准种子并同步任务摘要；必须明确确认。", inputSchema: objectSchema({ taskId: id, itemIndex: { type: "integer", minimum: 0, maximum: 100 } }, ["taskId", "itemIndex"]) },
     { id: "ptpp.reseed.send", description: "推送辅种任务的基准、其余或全部种子；必须明确确认。", inputSchema: objectSchema({ taskId: id, mode: { type: "string", enum: ["base", "others", "all"] } }, ["taskId", "mode"]) },
+    { id: "ptpp.reseed.copy_links", description: "将指定辅种任务中的种子链接复制到本机剪贴板；链接不会返回 MCP。必须明确确认。", inputSchema: objectSchema({ taskId: id }, ["taskId"]) },
     { id: "ptpp.downloaders.pause", description: "暂停下载器中的一个或多个任务；必须明确确认。", inputSchema: downloaderTorrentBatchSchema },
     { id: "ptpp.downloaders.resume", description: "继续下载器中的一个或多个任务；必须明确确认。", inputSchema: downloaderTorrentBatchSchema },
     { id: "ptpp.downloaders.delete", description: "删除下载器中的一个或多个任务，可选择同时删除已下载文件；必须明确确认。", inputSchema: downloaderTorrentDeleteSchema },
@@ -348,20 +349,43 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
       targets: plan.targets,
     };
   });
-  handlers.set("ptpp.reseed.delete", async (raw, request) => { const taskId = stringValue(raw, "taskId"); const tasks = await sendMessage("getKeepUploadTasks") as unknown[]; if (!tasks.some((item) => item && typeof item === "object" && String((item as JsonObject).id) === taskId)) return { status: "not_found", taskId }; return guarded("ptpp.reseed.delete", { taskId }, request, "删除辅种任务", [{ path: "taskId", before: taskId, after: "删除" }], async () => { await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId }, source: "mcp" }); return { taskId }; }); });
+  handlers.set("ptpp.reseed.delete", async (raw, request) => {
+    const value = record(raw);
+    const requested = Array.isArray(value.taskIds)
+      ? value.taskIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240))
+      : [];
+    const fallback = typeof value.taskId === "string" && value.taskId.trim() ? [value.taskId.trim().slice(0, 240)] : [];
+    const taskIds = [...new Set([...requested, ...fallback])];
+    if (!taskIds.length) throw new Error("taskId or taskIds is required");
+    if (taskIds.length > 100) throw new Error("At most 100 reseed tasks can be deleted per confirmed operation");
+    const tasks = await sendMessage("getKeepUploadTasks") as unknown[];
+    const existing = new Set(tasks.flatMap((item) => item && typeof item === "object" && typeof (item as JsonObject).id === "string" ? [String((item as JsonObject).id)] : []));
+    const missing = taskIds.filter((taskId) => !existing.has(taskId));
+    if (missing.length) return { status: "not_found", taskIds: missing };
+    const input = { taskIds };
+    return guarded("ptpp.reseed.delete", input, request, taskIds.length === 1 ? "删除辅种任务" : `删除 ${taskIds.length} 个辅种任务`, [{ path: "taskIds", before: taskIds, after: "删除" }], async () => {
+      return await sendMessage("executePtpCommand", { command: "reseed.delete", input, source: "mcp" });
+    });
+  });
   handlers.set("ptpp.reseed.clear", async (raw, request) => guarded("ptpp.reseed.clear", {}, request, "清空辅种任务", [{ path: "tasks", before: "当前任务", after: "空" }], async () => { await sendMessage("executePtpCommand", { command: "reseed.clear", input: {}, source: "mcp" }); return { cleared: true }; }));
   handlers.set("ptpp.reseed.update", async (raw, request) => {
     const value = record(raw); const taskId = stringValue(value, "taskId"); const tasks = await sendMessage("getKeepUploadTasks") as any[];
     const task = tasks.find((item) => item && typeof item === "object" && String(item.id) === taskId) as JsonObject | undefined;
     if (!task) return { status: "not_found", taskId };
+    // Confirmation stores the canonical form `{ taskId, patch }`. Accept that
+    // form on replay as well as the public flat input, so approval execution
+    // does not silently drop the requested fields.
+    const patchInput = value.patch && typeof value.patch === "object" && !Array.isArray(value.patch)
+      ? value.patch as JsonObject
+      : value;
     const options = task.downloadOptions && typeof task.downloadOptions === "object" ? structuredClone(task.downloadOptions) as JsonObject : {};
     const patch: JsonObject = {};
-    if (typeof value.downloaderId === "string" && value.downloaderId.trim()) { options.downloaderId = value.downloaderId.trim().slice(0, 240); patch.downloaderId = options.downloaderId; }
-    if (typeof value.savePath === "string") { options.savePath = value.savePath.slice(0, 500); patch.savePath = options.savePath; }
-    if (typeof value.label === "string" || typeof value.autoStart === "boolean") {
+    if (typeof patchInput.downloaderId === "string" && patchInput.downloaderId.trim()) { options.downloaderId = patchInput.downloaderId.trim().slice(0, 240); patch.downloaderId = options.downloaderId; }
+    if (typeof patchInput.savePath === "string") { options.savePath = patchInput.savePath.slice(0, 500); patch.savePath = options.savePath; }
+    if (typeof patchInput.label === "string" || typeof patchInput.autoStart === "boolean") {
       const addOptions = options.addTorrentOptions && typeof options.addTorrentOptions === "object" ? options.addTorrentOptions as JsonObject : {};
-      if (typeof value.label === "string") { addOptions.label = value.label.slice(0, 200); patch.label = addOptions.label; }
-      if (typeof value.autoStart === "boolean") { addOptions.addAtPaused = !value.autoStart; patch.autoStart = value.autoStart; }
+      if (typeof patchInput.label === "string") { addOptions.label = patchInput.label.slice(0, 200); patch.label = addOptions.label; }
+      if (typeof patchInput.autoStart === "boolean") { addOptions.addAtPaused = !patchInput.autoStart; patch.autoStart = patchInput.autoStart; }
       options.addTorrentOptions = addOptions;
     }
     if (!Object.keys(patch).length) throw new Error("at least one reseed option is required");
@@ -376,7 +400,8 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     const items = Array.isArray(task?.items) ? task.items as JsonObject[] : [];
     if (!task || !Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= items.length) return { status: "not_found", taskId, itemIndex };
     if (itemIndex === 0) return { status: "no_change", taskId, itemIndex };
-    const input = { taskId, itemIndex }; const selected = items[itemIndex];
+    const expectedItemsSignature = getReseedItemsSignature(items);
+    const input = { taskId, itemIndex, expectedItemsSignature };
     return guarded("ptpp.reseed.set_base", input, request, "切换辅种任务基准种子", [{ path: "baseItem", before: 0, after: itemIndex }], async () => {
       return await sendMessage("executePtpCommand", { command: "reseed.set_base", input, source: "mcp" });
     });
@@ -391,9 +416,27 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     if (!task) return { status: "not_found", taskId };
     const itemCount = Array.isArray(task.items) ? mode === "base" ? Math.min(1, task.items.length) : mode === "others" ? Math.max(0, task.items.length - 1) : task.items.length : 0;
     if (!itemCount) return { status: "no_change", taskId, mode, totalCount: 0 };
-    const input = { taskId, mode };
+    const taskItems = Array.isArray(task.items) ? task.items as JsonObject[] : [];
+    const expectedItemsSignature = getReseedItemsSignature(taskItems);
+    const input = { taskId, mode, expectedItemsSignature };
     return guarded("ptpp.reseed.send", input, request, "推送辅种任务种子", [{ path: "items", before: 0, after: itemCount }, { path: "mode", before: undefined, after: mode }], async () => {
       return await sendMessage("executePtpCommand", { command: "reseed.send", input, source: "mcp" });
+    });
+  });
+  handlers.set("ptpp.reseed.copy_links", async (raw, request) => {
+    const taskId = stringValue(raw, "taskId");
+    const tasks = await sendMessage("getKeepUploadTasks") as any[];
+    const task = tasks.find((item) => item && typeof item === "object" && String(item.id) === taskId) as JsonObject | undefined;
+    if (!task) return { status: "not_found", taskId };
+    const items = Array.isArray(task.items) ? task.items as JsonObject[] : [];
+    const urls = items.filter((item) => typeof item.url === "string" && item.url.trim());
+    if (!urls.length) return { status: "no_change", taskId, totalCount: 0 };
+    const expectedItemsSignature = getReseedItemsSignature(items);
+    const input = { taskId, expectedItemsSignature };
+    return guarded("ptpp.reseed.copy_links", input, request, `复制 ${urls.length} 个辅种链接到本机剪贴板`, [{ path: "links", before: "保留在本机", after: `${urls.length} 个链接复制到剪贴板` }], async () => {
+      const result = await sendMessage("executePtpCommand", { command: "reseed.copy_links", input, source: "mcp" }) as { status?: string; copiedCount?: number } | undefined;
+      if (result?.status !== "executed") throw new Error("Clipboard copy is unavailable or task members changed");
+      return { status: "executed", copiedCount: result.copiedCount ?? urls.length };
     });
   });
   for (const action of ["pause", "resume", "delete"] as const) {

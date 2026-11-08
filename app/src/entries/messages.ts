@@ -32,6 +32,7 @@ import type {
 } from "@foundation/backup/retention";
 import type { ISiteSignInResult } from "@/shared/siteSignIn.ts";
 import type { IMcpBridgeStatus, IMcpCommandRequest, IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
+import type { IMcpConfirmationExecution } from "@/offscreen/utils/mcpConfirmation.ts";
 
 // 可序列化的种子信息，用于辅种检测
 export interface ITorrentInfoForVerification {
@@ -234,6 +235,11 @@ interface ProtocolMap extends TMessageMap {
   runAiAssistant(data: IAiAssistRequest): IAiAssistResponse;
   confirmMcpAction(data: { confirmationId: string; capability: string; input: Record<string, unknown> }): { ok: boolean; result?: unknown; error?: string };
   cancelMcpAction(data: { confirmationId: string }): boolean;
+  getMcpPendingConfirmations(): IMcpConfirmationExecution[];
+  getMcpOperations(data?: { limit?: number }): Array<{
+    operationId: string; capability: string; source: string; summary: string; createdAt: number; updatedAt: number;
+    status: string; result?: { status?: string; success?: boolean; totalCount?: number; successCount?: number; failedCount?: number; skippedCount?: number }; error?: { code: string; message: string };
+  }>;
   getMcpBridgeStatus(): IMcpBridgeStatus;
   testMcpBridge(): IMcpBridgeStatus;
   syncMcpBridgeConfig(): void;

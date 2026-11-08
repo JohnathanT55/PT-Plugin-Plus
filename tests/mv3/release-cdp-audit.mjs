@@ -198,7 +198,11 @@ await new Promise((resolve) => setTimeout(resolve, 300));
 // inspected extension page so the audit does not depend on a lucky lifecycle
 // window, then attach quickly enough to collect any startup/runtime errors.
 await call("Runtime.evaluate", {
-  expression: `chrome.runtime.sendMessage({ type: "__ptpp_release_audit_wakeup__" }).catch(() => undefined)`,
+  // Use a real, harmless protocol message to wake the worker. Sending an
+  // unknown message type makes the messaging adapter report
+  // "Receiving end does not exist" inside the worker, which would turn the
+  // audit's own wake-up probe into a false runtime failure.
+  expression: `chrome.runtime.sendMessage({ type: "ping", data: "release-audit-wakeup" }).catch(() => undefined)`,
   awaitPromise: true,
 });
 

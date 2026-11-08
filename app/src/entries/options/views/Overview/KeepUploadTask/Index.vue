@@ -98,8 +98,23 @@ async function deleteSelectedTasks() {
 
   try {
     const selectedIds = new Set(selectedTasks.value);
-    for (const taskId of selectedIds) {
-      await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId }, source: "ui" });
+    const ids = [...selectedIds];
+    let failedCount = 0;
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const batch = ids.slice(offset, offset + 100);
+      const result = await sendMessage("executePtpCommand", {
+        command: "reseed.delete",
+        input: { taskIds: batch },
+        source: "ui",
+      }) as { status?: string; successCount?: number; failedCount?: number } | undefined;
+      if (result?.status !== "executed" && result?.status !== "partial_failure") throw new Error("reseed delete failed");
+      failedCount += Number(result.failedCount ?? 0);
+    }
+    if (failedCount > 0) {
+      await loadTasks();
+      selectedTasks.value = [];
+      runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "warning" });
+      return;
     }
     tasks.value = tasks.value.filter((task) => !selectedIds.has(task.id));
     selectedTasks.value = [];
@@ -240,10 +255,14 @@ function sendAllTorrents(task: IKeepUploadTask) {
 
 // 复制下载链接
 async function copyLinksToClipboard(task: IKeepUploadTask) {
-  const urls = task.items.map((item) => item.url).join("\n");
   try {
-    await navigator.clipboard.writeText(urls);
-    runtimeStore.showSnakebar(t("KeepUploadTask.copySuccess", { count: task.items.length }), { color: "success" });
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.copy_links",
+      input: { taskId: task.id },
+      source: "ui",
+    }) as { status?: string; copiedCount?: number };
+    if (result?.status !== "executed") throw new Error(result?.status || "clipboard copy failed");
+    runtimeStore.showSnakebar(t("KeepUploadTask.copySuccess", { count: result.copiedCount ?? task.items.length }), { color: "success" });
   } catch (e) {
     runtimeStore.showSnakebar(t("KeepUploadTask.copyError"), { color: "error" });
   }

@@ -46,7 +46,9 @@ export default defineConfig({
   publicDir: base_path("public"),
   build: {
     target: "es2023",
-    outDir: path.resolve(__dirname, `dist-${target}`),
+    // Set at config creation so nested web-extension builds share the staging
+    // directory too (Vite's CLI --outDir only moves the final manifest).
+    outDir: path.resolve(__dirname, process.env.PTPP_BUILD_OUT_DIR || `dist-${target}`),
     emptyOutDir: true,
   },
   plugins: [

@@ -26,7 +26,7 @@ export async function setupOffscreenDocument() {
   } else {
     creating = chrome.offscreen.createDocument({
       url: offscreenPath,
-      reasons: [chrome.offscreen.Reason.DOM_PARSER],
+      reasons: [chrome.offscreen.Reason.DOM_PARSER, chrome.offscreen.Reason.CLIPBOARD],
       justification: "Allow DOM_PARSER, CLIPBOARD, BLOBS in background.",
     });
     await creating;

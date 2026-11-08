@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const output = path.join(root, "dist-chrome");
+const output = path.resolve(root, process.env.PTPP_BUILD_OUT_DIR || "dist-chrome");
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -130,4 +130,4 @@ assert(
   "Site-default downloader context-menu localization was not generated",
 );
 
-console.log(`Validated ${files.length} MV3 output files in dist-chrome.`);
+console.log(`Validated ${files.length} MV3 output files in ${path.relative(root, output)}.`);

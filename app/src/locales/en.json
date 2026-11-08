@@ -120,6 +120,36 @@
   "Logger": {
     "action": {
       "details": "Details"
+    },
+    "operations": {
+      "pendingTitle": "Pending Confirmations",
+      "historyTitle": "Operation History",
+      "emptyPending": "No pending confirmations",
+      "emptyHistory": "No operation records",
+      "refresh": "Refresh operation records",
+      "time": "Time",
+      "operation": "Operation",
+      "source": "Source",
+      "outcome": "Outcome",
+      "detailsColumn": "Details",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "expires": "Expires",
+      "missing": "Not set",
+      "confirmFailed": "Operation was not executed",
+      "cancelUnavailable": "This confirmation has expired or was already handled",
+      "loadFailed": "Failed to load audit information",
+      "status": {
+        "success": "Succeeded",
+        "failed": "Failed",
+        "partial": "Partially failed",
+        "cancelled": "Cancelled",
+        "expired": "Expired",
+        "rejected": "Rejected",
+        "running": "In progress",
+        "unknown": "Needs review",
+        "pending": "Awaiting confirmation"
+      }
     }
   },
   "MediaServerEntity": {
@@ -1680,6 +1710,7 @@
       "invalid": "The change failed validation and was not applied.",
       "confirmation_required": "The service requires a new confirmation; the original proposal was not applied.",
       "failed": "The operation failed and was not applied.",
+      "partial_failure": "The operation only partially completed. Review the successful and failed items.",
       "not_found": "The confirmation is no longer valid or could not be found.",
       "cancelled": "The proposal was cancelled. No settings were changed."
     },

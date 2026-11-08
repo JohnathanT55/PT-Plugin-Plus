@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useLocale as useVuetifyLocal } from "vuetify";
+import { useRoute } from "vue-router";
 
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
@@ -11,12 +12,64 @@ import Navigation from "./views/Layout/Navigation.vue";
 import Topbar from "./views/Layout/Topbar.vue";
 import ReleaseNoteDialog from "./views/Layout/ReleaseNoteDialog.vue";
 import AiAssistantFab from "./components/AiAssistantFab.vue";
+import { clearMcpPageState, setMcpPageState } from "./utils/aiContext.ts";
+import type { TMcpPageName } from "@/shared/mcpBridge.ts";
 
 const { current: currentVuetifyLocal } = useVuetifyLocal();
 const { locale: currentVueI18nLocal } = useI18n({ useScope: "global" });
 
 const configStore = useConfigStore();
 const runtimeStore = useRuntimeStore();
+const route = useRoute();
+
+const routePageNames: Record<string, TMcpPageName> = {
+  SearchEntity: "search",
+  MyData: "my-data",
+  SearchResultSnapshot: "snapshot",
+  DownloadHistory: "download-history",
+  MyCollection: "collection",
+  KeepUploadTask: "reseed",
+  MyClient: "downloaders",
+  SetDownloader: "settings-downloader",
+  SetBase: "settings-base",
+  SetBaseGeneral: "settings-base",
+  SetBaseToolbar: "settings-base",
+  SetBaseBrowserIntegration: "settings-base",
+  SetBaseUserData: "settings-base",
+  SetBaseSearch: "settings-base",
+  SetBaseMovieInformation: "settings-base",
+  SetBaseAiAssistant: "settings-base",
+  SetBaseDownload: "settings-base",
+  SetBaseAdvanced: "settings-base",
+  SetSite: "settings-site",
+  SetDownloadPaths: "settings-download-paths",
+  SetSearchSolution: "settings-search-solution",
+  SetBackup: "settings-backup",
+  TechnologyStack: "about",
+  SpecialThank: "about",
+  Logger: "about",
+  UserDataTimeline: "timeline",
+  UserDataStatistic: "statistic",
+  ContextMenuLinkPush: "link-push",
+};
+
+let publishedPage: TMcpPageName | undefined;
+watch(
+  () => [String(route.name ?? ""), route.fullPath] as const,
+  ([name, fullPath]) => {
+    const page = routePageNames[name];
+    if (publishedPage && publishedPage !== page) clearMcpPageState(publishedPage);
+    publishedPage = page;
+    if (page && page !== "search" && page !== "my-data") {
+      setMcpPageState(page, { route: fullPath, visible: true });
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (publishedPage) clearMcpPageState(publishedPage);
+});
 
 watch(
   () => configStore.lang,

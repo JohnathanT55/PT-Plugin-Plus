@@ -34,6 +34,35 @@ export interface IMcpConfirmationExecution extends IMcpPendingConfirmation {
   scope: string;
 }
 
+/**
+ * Fetches the trusted stored proposal, establishes the bridge session, and
+ * only then consumes a one-shot approval. Keeping this sequence explicit
+ * ensures a temporarily unavailable session cannot strand the approval.
+ */
+export async function executeStoredMcpConfirmation<TSession, TResult>(
+  confirmationId: string,
+  dependencies: {
+    getExecution: (id: string) => IMcpConfirmationExecution | undefined;
+    getSession: () => Promise<TSession | undefined>;
+    approve: (id: string, scope: string) => string | undefined;
+    request: (session: TSession, proposal: { confirmationId: string; capability: string; input: unknown; token: string }) => Promise<TResult>;
+  },
+): Promise<{ status: "missing" } | { status: "session_unavailable" } | { status: "approval_expired" } | { status: "executed"; result: TResult }> {
+  const execution = dependencies.getExecution(confirmationId);
+  if (!execution || execution.status !== "pending") return { status: "missing" };
+  const session = await dependencies.getSession();
+  if (!session) return { status: "session_unavailable" };
+  const token = dependencies.approve(confirmationId, execution.scope);
+  if (!token) return { status: "approval_expired" };
+  const result = await dependencies.request(session, {
+    confirmationId,
+    capability: execution.capability,
+    input: structuredClone(execution.input),
+    token,
+  });
+  return { status: "executed", result };
+}
+
 type ConfirmationOptions = {
   now?: () => number;
   ttlMs?: number;
@@ -164,5 +193,17 @@ export class McpConfirmationStore {
   list(scope = ""): IMcpPendingConfirmation[] {
     this.prune();
     return [...this.pending.values()].filter((item) => item.scope === scope).map((item) => this.publicItem(item));
+  }
+
+  /**
+   * Local-only projection for the PTPP confirmation surface. The exact input
+   * is needed to approve the original proposal, but this method is never
+   * exposed through MCP discovery or the bridge server.
+   */
+  listForUi(scope = ""): IMcpConfirmationExecution[] {
+    this.prune();
+    return [...this.pending.values()]
+      .filter((item) => item.scope === scope && item.status === "pending")
+      .map((item) => ({ ...this.publicItem(item), input: structuredClone(item.input), scope: item.scope }));
   }
 }

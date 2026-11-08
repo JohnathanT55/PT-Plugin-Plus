@@ -39,8 +39,8 @@ import { createMcpSiteCapabilities } from "./mcpSiteCapabilities.ts";
 import { createMcpSearchSolutionCapabilities } from "./mcpSearchSolutionCapabilities.ts";
 import { createMcpUserDataHistoryCapabilities } from "./mcpUserDataHistoryCapabilities.ts";
 import { createMcpBackupCapabilities } from "./mcpBackupCapabilities.ts";
-import { McpConfirmationStore } from "./mcpConfirmation.ts";
-import { McpOperationService } from "./mcpOperationService.ts";
+import { executeStoredMcpConfirmation, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { classifyMcpOperationOutcome, McpOperationService } from "./mcpOperationService.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import { createMcpFileCapabilities } from "./mcpFileCapabilities.ts";
 import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
@@ -48,6 +48,8 @@ import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 import { createMcpBackupCommandService } from "./mcpBackupService.ts";
 import { restoreBackupData } from "./backup.ts";
+import { copyTextToClipboard } from "./clipboardText.ts";
+import { getReseedItemsSignature } from "@/shared/mcpBridge.ts";
 
 const PROTOCOL_VERSION = 1 as const;
 
@@ -60,7 +62,31 @@ const EXTENSION_VERSION = __EXT_VERSION__.replace(/^v/, "");
 const PAGE_CONTEXT_FIELDS = ["searchKey", "torrentTitles", "torrentResults", "siteSummary", "failures"] as const;
 type TPageContext = NonNullable<IAiAssistRequest["context"]>;
 type TPageName = TMcpPageName;
-const PAGE_NAMES = ["search", "my-data", "snapshot", "download-history", "collection", "reseed", "downloaders"] as const;
+const PAGE_NAMES = [
+  "search", "my-data", "snapshot", "download-history", "collection", "reseed", "downloaders",
+  "settings-downloader", "settings-base", "settings-site", "settings-download-paths", "settings-search-solution", "settings-backup",
+  "about", "timeline", "statistic", "link-push",
+] as const;
+
+const ROUTE_CATALOG = [
+  { id: "my-data", path: "/my-data", title: "我的数据" },
+  { id: "downloaders", path: "/my-client", title: "我的下载器" },
+  { id: "search", path: "/search-entity", title: "搜索结果" },
+  { id: "snapshot", path: "/search-result-snapshot", title: "搜索快照" },
+  { id: "download-history", path: "/download-history", title: "下载历史" },
+  { id: "collection", path: "/my-collection", title: "收藏列表" },
+  { id: "reseed", path: "/keep-upload-task", title: "辅种任务" },
+  { id: "settings-downloader", path: "/set-downloader", title: "下载服务器" },
+  { id: "settings-base", path: "/set-base", title: "常规设置" },
+  { id: "settings-site", path: "/set-site", title: "站点设置" },
+  { id: "settings-download-paths", path: "/set-download-paths", title: "下载目录" },
+  { id: "settings-search-solution", path: "/set-search-solution", title: "搜索方案" },
+  { id: "settings-backup", path: "/set-backup", title: "备份与恢复" },
+  { id: "about", path: "/technology-stack", title: "关于" },
+  { id: "timeline", path: "/user-data-timeline", title: "数据时间线" },
+  { id: "statistic", path: "/user-data-statistic", title: "数据统计" },
+  { id: "link-push", path: "/link-push", title: "链接推送" },
+] as const;
 
 interface StoredPageContext {
   page: TPageName;
@@ -110,6 +136,32 @@ const capabilityDescriptors: IMcpCapabilityDescriptor[] = [
     },
     outputSchema: { type: "object" },
     maxResultBytes: 32_768,
+  },
+  {
+    id: "ptpp.ui.routes",
+    version: 1,
+    kind: "query",
+    sensitivity: "public",
+    description: "读取 PTPP 可打开的内部页面目录；只返回固定路由标识和产品标题。",
+    confirmation: "none",
+    outputSchema: { type: "object" },
+    maxResultBytes: 16_384,
+  },
+  {
+    id: "ptpp.ui.open",
+    version: 1,
+    kind: "action",
+    sensitivity: "private",
+    description: "打开一个固定的 PTPP 内部页面，不接受外部 URL 或脚本。",
+    confirmation: "none",
+    inputSchema: {
+      type: "object",
+      properties: { route: { type: "string", enum: ROUTE_CATALOG.map((item) => item.id) } },
+      required: ["route"],
+      additionalProperties: false,
+    },
+    outputSchema: { type: "object" },
+    maxResultBytes: 8_192,
   },
 ];
 const mcpBusiness = createMcpBusinessCapabilities((type, data) => sendMessage(type as any, data as any));
@@ -176,7 +228,7 @@ capabilityDescriptors.push(
     sensitivity: "private",
     description: "分页读取 MCP 写操作的安全结果摘要，不返回原始参数、凭据或完整业务响应。",
     confirmation: "none",
-    inputSchema: { type: "object", properties: { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { scope: { type: "string", maxLength: 200 }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
     outputSchema: { type: "object" },
     maxResultBytes: 65_536,
   },
@@ -187,9 +239,31 @@ capabilityDescriptors.push(
     sensitivity: "private",
     description: "读取一个 MCP 写操作的安全状态与结果摘要。",
     confirmation: "none",
-    inputSchema: { type: "object", properties: { operationId: { type: "string", minLength: 1, maxLength: 200 } }, required: ["operationId"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { operationId: { type: "string", minLength: 1, maxLength: 200 }, scope: { type: "string", maxLength: 200 } }, required: ["operationId"], additionalProperties: false },
     outputSchema: { type: "object" },
     maxResultBytes: 32_768,
+  },
+  {
+    id: "ptpp.operations.pending",
+    version: 1,
+    kind: "query",
+    sensitivity: "private",
+    description: "读取尚未完成的确认提案安全摘要，便于恢复确认闭环；不返回原始参数、凭据或下载链接。",
+    confirmation: "none",
+    inputSchema: { type: "object", properties: { scope: { type: "string", maxLength: 200 }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
+    outputSchema: { type: "object" },
+    maxResultBytes: 32_768,
+  },
+  {
+    id: "ptpp.operations.cancel",
+    version: 1,
+    kind: "action",
+    sensitivity: "private",
+    description: "取消一个尚未执行的确认提案；取消不会触发业务副作用。",
+    confirmation: "none",
+    inputSchema: { type: "object", properties: { confirmationId: { type: "string", minLength: 1, maxLength: 200 } }, required: ["confirmationId"], additionalProperties: false },
+    outputSchema: { type: "object" },
+    maxResultBytes: 8_192,
   },
 );
 
@@ -261,15 +335,41 @@ registerCapability("ptpp.page_context", async (input) => {
     context: limitPageContext(stored?.context, request),
   };
 });
+registerCapability("ptpp.ui.routes", async () => ({ routes: ROUTE_CATALOG.map((item) => ({ ...item })), count: ROUTE_CATALOG.length }));
+registerCapability("ptpp.ui.open", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const route = typeof value.route === "string" ? value.route : "";
+  const target = ROUTE_CATALOG.find((item) => item.id === route);
+  if (!target) throw safeError("route is not a supported PTPP page");
+  await sendMessage("openOptionsPage", { path: target.path, reuseExisting: true });
+  return { status: "opened", route: target.id };
+});
 registerCapability("ptpp.operations.list", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return await operationService.list({ offset: Number(value.offset), limit: Number(value.limit) });
+  return await operationService.list({ scope: typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined, offset: Number(value.offset), limit: Number(value.limit) });
 });
 registerCapability("ptpp.operations.get", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
   const operationId = typeof value.operationId === "string" ? value.operationId.trim().slice(0, 200) : "";
   if (!operationId) throw safeError("operationId is required");
-  return { operation: await operationService.get(operationId) };
+  return { operation: await operationService.get(operationId, typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined) };
+});
+registerCapability("ptpp.operations.pending", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const scope = typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined;
+  const operations = await operationService.list({ status: "pending", scope, offset: Number(value.offset), limit: Number(value.limit) });
+  const confirmations = confirmationStore.list(scope ?? "")
+    .filter((item) => operations.items.some((operation) => operation.confirmationId === item.confirmationId))
+    .map((item) => ({ confirmationId: item.confirmationId, capability: item.capability, summary: item.summary, diff: item.diff, expiresAt: item.expiresAt }));
+  return { ...operations, confirmations };
+});
+registerCapability("ptpp.operations.cancel", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const confirmationId = typeof value.confirmationId === "string" ? value.confirmationId.trim().slice(0, 200) : "";
+  if (!confirmationId) throw safeError("confirmationId is required");
+  const revoked = confirmationStore.revoke(confirmationId);
+  const decided = await operationService.decide(confirmationId, "cancelled");
+  return { status: revoked || decided ? "cancelled" : "not_found", confirmationId };
 });
 
 function safeError(message: string): Error {
@@ -351,6 +451,7 @@ const commandSummaries: Record<TMcpCommandName, string> = {
   "reseed.update": "修改辅种任务下载设置",
   "reseed.set_base": "切换辅种任务基准种子",
   "reseed.send": "推送辅种任务种子",
+  "reseed.copy_links": "复制辅种任务链接",
   "downloaders.pause": "暂停下载器任务",
   "downloaders.resume": "继续下载器任务",
   "downloaders.delete": "删除下载器任务",
@@ -576,8 +677,22 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       return { status: failedCount ? "partial_failure" : "executed", totalCount: items.length, successCount, pendingCount, failedCount };
     }
     case "reseed.delete":
-      await sendMessage("deleteKeepUploadTask", commandString(value, "taskId", 240));
-      return { status: "executed" };
+      {
+        const requested = Array.isArray(value.taskIds)
+          ? value.taskIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240))
+          : [];
+        const fallback = typeof value.taskId === "string" && value.taskId.trim() ? [value.taskId.trim().slice(0, 240)] : [];
+        const taskIds = [...new Set([...requested, ...fallback])];
+        if (!taskIds.length) throw new Error("taskId or taskIds is required");
+        if (taskIds.length > 100) throw new Error("At most 100 reseed tasks can be deleted per operation");
+        let successCount = 0;
+        let failedCount = 0;
+        for (const taskId of taskIds) {
+          try { await sendMessage("deleteKeepUploadTask", taskId); successCount += 1; }
+          catch { failedCount += 1; }
+        }
+        return { status: failedCount ? "partial_failure" : "executed", totalCount: taskIds.length, successCount, failedCount };
+      }
     case "reseed.clear":
       await sendMessage("clearKeepUploadTasks", undefined);
       return { status: "executed" };
@@ -624,6 +739,9 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       if (!task || !Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= task.items.length) {
         return { status: "not_found", taskId, itemIndex };
       }
+      if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
+        return { status: "conflict", taskId, reason: "reseed task members changed" };
+      }
       if (itemIndex === 0) return { status: "no_change", taskId, itemIndex };
       const next = structuredClone(task);
       const selected = next.items[itemIndex];
@@ -656,6 +774,9 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
+        return { status: "conflict", taskId, reason: "reseed task members changed" };
+      }
       const selectedItems = mode === "base" ? task.items.slice(0, 1) : mode === "others" ? task.items.slice(1) : task.items.slice();
       if (!selectedItems.length) return { status: "no_change", taskId, mode, totalCount: 0 };
       const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
@@ -696,6 +817,19 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const result = await executeLocalCommand("download_history.retry", { items });
       return { ...(result && typeof result === "object" ? result : {}), taskId, mode };
     }
+    case "reseed.copy_links": {
+      const taskId = commandString(value, "taskId", 240);
+      const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
+      const task = tasks.find((item) => item && item.id === taskId);
+      if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
+        return { status: "conflict", taskId, reason: "reseed task members changed" };
+      }
+      const urls = task.items.map((item) => item.url).filter((url): url is string => typeof url === "string" && Boolean(url.trim()));
+      if (!urls.length) return { status: "no_change", taskId, totalCount: 0 };
+      const copied = copyTextToClipboard(urls.join("\n"));
+      return copied ? { status: "executed", taskId, copiedCount: urls.length } : { status: "failed", taskId, copiedCount: 0 };
+    }
     case "downloaders.pause":
     case "downloaders.resume":
     case "downloaders.delete": {
@@ -705,12 +839,18 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
         : [commandString(value, "torrentId", 240)];
       const removeData = command === "downloaders.delete" && value.removeData === true;
       let successCount = 0;
+      const errors: string[] = [];
       for (const id of torrentIds) {
         const message = command === "downloaders.pause" ? "pauseClientTorrent" : command === "downloaders.resume" ? "resumeClientTorrent" : "deleteClientTorrent";
-        const result = await sendMessage(message, { downloaderId, id, ...(command === "downloaders.delete" ? { removeData } : {}) });
-        if (result && typeof result === "object" && (result as { success?: unknown }).success === true) successCount += 1;
+        try {
+          const result = await sendMessage(message, { downloaderId, id, ...(command === "downloaders.delete" ? { removeData } : {}) });
+          if (result && typeof result === "object" && (result as { success?: unknown }).success === true) successCount += 1;
+          else errors.push(`${id}: operation failed`);
+        } catch (error) {
+          errors.push(`${id}: ${error instanceof Error ? error.message.slice(0, 160) : "operation failed"}`);
+        }
       }
-      return { status: successCount === torrentIds.length ? "executed" : "partial_failure", totalCount: torrentIds.length, successCount, failedCount: torrentIds.length - successCount };
+      return { status: successCount === torrentIds.length ? "executed" : "partial_failure", totalCount: torrentIds.length, successCount, failedCount: torrentIds.length - successCount, ...(errors.length ? { errors: errors.slice(0, 20) } : {}) };
     }
     case "backups.run": {
       const backupServerId = commandString(value, "backupServerId", 240);
@@ -793,22 +933,15 @@ onMessage("executePtpCommand", async ({ data }) => {
   if (source === "mcp" || source === "ai") return await executeLocalCommand(command, input);
   try {
     const result = await executeLocalCommand(command, input);
-    const resultObject = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : undefined;
-    const partial = resultObject?.status === "partial_failure" || (typeof resultObject?.failedCount === "number" && resultObject.failedCount > 0);
+    const classified = classifyMcpOperationOutcome(result);
     await operationService.recordCompleted({
       capability,
       source,
       scope: "local-command",
       summary: commandSummaries[command],
-      status: partial ? "failed" : "done",
-      result: {
-        status: partial ? "partial_failure" : "executed",
-        success: !partial,
-        ...(typeof resultObject?.totalCount === "number" ? { totalCount: resultObject.totalCount } : {}),
-        ...(typeof resultObject?.successCount === "number" ? { successCount: resultObject.successCount } : {}),
-        ...(typeof resultObject?.failedCount === "number" ? { failedCount: resultObject.failedCount } : {}),
-      },
-      ...(partial ? { error: { code: "partial_failure", message: "部分项目执行失败，请核对各项结果。" } } : {}),
+      status: classified.status,
+      ...(classified.result ? { result: classified.result } : {}),
+      ...(classified.error ? { error: classified.error } : {}),
     });
     return result;
   } catch (error) {
@@ -1054,17 +1187,25 @@ async function requestAiAssistant(data: IAiAssistRequest): Promise<IAiAssistResp
 onMessage("runAiAssistant", async ({ data }) => requestAiAssistant(data));
 onMessage("confirmMcpAction", async ({ data }) => {
   try {
-    const token = confirmationStore.approve(data.confirmationId);
-    if (!token) {
+    const result = await executeStoredMcpConfirmation(data.confirmationId, {
+      getExecution: (id) => confirmationStore.getExecution(id),
+      getSession: () => syncSessionConfig(),
+      approve: (id, scope) => confirmationStore.approve(id, scope),
+      request: async (session, proposal) => await requestBridge<{ ok?: boolean; result?: unknown; error?: { message?: string } }>(
+        `/v1/session/${encodeURIComponent(session.sessionId)}/request`,
+        { capability: proposal.capability, input: proposal.input, confirmationId: proposal.confirmationId, confirmationToken: proposal.token },
+      ),
+    });
+    if (result.status === "missing") {
       await operationService.decide(data.confirmationId, "expired");
       return { ok: false, error: "确认请求已过期、已取消或不再匹配" };
     }
-    const session = await syncSessionConfig();
-    if (!session) return { ok: false, error: "MCP bridge 会话暂不可用" };
-    const response = await requestBridge<{ ok?: boolean; result?: unknown; error?: { message?: string } }>(
-      `/v1/session/${encodeURIComponent(session.sessionId)}/request`,
-      { capability: data.capability, input: data.input, confirmationId: data.confirmationId, confirmationToken: token },
-    );
+    if (result.status === "session_unavailable") return { ok: false, error: "MCP bridge 会话暂不可用" };
+    if (result.status === "approval_expired") {
+      await operationService.decide(data.confirmationId, "expired");
+      return { ok: false, error: "确认请求已过期、已取消或不再匹配" };
+    }
+    const response = result.result;
     return { ok: response.ok === true, result: response.result, ...(response.error?.message ? { error: response.error.message } : {}) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "确认操作失败" };
@@ -1074,6 +1215,16 @@ onMessage("cancelMcpAction", async ({ data }) => {
   const revoked = confirmationStore.revoke(data.confirmationId);
   if (revoked) await operationService.decide(data.confirmationId, "cancelled");
   return revoked;
+});
+onMessage("getMcpPendingConfirmations", async () => confirmationStore.listForUi());
+onMessage("getMcpOperations", async ({ data }) => {
+  const requested = Number(data?.limit);
+  const limit = Number.isFinite(requested) ? Math.min(100, Math.max(1, Math.floor(requested))) : 10;
+  const page = await operationService.list({ limit });
+  return page.items.map(({ operationId, capability, source, summary, createdAt, updatedAt, status, result, error }) => ({
+    operationId, capability, source, summary, createdAt, updatedAt, status,
+    ...(result ? { result } : {}), ...(error ? { error } : {}),
+  }));
 });
 onMessage("getMcpBridgeStatus", async () => handshake(false));
 onMessage("testMcpBridge", async () => handshake(true));

@@ -120,6 +120,36 @@
   "Logger": {
     "action": {
       "details": "详细信息"
+    },
+    "operations": {
+      "pendingTitle": "待确认操作",
+      "historyTitle": "操作记录",
+      "emptyPending": "没有待确认操作",
+      "emptyHistory": "暂无操作记录",
+      "refresh": "刷新操作记录",
+      "time": "时间",
+      "operation": "操作",
+      "source": "来源",
+      "outcome": "结果",
+      "detailsColumn": "详情",
+      "confirm": "确认执行",
+      "cancel": "取消",
+      "expires": "到期",
+      "missing": "未设置",
+      "confirmFailed": "确认未执行",
+      "cancelUnavailable": "该确认已失效或已处理",
+      "loadFailed": "加载审计信息失败",
+      "status": {
+        "success": "成功",
+        "failed": "失败",
+        "partial": "部分失败",
+        "cancelled": "已取消",
+        "expired": "已过期",
+        "rejected": "已拒绝",
+        "running": "处理中",
+        "unknown": "待核对",
+        "pending": "待确认"
+      }
     }
   },
   "MediaServerEntity": {
@@ -1677,6 +1707,7 @@
       "invalid": "修改未通过校验，因此没有应用。",
       "confirmation_required": "服务端要求新的确认，原草案未应用。",
       "failed": "操作失败，设置未应用。",
+      "partial_failure": "操作仅部分完成，请检查已应用与失败的项目。",
       "not_found": "确认已失效或不存在。",
       "cancelled": "确认已取消，设置未修改。"
     },
