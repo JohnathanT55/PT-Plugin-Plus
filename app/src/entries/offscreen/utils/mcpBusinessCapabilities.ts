@@ -1,5 +1,6 @@
 import { getDefinedSiteMetadata, getNextLevelUnMet, type IUserInfo, type ILevelRequirement } from "@ptd/site";
-import { normalizeJoinTime, projectLevelStats, projectRegistrationProgress } from "@/shared/mcpRedaction.ts";
+import { normalizeJoinTime, projectLevelStats, projectRegistrationProgress, redactMcpText } from "@/shared/mcpRedaction.ts";
+import { projectBackupFile, projectBackupPreview } from "./mcpBackupProjection.ts";
 
 import type { IMcpCapabilityDescriptor, IMcpSearchPresentationPayload, TMcpCapabilityName } from "@/shared/mcpBridge.ts";
 import type { IMcpToolRequest } from "@/shared/mcpBridge.ts";
@@ -91,6 +92,19 @@ const businessSchemas: Partial<Record<TMcpCapabilityName, { inputSchema: TJsonSc
   "ptpp.backups.history": {
     inputSchema: objectSchema({ backupServerId: { type: "string", minLength: 1 }, ...paginationProperties }, ["backupServerId"]),
     outputSchema: objectSchema({ items: { type: "array", items: { type: "object" } }, total: { type: "integer" }, offset: { type: "integer" }, limit: { type: "integer" }, nextOffset: { type: "integer" } }),
+  },
+  "ptpp.backups.files": {
+    inputSchema: objectSchema({
+      backupServerId: { type: "string", minLength: 1 },
+      disposition: { enum: ["keep", "candidate", "protected"] },
+      classification: { enum: ["automatic", "manual", "legacy", "otherServer", "temporary", "unverified"] },
+      ...paginationProperties,
+    }, ["backupServerId"]),
+    outputSchema: objectSchema({ items: { type: "array", items: { type: "object" } }, total: { type: "integer" }, offset: { type: "integer" }, limit: { type: "integer" }, nextOffset: { type: "integer" } }),
+  },
+  "ptpp.backups.cleanup_preview": {
+    inputSchema: objectSchema({ backupServerId: { type: "string", minLength: 1 }, includeLegacyOnce: { type: "boolean" } }, ["backupServerId"]),
+    outputSchema: { type: "object" },
   },
 };
 
@@ -226,6 +240,8 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
     ["ptpp.signin.run", "action", "手动执行单站点签到。"],
     ["ptpp.backups.list", "query", "读取备份服务器摘要。"],
     ["ptpp.backups.history", "query", "读取备份历史摘要，不返回路径或配置。"],
+    ["ptpp.backups.files", "query", "读取远程备份文件的分类摘要，不返回文件名、路径、凭据或备份内容。"],
+    ["ptpp.backups.cleanup_preview", "query", "按当前保留策略预览可清理的备份文件，不执行删除。"],
   ] as const).map(([id, kind, description]) => ({
     id: id as TMcpCapabilityName,
     version: 1 as const,
@@ -321,6 +337,23 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
     const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
     const history = metadata?.backupServers?.[id]?.backupHistory ?? [];
     return paginate(history.map((item: any) => ({ id: item.id, startedAt: item.startedAt, finishedAt: item.finishedAt, durationMs: item.durationMs, status: item.status, trigger: item.trigger, retryIndex: item.retryIndex, fields: item.fields, cleanup: item.cleanup, error: item.error })), input);
+  });
+  handlers.set("ptpp.backups.files", async (input) => {
+    const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+    const id = typeof value.backupServerId === "string" ? value.backupServerId.trim() : "";
+    if (!id) throw new Error("backupServerId is required");
+    const raw = await sendMessage("getBackupHistory", id);
+    const files = (Array.isArray(raw) ? raw : []).map(projectBackupFile);
+    const disposition = typeof value.disposition === "string" ? value.disposition : "";
+    const classification = typeof value.classification === "string" ? value.classification : "";
+    const filtered = files.filter((file) => (!disposition || file.disposition === disposition) && (!classification || file.classification === classification));
+    return paginate(filtered, input);
+  });
+  handlers.set("ptpp.backups.cleanup_preview", async (input) => {
+    const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+    const id = typeof value.backupServerId === "string" ? value.backupServerId.trim() : "";
+    if (!id) throw new Error("backupServerId is required");
+    return projectBackupPreview(await sendMessage("previewBackupCleanup", { backupServerId: id, includeLegacyOnce: value.includeLegacyOnce === true }));
   });
   return { descriptors, handlers };
 }

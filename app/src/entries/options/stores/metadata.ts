@@ -522,17 +522,18 @@ export const useMetadataStore = defineStore("metadata", {
 
     async editSearchSnapshotDataName(id: TSearchSnapshotKey, name: string) {
       this.snapshots[id].name = name;
+      await sendMessage("executePtpCommand", { command: "snapshots.rename", input: { snapshotId: id, name }, source: "ui" });
       await this.$save();
     },
 
     async removeSearchSnapshotData(id: TSearchSnapshotKey) {
       delete this.snapshots[id]; // 删除搜索快照元数据
-      await sendMessage("removeSearchResultSnapshotData", id); // 删除搜索快照数据
+      await sendMessage("executePtpCommand", { command: "snapshots.delete", input: { snapshotId: id }, source: "ui" });
       await this.$save();
     },
 
     async clearSearchSnapshotData() {
-      await sendMessage("clearSearchResultSnapshotData", undefined);
+      await sendMessage("executePtpCommand", { command: "snapshots.clear", input: {}, source: "ui" });
       this.snapshots = {};
     },
 

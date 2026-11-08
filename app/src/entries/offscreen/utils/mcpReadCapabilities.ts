@@ -17,6 +17,34 @@ const pagination = {
   limit: { type: "integer", minimum: 1, maximum: 100 },
 };
 
+const collectionListSchema = objectSchema({
+  ...pagination,
+  query: { type: "string", maxLength: 240 },
+  groupId: { type: "string", maxLength: 120 },
+  siteId: { type: "string", maxLength: 120 },
+  imdbId: { type: "string", maxLength: 32 },
+  doubanId: { type: "string", maxLength: 32 },
+});
+
+const downloadHistoryListSchema = objectSchema({
+  ...pagination,
+  query: { type: "string", maxLength: 240 },
+  siteId: { type: "string", maxLength: 120 },
+  downloaderId: { type: "string", maxLength: 120 },
+  status: { type: "string", maxLength: 40 },
+  minSize: { type: "number", minimum: 0 },
+  maxSize: { type: "number", minimum: 0 },
+  downloadedAfter: { type: "number", minimum: 0 },
+  downloadedBefore: { type: "number", minimum: 0 },
+});
+
+const reseedListSchema = objectSchema({
+  ...pagination,
+  query: { type: "string", maxLength: 240 },
+  siteId: { type: "string", maxLength: 120 },
+  downloaderId: { type: "string", maxLength: 120 },
+});
+
 function page(input: unknown, defaultLimit = 25) {
   const value = input && typeof input === "object" ? input as JsonObject : {};
   const offset = Number(value.offset);
@@ -47,9 +75,15 @@ function number(value: unknown): number | undefined {
 }
 
 function safeItemKey(item: JsonObject, index: number): string {
-  // The stable key is intentionally opaque: links and URLs never cross the
-  // extension boundary, while callers can still refer to an item in a report.
-  const source = `${text(item.siteId) ?? "site"}|${text(item.title, 180) ?? "item"}|${number(item.time) ?? index}`;
+  // Prefer a stored item id or detail link as the local identity. The raw
+  // value is hashed in the extension and never crosses the MCP boundary, so
+  // changing a display title does not invalidate a previously returned key.
+  const explicit = typeof item.id === "string" && item.id.trim()
+    ? item.id.trim()
+    : typeof item.link === "string" && item.link.trim()
+      ? item.link.trim()
+      : undefined;
+  const source = explicit ?? `${text(item.siteId) ?? "site"}|${text(item.title, 180) ?? "item"}|${number(item.time) ?? index}`;
   let hash = 2166136261;
   for (let i = 0; i < source.length; i += 1) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619);
   return `item-${(hash >>> 0).toString(16).padStart(8, "0")}`;
@@ -72,6 +106,7 @@ function projectCollection(input: unknown) {
   const items = Array.isArray(state.items)
     ? state.items.map((item, index) => {
         const value = item && typeof item === "object" ? item as JsonObject : {};
+        const movieInfo = value.movieInfo && typeof value.movieInfo === "object" && !Array.isArray(value.movieInfo) ? value.movieInfo as JsonObject : {};
         return {
           itemKey: safeItemKey(value, index),
           siteId: text(value.siteId),
@@ -81,6 +116,9 @@ function projectCollection(input: unknown) {
           savedAt: number(value.time),
           groupIds: Array.isArray(value.groups) ? value.groups.filter((id): id is string => typeof id === "string").slice(0, 20) : [],
           imdbId: text(value.imdbId, 32),
+          doubanId: text(movieInfo.doubanId, 32),
+          movieTitle: text(movieInfo.title, 240),
+          movieAltTitle: text(movieInfo.alt_title, 240),
         };
       })
     : [];
@@ -177,9 +215,9 @@ function projectSnapshot(input: unknown, id: string) {
 
 export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusinessRegistry {
   const descriptors: IMcpCapabilityDescriptor[] = ([
-    ["ptpp.collections.list", "读取收藏项目与分组摘要，不返回详情链接。", objectSchema(pagination)],
-    ["ptpp.download_history.list", "读取下载历史摘要，不返回下载链接、请求头或保存路径。", objectSchema(pagination)],
-    ["ptpp.reseed.list", "读取辅种任务摘要，不返回磁链、下载链接或保存路径。", objectSchema(pagination)],
+    ["ptpp.collections.list", "读取收藏项目与分组摘要，不返回详情链接；支持按文字、站点、IMDb 或分组过滤。", collectionListSchema],
+    ["ptpp.download_history.list", "读取下载历史摘要并按文字、站点、下载器、状态、大小或时间过滤，不返回下载链接、请求头或保存路径。", downloadHistoryListSchema],
+    ["ptpp.reseed.list", "读取辅种任务摘要并按文字、站点或下载器过滤，不返回磁链、下载链接或保存路径。", reseedListSchema],
     ["ptpp.downloaders.torrents", "读取指定下载器的任务摘要，不返回地址、凭据或完整保存路径。", objectSchema({ downloaderId: { type: "string", minLength: 1 }, ...pagination }, ["downloaderId"])],
     ["ptpp.snapshots.list", "读取搜索快照的摘要和有限结果，不返回详情链接。", objectSchema(pagination)],
     ["ptpp.snapshots.get", "读取单个搜索快照的有限结果，不返回详情链接。", objectSchema({ snapshotId: { type: "string", minLength: 1 } }, ["snapshotId"])],
@@ -199,18 +237,70 @@ export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusines
   handlers.set("ptpp.collections.list", async (input) => {
     const state = await sendMessage("getPtppCollectionState");
     const projected = projectCollection(state);
-    const pageResult = paginate(projected.items, input);
+    const value = input && typeof input === "object" && !Array.isArray(input) ? input as JsonObject : {};
+    const query = typeof value.query === "string" ? value.query.trim().toLocaleLowerCase() : "";
+    const groupId = typeof value.groupId === "string" ? value.groupId.trim() : "";
+    const siteId = typeof value.siteId === "string" ? value.siteId.trim().toLocaleLowerCase() : "";
+    const imdbId = typeof value.imdbId === "string" ? value.imdbId.trim().toLocaleLowerCase() : "";
+    const doubanId = typeof value.doubanId === "string" ? value.doubanId.trim().toLocaleLowerCase() : "";
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+    const filtered = projected.items.filter((item) => {
+      if (groupId === "__no_group__" && item.groupIds.length) return false;
+      if (groupId && groupId !== "__all__" && groupId !== "__no_group__" && !item.groupIds.includes(groupId)) return false;
+      if (siteId && (item.siteId ?? "").toLocaleLowerCase() !== siteId) return false;
+      if (imdbId && (item.imdbId ?? "").toLocaleLowerCase() !== imdbId) return false;
+      if (doubanId && (item.doubanId ?? "").toLocaleLowerCase() !== doubanId) return false;
+      if (!terms.length) return true;
+      const haystack = [item.title, item.subTitle, item.siteId, item.imdbId, item.doubanId, item.movieTitle, item.movieAltTitle].filter(Boolean).join(" ").toLocaleLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+    const pageResult = paginate(filtered, input);
     return { groups: projected.groups, defaultGroupId: projected.defaultGroupId, ...pageResult };
   });
   handlers.set("ptpp.download_history.list", async (input) => {
     const history = await sendMessage("getDownloadHistory");
     const projected = projectDownloadHistory(history);
-    return { ...paginate(projected.items, input), total: projected.items.length };
+    const value = input && typeof input === "object" && !Array.isArray(input) ? input as JsonObject : {};
+    const query = typeof value.query === "string" ? value.query.trim().toLocaleLowerCase() : "";
+    const siteId = typeof value.siteId === "string" ? value.siteId.trim().toLocaleLowerCase() : "";
+    const downloaderId = typeof value.downloaderId === "string" ? value.downloaderId.trim().toLocaleLowerCase() : "";
+    const status = typeof value.status === "string" ? value.status.trim().toLocaleLowerCase() : "";
+    const minSize = value.minSize === undefined ? undefined : Number(value.minSize);
+    const maxSize = value.maxSize === undefined ? undefined : Number(value.maxSize);
+    const downloadedAfter = value.downloadedAfter === undefined ? undefined : Number(value.downloadedAfter);
+    const downloadedBefore = value.downloadedBefore === undefined ? undefined : Number(value.downloadedBefore);
+    for (const [name, bound] of [["minSize", minSize], ["maxSize", maxSize], ["downloadedAfter", downloadedAfter], ["downloadedBefore", downloadedBefore]] as const) {
+      if (bound !== undefined && (!Number.isFinite(bound) || bound < 0)) throw new Error(`${name} must be a non-negative number`);
+    }
+    if (minSize !== undefined && maxSize !== undefined && minSize > maxSize) throw new Error("minSize must not exceed maxSize");
+    if (downloadedAfter !== undefined && downloadedBefore !== undefined && downloadedAfter > downloadedBefore) throw new Error("downloadedAfter must not exceed downloadedBefore");
+    const filtered = projected.items.filter((item) => {
+      if (siteId && (item.siteId ?? "").toLocaleLowerCase() !== siteId) return false;
+      if (downloaderId && (item.downloaderId ?? "").toLocaleLowerCase() !== downloaderId) return false;
+      if (status && (item.status ?? "").toLocaleLowerCase() !== status) return false;
+      if (minSize !== undefined && (item.size === undefined || item.size < minSize)) return false;
+      if (maxSize !== undefined && (item.size === undefined || item.size > maxSize)) return false;
+      if (downloadedAfter !== undefined && (item.downloadedAt === undefined || item.downloadedAt < downloadedAfter)) return false;
+      if (downloadedBefore !== undefined && (item.downloadedAt === undefined || item.downloadedAt > downloadedBefore)) return false;
+      if (!query) return true;
+      return [item.id, item.siteId, item.title, item.subTitle, item.downloaderId, item.status, item.error].filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
+    });
+    return paginate(filtered, input);
   });
   handlers.set("ptpp.reseed.list", async (input) => {
     const tasks = await sendMessage("getKeepUploadTasks");
     const projected = projectKeepUploadTasks(tasks);
-    return { ...paginate(projected.items, input), total: projected.items.length };
+    const value = input && typeof input === "object" && !Array.isArray(input) ? input as JsonObject : {};
+    const query = typeof value.query === "string" ? value.query.trim().toLocaleLowerCase() : "";
+    const siteId = typeof value.siteId === "string" ? value.siteId.trim().toLocaleLowerCase() : "";
+    const downloaderId = typeof value.downloaderId === "string" ? value.downloaderId.trim().toLocaleLowerCase() : "";
+    const filtered = projected.items.filter((item) => {
+      if (downloaderId && (item.downloaderId ?? "").toLocaleLowerCase() !== downloaderId) return false;
+      if (siteId && !item.sites.some((site) => site.toLocaleLowerCase() === siteId)) return false;
+      if (!query) return true;
+      return [item.taskId, item.title, item.downloaderId, ...item.sites, ...item.items.map((child) => child.title)].filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
+    });
+    return paginate(filtered, input);
   });
   handlers.set("ptpp.downloaders.torrents", async (input) => {
     const value = input && typeof input === "object" ? input as JsonObject : {};

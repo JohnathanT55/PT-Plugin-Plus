@@ -2,6 +2,18 @@ import { ref } from "vue";
 
 import { sendMessage } from "@/messages.ts";
 import type { IAiAssistRequest } from "@/shared/aiAssistant.ts";
+import type { IMcpPageState, TMcpPageName } from "@/shared/mcpBridge.ts";
+
+const pageInstanceIds = new Map<string, string>();
+
+function instanceIdFor(key: string): string {
+  let value = pageInstanceIds.get(key);
+  if (!value) {
+    value = crypto.randomUUID();
+    pageInstanceIds.set(key, value);
+  }
+  return value;
+}
 
 export interface IAiPageContext {
   context?: IAiAssistRequest["context"];
@@ -17,6 +29,7 @@ export function setAiPageContext(key: string, value: IAiPageContext) {
   if (key === "SearchEntity" || key === "MyData") {
     void sendMessage("setMcpPageContext", {
       page: key === "SearchEntity" ? "search" : "my-data",
+      instanceId: instanceIdFor(key),
       context: value.context,
     }).catch(() => undefined);
   }
@@ -29,6 +42,15 @@ export function clearAiPageContext(key: string) {
   if (key === "SearchEntity" || key === "MyData") {
     void sendMessage("setMcpPageContext", {
       page: key === "SearchEntity" ? "search" : "my-data",
+      instanceId: instanceIdFor(key),
     }).catch(() => undefined);
   }
+}
+
+export function setMcpPageState(page: Exclude<TMcpPageName, "search" | "my-data">, state: IMcpPageState) {
+  void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page), state }).catch(() => undefined);
+}
+
+export function clearMcpPageState(page: Exclude<TMcpPageName, "search" | "my-data">) {
+  void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page) }).catch(() => undefined);
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { onMounted, onUnmounted, ref, shallowRef, computed } from "vue";
+import { onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, computed, watch } from "vue";
 import type { DataTableHeader } from "vuetify";
 
 import { sendMessage } from "@/messages.ts";
@@ -8,6 +8,7 @@ import { formatDate } from "@/options/utils.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import type { ITorrentDownloadMetadata, TTorrentDownloadKey } from "@/shared/types.ts";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
 import SiteName from "@/options/components/SiteName.vue";
@@ -71,13 +72,28 @@ const showDeleteDialog = ref<boolean>(false);
 const toDeleteIds = ref<TTorrentDownloadKey[]>([]);
 const isClearingAll = ref(false);
 
+function publishMcpState() {
+  setMcpPageState("download-history", {
+    route: "DownloadHistory",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableWaitFilterRef.value ? { query: tableWaitFilterRef.value } : undefined,
+    sortBy: configStore.tableBehavior.DownloadHistory.sortBy,
+    itemsPerPage: configStore.tableBehavior.DownloadHistory.itemsPerPage,
+  });
+}
+
 async function deleteDownloadHistory(downloadHistoryIds: TTorrentDownloadKey[]) {
   toDeleteIds.value = downloadHistoryIds;
   showDeleteDialog.value = true;
 }
 
 async function confirmDeleteDownloadHistory(downloadHistoryId: TTorrentDownloadKey) {
-  return await sendMessage("deleteDownloadHistoryById", downloadHistoryId);
+  await sendMessage("executePtpCommand", {
+    command: "download_history.delete",
+    input: { downloadId: String(downloadHistoryId) },
+    source: "ui",
+  });
 }
 
 function handleDownloadHistoryDeleted() {
@@ -94,7 +110,7 @@ async function clearAllDownloadHistory() {
   isClearingAll.value = true;
   try {
     clearWatchingMap();
-    await sendMessage("clearDownloadHistory", undefined);
+    await sendMessage("executePtpCommand", { command: "download_history.clear", input: {}, source: "ui" });
     downloadHistory.value = {};
     tableSelected.value = [];
     tableCustomFilter.buildAdvanceItemPropsFn();
@@ -135,11 +151,14 @@ function viewDownloadDetail(history: ITorrentDownloadMetadata) {
 
 onMounted(() => {
   throttleLoadDownloadHistory();
+  publishMcpState();
 });
 
 onUnmounted(() => {
   clearWatchingMap();
 });
+onBeforeUnmount(() => clearMcpPageState("download-history"));
+watch([tableSelected, tableWaitFilterRef, () => configStore.tableBehavior.DownloadHistory.sortBy, () => configStore.tableBehavior.DownloadHistory.itemsPerPage], publishMcpState, { deep: true });
 </script>
 
 <template>

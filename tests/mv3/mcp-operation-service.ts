@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { McpOperationService, type IMcpOperationSnapshot } from "../../app/src/entries/offscreen/utils/mcpOperationService.ts";
+
+let clock = 1_000_000;
+let snapshot: IMcpOperationSnapshot = { version: 1, records: [] };
+let sequence = 0;
+const service = () => new McpOperationService({
+  now: () => clock,
+  createId: () => `operation-${++sequence}`,
+  load: async () => structuredClone(snapshot),
+  save: async (next) => { snapshot = structuredClone(next); },
+  retentionDays: 1,
+  maxRecords: 20,
+});
+
+const first = service();
+let invoked = 0;
+const request = { confirmationId: "confirmation-1", capability: "ptpp.settings.apply_patch", scope: "session-1", source: "mcp" as const, summary: "设置 http://127.0.0.1:19799 token=secret" };
+const proposal = await first.recordProposal({ ...request, confirmationId: "confirmation-proposal", summary: "修改 http://127.0.0.1:19799 token=secret" });
+assert.equal(proposal?.status, "pending", "a confirmation proposal is persisted before approval");
+assert.equal(proposal?.summary.includes("secret"), false, "proposal summaries are redacted before persistence");
+const duplicateProposal = await first.recordProposal({ ...request, confirmationId: "confirmation-proposal", summary: "different summary" });
+assert.equal(duplicateProposal?.operationId, proposal?.operationId, "duplicate proposals reuse one audit record");
+assert.equal(await first.decide("confirmation-proposal", "cancelled", "session-1"), true, "cancellation closes a pending proposal");
+assert.equal((await first.get(proposal!.operationId, "session-1"))?.error?.code, "cancelled");
+const approvedProposal = await first.recordProposal({ ...request, confirmationId: "confirmation-approved", summary: "修改设置" });
+assert.equal(approvedProposal?.status, "pending");
+const approvedResult = await first.execute({ ...request, confirmationId: "confirmation-approved" }, async () => ({ status: "applied" }));
+assert.equal(approvedResult.status, "done", "a pending proposal executes once after approval");
+const expiringProposal = await first.recordProposal({ ...request, confirmationId: "confirmation-expiring", expiresAt: clock + 100 });
+assert.equal(expiringProposal?.status, "pending");
+clock += 101;
+const expiredRecord = await first.get(expiringProposal!.operationId, "session-1");
+assert.equal(expiredRecord?.status, "failed", "expired pending confirmations become terminal audit records");
+assert.equal(expiredRecord?.error?.code, "expired");
+clock = 1_000_000;
+const [a, b] = await Promise.all([
+  first.execute(request, async () => { invoked++; return { status: "applied", changes: [{ path: "theme", after: "dark" }], secret: "must-not-persist" }; }),
+  first.execute(request, async () => { invoked++; return { status: "applied" }; }),
+]);
+assert.equal(invoked, 1, "concurrent duplicate confirmation is executed once");
+assert.equal(a.status, "done");
+assert.deepEqual(b, a, "duplicate callers receive the same operation result");
+assert.equal(snapshot.records[0].summary.includes("secret"), false, "credential text is removed from audit summary");
+assert.equal(JSON.stringify(snapshot).includes("must-not-persist"), false, "raw business output is not persisted");
+assert.equal(JSON.stringify(snapshot).includes("19799"), false, "local addresses are not persisted");
+
+const replay = await service().execute(request, async () => { invoked++; return { status: "deleted" }; });
+assert.deepEqual(replay, a, "replay after restart is deduplicated by confirmation id");
+assert.equal(invoked, 1);
+
+const failed = await first.execute({ ...request, confirmationId: "confirmation-2", summary: "delete item" }, async () => ({ status: "conflict" }));
+assert.equal(failed.status, "failed");
+assert.equal(failed.error?.code, "conflict");
+
+const nestedFailed = await first.execute({ ...request, confirmationId: "confirmation-nested", summary: "remote action" }, async () => ({ status: "executed", result: { success: false } }));
+assert.equal(nestedFailed.status, "failed", "nested remote failure must not be audited as executed");
+
+const uiRecord = await first.recordCompleted({
+  capability: "ptpp.command.collections.clear",
+  source: "ui",
+  scope: "local-command",
+  summary: "清空收藏 http://127.0.0.1:19799 token=secret",
+  result: { status: "executed", success: true },
+});
+assert.equal(uiRecord?.status, "done", "UI commands can record an already-confirmed terminal operation");
+assert.equal(uiRecord?.source, "ui");
+assert.equal(uiRecord?.error, undefined);
+assert.equal(JSON.stringify(uiRecord).includes("19799"), false, "UI operation summaries are redacted too");
+
+// A non-terminal record loaded after process shutdown is unknown and must not
+// cause a caller to execute the side effect again.
+snapshot = { version: 1, records: [{
+  operationId: "operation-running", confirmationId: "confirmation-running", capability: "ptpp.downloaders.pause",
+  scope: "session-1", source: "mcp", summary: "暂停任务", createdAt: clock, updatedAt: clock, status: "running",
+}] };
+const recovered = service();
+const listed = await recovered.list({ scope: "session-1" });
+assert.equal(listed.items[0].status, "unknown");
+assert.equal(listed.items[0].error?.code, "interrupted");
+const afterRestart = await recovered.execute({ confirmationId: "confirmation-running", capability: "ptpp.downloaders.pause", scope: "session-1" }, async () => {
+  throw new Error("must not retry unknown operation");
+});
+assert.equal(afterRestart.status, "unknown");
+assert.equal(afterRestart.error?.code, "interrupted");
+
+clock += 2 * 86_400_000;
+assert.equal((await recovered.list({ scope: "session-1" })).items.length, 0, "terminal unknown records follow the configured retention policy");
+
+console.log("MCP operation service tests passed: proposal audit, decisions, durable outcomes, dedupe, privacy and interrupted-operation handling.");

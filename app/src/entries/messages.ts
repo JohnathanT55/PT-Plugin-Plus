@@ -31,7 +31,7 @@ import type {
   IClassifiedBackupFile,
 } from "@foundation/backup/retention";
 import type { ISiteSignInResult } from "@/shared/siteSignIn.ts";
-import type { IMcpBridgeStatus, IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
+import type { IMcpBridgeStatus, IMcpCommandRequest, IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
 
 // 可序列化的种子信息，用于辅种检测
 export interface ITorrentInfoForVerification {
@@ -146,6 +146,8 @@ interface ProtocolMap extends TMessageMap {
   getSearchResultSnapshotData(snapshotId: TSearchSnapshotKey): ISearchData;
   saveSearchResultSnapshotData(data: { snapshotId: TSearchSnapshotKey; data: ISearchData }): void;
   removeSearchResultSnapshotData(snapshotId: TSearchSnapshotKey): void;
+  removeSearchResultSnapshot(snapshotId: TSearchSnapshotKey): void;
+  renameSearchResultSnapshot(data: { snapshotId: TSearchSnapshotKey; name: string }): void;
   clearSearchResultSnapshotData(): void;
 
   // 2.3 下载器、下载历史 ( utils/download )
@@ -226,8 +228,10 @@ interface ProtocolMap extends TMessageMap {
   getMcpBridgeStatus(): IMcpBridgeStatus;
   testMcpBridge(): IMcpBridgeStatus;
   syncMcpBridgeConfig(): void;
-  setMcpPageContext(data: { page: "search" | "my-data"; context?: IAiAssistRequest["context"] }): void;
+  setMcpPageContext(data: import("@/shared/mcpBridge.ts").IMcpPageContextRegistration): void;
   consumeMcpSearchPresentation(token: string): IMcpSearchPresentationPayload | { status: "pending" | "expired" } | undefined;
+  /** Execute a stable business command shared by UI and MCP. */
+  executePtpCommand(data: IMcpCommandRequest): unknown;
 
   // 2.6 备份/恢复 ( utils/backup )
   exportBackupData(data: {

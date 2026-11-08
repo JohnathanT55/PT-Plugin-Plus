@@ -13,18 +13,29 @@ import type {
   IMcpBridgeHandshakeResponse,
   IMcpBridgeStatus,
   IMcpPageContextRequest,
+  IMcpPageContextRegistration,
   IMcpSessionOpenRequest,
   IMcpSessionOpenResponse,
   IMcpSessionPollResponse,
+  IMcpCommandRequest,
+  TMcpCommandName,
   TMcpCapabilityName,
+  TMcpPageName,
 } from "@/shared/mcpBridge.ts";
+import { pageContextKey, sanitizeMcpPageState, type IMcpPageState } from "@/shared/mcpPageState.ts";
 import { executeBoundedCapability, McpSessionManager } from "./mcpSession.ts";
 import { createMcpBusinessCapabilities } from "./mcpBusinessCapabilities.ts";
 import { createMcpSearchCapabilities } from "./mcpSearchCapabilities.ts";
 import { createMcpSettingsCapabilities } from "./mcpSettingsCapabilities.ts";
 import { createMcpReadCapabilities } from "./mcpReadCapabilities.ts";
 import { createMcpActionCapabilities } from "./mcpActionCapabilities.ts";
+import { createMcpWriteCapabilities } from "./mcpWriteCapabilities.ts";
+import { createMcpDownloaderCapabilities } from "./mcpDownloaderCapabilities.ts";
+import { createMcpSiteCapabilities } from "./mcpSiteCapabilities.ts";
+import { createMcpSearchSolutionCapabilities } from "./mcpSearchSolutionCapabilities.ts";
+import { createMcpUserDataHistoryCapabilities } from "./mcpUserDataHistoryCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { McpOperationService } from "./mcpOperationService.ts";
 
 const PROTOCOL_VERSION = 1 as const;
 
@@ -36,9 +47,27 @@ const EXTENSION_VERSION = __EXT_VERSION__.replace(/^v/, "");
 
 const PAGE_CONTEXT_FIELDS = ["searchKey", "torrentTitles", "torrentResults", "siteSummary", "failures"] as const;
 type TPageContext = NonNullable<IAiAssistRequest["context"]>;
-type TPageName = "search" | "my-data";
+type TPageName = TMcpPageName;
+const PAGE_NAMES = ["search", "my-data", "snapshot", "download-history", "collection", "reseed", "downloaders"] as const;
 
-const pageContexts = new Map<TPageName, TPageContext>();
+interface StoredPageContext {
+  page: TPageName;
+  instanceId: string;
+  context?: TPageContext;
+  state?: IMcpPageState;
+  updatedAt: number;
+}
+
+const pageContexts = new Map<string, StoredPageContext>();
+const PAGE_CONTEXT_TTL_MS = 30 * 60_000;
+const MAX_PAGE_CONTEXTS = 32;
+
+function prunePageContexts(now = Date.now()): void {
+  for (const [key, item] of pageContexts) if (item.updatedAt + PAGE_CONTEXT_TTL_MS <= now) pageContexts.delete(key);
+  if (pageContexts.size <= MAX_PAGE_CONTEXTS) return;
+  const oldest = [...pageContexts.entries()].sort((left, right) => left[1].updatedAt - right[1].updatedAt);
+  for (const [key] of oldest.slice(0, pageContexts.size - MAX_PAGE_CONTEXTS)) pageContexts.delete(key);
+}
 
 const capabilityDescriptors: IMcpCapabilityDescriptor[] = [
   {
@@ -56,12 +85,13 @@ const capabilityDescriptors: IMcpCapabilityDescriptor[] = [
     version: 1,
     kind: "query",
     sensitivity: "account",
-    description: "读取用户当前搜索页或我的数据页中已主动展示的、脱敏后的上下文。",
+    description: "读取用户当前已主动展示页面的脱敏上下文和受限页面状态；不开放 DOM 或原始 storage。",
     confirmation: "none",
     inputSchema: {
       type: "object",
       properties: {
-        page: { enum: ["search", "my-data"] },
+        page: { enum: PAGE_NAMES },
+        instanceId: { type: "string", maxLength: 160 },
         include: { type: "array", items: { enum: PAGE_CONTEXT_FIELDS } },
         maxItems: { type: "integer", minimum: 1, maximum: 50 },
       },
@@ -71,16 +101,26 @@ const capabilityDescriptors: IMcpCapabilityDescriptor[] = [
   },
 ];
 const mcpBusiness = createMcpBusinessCapabilities((type, data) => sendMessage(type as any, data as any));
-const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any));
 const confirmationStore = new McpConfirmationStore();
+const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
 const mcpSettings = createMcpSettingsCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
 const mcpRead = createMcpReadCapabilities((type, data) => sendMessage(type as any, data as any));
 const mcpActions = createMcpActionCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpWrites = createMcpWriteCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpDownloaders = createMcpDownloaderCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpSites = createMcpSiteCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpSearchSolutions = createMcpSearchSolutionCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpUserHistory = createMcpUserDataHistoryCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
 const replacedCapabilities = new Set(["ptpp.search.start", "ptpp.search.status", "ptpp.search.results"]);
 capabilityDescriptors.push(...mcpBusiness.descriptors.filter((descriptor) => !replacedCapabilities.has(descriptor.id)));
 capabilityDescriptors.push(...mcpSearch.descriptors, ...mcpSettings.descriptors);
 capabilityDescriptors.push(...mcpRead.descriptors);
 capabilityDescriptors.push(...mcpActions.descriptors);
+capabilityDescriptors.push(...mcpWrites.descriptors);
+capabilityDescriptors.push(...mcpDownloaders.descriptors);
+capabilityDescriptors.push(...mcpSites.descriptors);
+capabilityDescriptors.push(...mcpSearchSolutions.descriptors);
+capabilityDescriptors.push(...mcpUserHistory.descriptors);
 
 const capabilityHandlers = new Map<TMcpCapabilityName, (input: unknown, request?: import("@/shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>>();
 mcpBusiness.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
@@ -88,11 +128,42 @@ mcpSearch.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler))
 mcpSettings.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
 mcpRead.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
 mcpActions.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpWrites.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpDownloaders.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpSites.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpSearchSolutions.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpUserHistory.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+
+capabilityDescriptors.push(
+  {
+    id: "ptpp.operations.list",
+    version: 1,
+    kind: "query",
+    sensitivity: "private",
+    description: "分页读取 MCP 写操作的安全结果摘要，不返回原始参数、凭据或完整业务响应。",
+    confirmation: "none",
+    inputSchema: { type: "object", properties: { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
+    outputSchema: { type: "object" },
+    maxResultBytes: 65_536,
+  },
+  {
+    id: "ptpp.operations.get",
+    version: 1,
+    kind: "query",
+    sensitivity: "private",
+    description: "读取一个 MCP 写操作的安全状态与结果摘要。",
+    confirmation: "none",
+    inputSchema: { type: "object", properties: { operationId: { type: "string", minLength: 1, maxLength: 200 } }, required: ["operationId"], additionalProperties: false },
+    outputSchema: { type: "object" },
+    maxResultBytes: 32_768,
+  },
+);
 
 
 function parsePageContextInput(input: unknown): IMcpPageContextRequest {
   const value = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-  const page = value.page === "my-data" || value.page === "search" ? value.page : undefined;
+  const page = (PAGE_NAMES as readonly string[]).includes(String(value.page)) ? value.page as TPageName : undefined;
+  const instanceId = typeof value.instanceId === "string" && value.instanceId.trim() ? value.instanceId.trim().slice(0, 160) : undefined;
   const include = Array.isArray(value.include)
     ? value.include.filter(
         (item): item is (typeof PAGE_CONTEXT_FIELDS)[number] =>
@@ -101,7 +172,12 @@ function parsePageContextInput(input: unknown): IMcpPageContextRequest {
     : undefined;
   const parsedMaxItems = Number(value.maxItems);
   const maxItems = Number.isFinite(parsedMaxItems) ? Math.min(50, Math.max(1, Math.round(parsedMaxItems))) : 30;
-  return { page, include: include?.length ? [...new Set(include)] : undefined, maxItems };
+  return { page, instanceId, include: include?.length ? [...new Set(include)] : undefined, maxItems };
+}
+
+function latestPageContext(page: TPageName): StoredPageContext | undefined {
+  prunePageContexts();
+  return [...pageContexts.values()].filter((item) => item.page === page).sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 
 function limitPageContext(
@@ -135,13 +211,27 @@ registerCapability("ptpp.extension_info", async () => ({
   capabilities: capabilityDescriptors.map((item) => item.id),
 }));
 registerCapability("ptpp.page_context", async (input) => {
+  prunePageContexts();
   const request = parsePageContextInput(input);
   const page = request.page ?? "search";
+  const stored = request.instanceId ? pageContexts.get(pageContextKey(page, request.instanceId)) : latestPageContext(page);
   return {
     page,
-    available: Boolean(pageContexts.get(page)),
-    context: limitPageContext(pageContexts.get(page), request),
+    instanceId: stored?.instanceId,
+    available: Boolean(stored),
+    state: stored?.state,
+    context: limitPageContext(stored?.context, request),
   };
+});
+registerCapability("ptpp.operations.list", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  return await operationService.list({ offset: Number(value.offset), limit: Number(value.limit) });
+});
+registerCapability("ptpp.operations.get", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const operationId = typeof value.operationId === "string" ? value.operationId.trim().slice(0, 200) : "";
+  if (!operationId) throw safeError("operationId is required");
+  return { operation: await operationService.get(operationId) };
 });
 
 function safeError(message: string): Error {
@@ -186,6 +276,198 @@ function defaultStatus(config: IConfigPiniaStorageSchema): IMcpBridgeStatus {
 
 async function getConfig(): Promise<IConfigPiniaStorageSchema> {
   return (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema;
+}
+
+const operationService = new McpOperationService({
+  load: async () => await sendMessage("getExtStorage", "mcpOperations"),
+  save: async (snapshot) => { await sendMessage("setExtStorage", { key: "mcpOperations", value: snapshot }); },
+  retentionDays: 30,
+  maxRecords: 2_000,
+});
+
+const commandSummaries: Record<TMcpCommandName, string> = {
+  "snapshots.rename": "重命名搜索快照",
+  "snapshots.delete": "删除搜索快照",
+  "snapshots.clear": "清空搜索快照",
+  "collections.remove": "删除收藏项目",
+  "collections.update": "修改收藏项目",
+  "collections.clear": "清空收藏项目",
+  "collections.group_create": "创建收藏分组",
+  "collections.group_update": "修改收藏分组",
+  "collections.group_delete": "删除收藏分组",
+  "collections.group_assign": "调整收藏分组成员",
+  "collections.group_default": "设置默认收藏分组",
+  "download_history.delete": "删除下载历史",
+  "download_history.clear": "清空下载历史",
+  "reseed.delete": "删除辅种任务",
+  "reseed.clear": "清空辅种任务",
+  "downloaders.pause": "暂停下载器任务",
+  "downloaders.resume": "继续下载器任务",
+  "downloaders.delete": "删除下载器任务",
+};
+
+function commandInput(input: unknown): Record<string, unknown> {
+  return input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+}
+
+function commandString(input: Record<string, unknown>, key: string, max = 500): string {
+  const value = input[key];
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${key} is required`);
+  return value.trim().slice(0, max);
+}
+
+function commandStrings(input: Record<string, unknown>, key: string, maxItems = 100): string[] {
+  const value = input[key];
+  if (!Array.isArray(value)) throw new Error(`${key} must be an array`);
+  const result = [...new Set(value.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 500)))];
+  if (!result.length || result.length > maxItems) throw new Error(`${key} must contain 1-${maxItems} items`);
+  return result;
+}
+
+async function executeLocalCommand(command: TMcpCommandName, input: unknown): Promise<unknown> {
+  const value = commandInput(input);
+  switch (command) {
+    case "snapshots.rename":
+      await sendMessage("renameSearchResultSnapshot", { snapshotId: commandString(value, "snapshotId", 200), name: commandString(value, "name", 240) });
+      return { status: "executed" };
+    case "snapshots.delete":
+      await sendMessage("removeSearchResultSnapshot", commandString(value, "snapshotId", 200));
+      return { status: "executed" };
+    case "snapshots.clear":
+      await sendMessage("clearSearchResultSnapshotData", undefined);
+      return { status: "executed" };
+    case "collections.remove":
+      return await sendMessage("removePtppCollectionItems", { links: commandStrings(value, "links") });
+    case "collections.update":
+      return await sendMessage("updatePtppCollectionItem", {
+        link: commandString(value, "link"),
+        patch: value.patch && typeof value.patch === "object" && !Array.isArray(value.patch) ? value.patch : {},
+      });
+    case "collections.clear":
+      return await sendMessage("clearPtppCollection", undefined);
+    case "collections.group_create":
+      return await sendMessage("createPtppCollectionGroup", {
+        name: commandString(value, "name", 120),
+        ...(typeof value.color === "string" ? { color: value.color.slice(0, 32) } : {}),
+        ...(typeof value.description === "string" ? { description: value.description.slice(0, 240) } : {}),
+      });
+    case "collections.group_update":
+      return await sendMessage("updatePtppCollectionGroup", {
+        groupId: commandString(value, "groupId", 200),
+        patch: value.patch && typeof value.patch === "object" && !Array.isArray(value.patch) ? value.patch : {},
+      });
+    case "collections.group_delete":
+      return await sendMessage("deletePtppCollectionGroup", { groupId: commandString(value, "groupId", 200) });
+    case "collections.group_assign":
+      return await sendMessage("setPtppCollectionItemGroup", {
+        link: commandString(value, "link"),
+        groupId: commandString(value, "groupId", 200),
+        assigned: value.assigned === true,
+      });
+    case "collections.group_default":
+      return await sendMessage("setPtppDefaultCollectionGroup", { groupId: typeof value.groupId === "string" ? value.groupId : undefined });
+    case "download_history.delete":
+      {
+        const downloadId = Number(commandString(value, "downloadId", 240));
+        if (!Number.isSafeInteger(downloadId) || downloadId < 0) throw new Error("downloadId must be a valid numeric id");
+        await sendMessage("deleteDownloadHistoryById", downloadId);
+      }
+      return { status: "executed" };
+    case "download_history.clear":
+      await sendMessage("clearDownloadHistory", undefined);
+      return { status: "executed" };
+    case "reseed.delete":
+      await sendMessage("deleteKeepUploadTask", commandString(value, "taskId", 240));
+      return { status: "executed" };
+    case "reseed.clear":
+      await sendMessage("clearKeepUploadTasks", undefined);
+      return { status: "executed" };
+    case "downloaders.pause":
+    case "downloaders.resume":
+    case "downloaders.delete": {
+      const downloaderId = commandString(value, "downloaderId", 160);
+      const torrentIds = Array.isArray(value.torrentIds)
+        ? commandStrings(value, "torrentIds")
+        : [commandString(value, "torrentId", 240)];
+      const removeData = command === "downloaders.delete" && value.removeData === true;
+      let successCount = 0;
+      for (const id of torrentIds) {
+        const message = command === "downloaders.pause" ? "pauseClientTorrent" : command === "downloaders.resume" ? "resumeClientTorrent" : "deleteClientTorrent";
+        const result = await sendMessage(message, { downloaderId, id, ...(command === "downloaders.delete" ? { removeData } : {}) });
+        if (result && typeof result === "object" && (result as { success?: unknown }).success === true) successCount += 1;
+      }
+      return { status: successCount === torrentIds.length ? "executed" : "partial_failure", totalCount: torrentIds.length, successCount, failedCount: torrentIds.length - successCount };
+    }
+  }
+}
+
+onMessage("executePtpCommand", async ({ data }) => {
+  const requestedCommand = data?.command;
+  if (typeof requestedCommand !== "string" || !Object.hasOwn(commandSummaries, requestedCommand)) throw new Error("Unknown PTPP command");
+  const command = requestedCommand as TMcpCommandName;
+  const source = data.source ?? "ui";
+  const input = data.input;
+  const capability = `ptpp.command.${command}`;
+  // MCP action handlers already have the durable proposal/execute wrapper.
+  // UI and scheduler calls enter here after their own visible confirmation.
+  if (source === "mcp" || source === "ai") return await executeLocalCommand(command, input);
+  try {
+    const result = await executeLocalCommand(command, input);
+    const resultObject = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : undefined;
+    const partial = resultObject?.status === "partial_failure" || (typeof resultObject?.failedCount === "number" && resultObject.failedCount > 0);
+    await operationService.recordCompleted({
+      capability,
+      source,
+      scope: "local-command",
+      summary: commandSummaries[command],
+      status: partial ? "failed" : "done",
+      result: {
+        status: partial ? "partial_failure" : "executed",
+        success: !partial,
+        ...(typeof resultObject?.totalCount === "number" ? { totalCount: resultObject.totalCount } : {}),
+        ...(typeof resultObject?.successCount === "number" ? { successCount: resultObject.successCount } : {}),
+        ...(typeof resultObject?.failedCount === "number" ? { failedCount: resultObject.failedCount } : {}),
+      },
+      ...(partial ? { error: { code: "partial_failure", message: "部分项目执行失败，请核对各项结果。" } } : {}),
+    });
+    return result;
+  } catch (error) {
+    await operationService.recordCompleted({
+      capability,
+      source,
+      scope: "local-command",
+      summary: commandSummaries[command],
+      status: "failed",
+      error: { code: "action_failed", message: "操作未成功，请在对应页面核对业务状态。" },
+    });
+    throw error;
+  }
+});
+
+async function observeMcpProposal(
+  request: import("@/shared/mcpBridge.ts").IMcpToolRequest,
+  descriptor: IMcpCapabilityDescriptor | undefined,
+  handler: ((input: unknown, request?: import("@/shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>) | undefined,
+): Promise<unknown> {
+  const result = await handler?.(request.input, request);
+  const item = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : undefined;
+  if (descriptor && typeof item?.confirmationId === "string" && (item.status === "confirmation_required" || item.status === "proposal")) {
+    // A settings preview is exposed as a query, but its confirmation token is
+    // bound to the separate apply capability. Audit the execution capability
+    // so the later approved request can consume this pending record.
+    const executionCapability = typeof item.executionCapability === "string" && capabilityDescriptors.some((candidate) => candidate.id === item.executionCapability)
+      ? item.executionCapability
+      : request.capability;
+    const executionDescriptor = capabilityDescriptors.find((candidate) => candidate.id === executionCapability);
+    await operationService.recordProposal({
+      confirmationId: item.confirmationId,
+      capability: executionCapability,
+      source: "mcp",
+      summary: executionDescriptor?.description ?? descriptor.description,
+      expiresAt: typeof item.expiresAt === "number" ? item.expiresAt : undefined,
+    });
+  }
+  return result;
 }
 
 class BridgeHttpError extends Error {
@@ -278,12 +560,26 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
   close: async (config, id) => {
     await requestWithConfig({ ...config, timeoutMs: 1_000 }, `/v1/session/${encodeURIComponent(id)}/close`, {});
   },
-  execute: (request) =>
-    executeBoundedCapability(
+  execute: (request) => {
+    const descriptor = capabilityDescriptors.find((item) => item.id === request.capability);
+    const handler = capabilityHandlers.get(request.capability);
+    const approvedAction = descriptor?.kind === "action" && typeof request.confirmationId === "string" && Boolean(request.confirmationToken);
+    if (!approvedAction) return executeBoundedCapability(
       request,
-      capabilityHandlers.get(request.capability),
-      capabilityDescriptors.find((item) => item.id === request.capability)?.maxResultBytes,
-    ),
+      async (input) => await observeMcpProposal({ ...request, input }, descriptor, handler),
+      descriptor?.maxResultBytes,
+    );
+    return executeBoundedCapability(
+      request,
+      async (input) => await operationService.execute({
+        confirmationId: request.confirmationId!,
+        capability: request.capability,
+        source: "mcp",
+        summary: descriptor?.description,
+      }, async () => await handler?.(input, request)),
+      descriptor?.maxResultBytes,
+    );
+  },
   isSessionGone: (error) => error instanceof BridgeHttpError && [404, 410].includes(error.status),
 });
 
@@ -379,31 +675,46 @@ onMessage("runAiAssistant", async ({ data }) => requestAiAssistant(data));
 onMessage("confirmMcpAction", async ({ data }) => {
   try {
     const token = confirmationStore.approve(data.confirmationId);
-    if (!token) return { ok: false, error: "确认请求已过期、已取消或不再匹配" };
+    if (!token) {
+      await operationService.decide(data.confirmationId, "expired");
+      return { ok: false, error: "确认请求已过期、已取消或不再匹配" };
+    }
     const session = await syncSessionConfig();
     if (!session) return { ok: false, error: "MCP bridge 会话暂不可用" };
     const response = await requestBridge<{ ok?: boolean; result?: unknown; error?: { message?: string } }>(
       `/v1/session/${encodeURIComponent(session.sessionId)}/request`,
-      { capability: data.capability, input: data.input, confirmationToken: token },
+      { capability: data.capability, input: data.input, confirmationId: data.confirmationId, confirmationToken: token },
     );
     return { ok: response.ok === true, result: response.result, ...(response.error?.message ? { error: response.error.message } : {}) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "确认操作失败" };
   }
 });
-onMessage("cancelMcpAction", async ({ data }) => confirmationStore.revoke(data.confirmationId));
+onMessage("cancelMcpAction", async ({ data }) => {
+  const revoked = confirmationStore.revoke(data.confirmationId);
+  if (revoked) await operationService.decide(data.confirmationId, "cancelled");
+  return revoked;
+});
 onMessage("getMcpBridgeStatus", async () => handshake(false));
 onMessage("testMcpBridge", async () => handshake(true));
 onMessage("syncMcpBridgeConfig", async () => {
   await syncSessionConfig();
 });
 onMessage("setMcpPageContext", async ({ data }) => {
-  if (data.context) {
-    const sanitized = sanitizeAiContext(data.context);
-    if (sanitized) pageContexts.set(data.page, sanitized);
-    else pageContexts.delete(data.page);
+  prunePageContexts();
+  const registration = data as IMcpPageContextRegistration;
+  const instanceId = typeof registration.instanceId === "string" && registration.instanceId.trim() ? registration.instanceId.trim().slice(0, 160) : "legacy";
+  const key = pageContextKey(registration.page, instanceId);
+  if (registration.context || registration.state) {
+    const context = registration.context ? sanitizeAiContext(registration.context) : undefined;
+    const state = sanitizeMcpPageState(registration.state);
+    if (context || state) {
+      pageContexts.set(key, { page: registration.page, instanceId, context, state, updatedAt: Date.now() });
+      prunePageContexts();
+    }
+    else pageContexts.delete(key);
   } else {
-    pageContexts.delete(data.page);
+    pageContexts.delete(key);
   }
 });
 onMessage("consumeMcpSearchPresentation", async ({ data }) => {

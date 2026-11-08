@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { CAddTorrentOptions } from "@ptd/downloader";
 
@@ -8,6 +8,7 @@ import { sendMessage } from "@/messages.ts";
 import { formatSize, formatDate } from "@/options/utils.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import NavButton from "@/options/components/NavButton.vue";
@@ -31,6 +32,14 @@ const editLabel = ref("");
 const editDownloader = computed(() => metadataStore.downloaders[editDownloaderId.value]);
 const editSavePathItems = computed(() => editDownloader.value?.suggestFolders ?? []);
 const editLabelItems = computed(() => editDownloader.value?.suggestTags ?? []);
+
+function publishMcpState() {
+  setMcpPageState("reseed", {
+    route: "KeepUploadTask",
+    visible: true,
+    selectionIds: selectedTasks.value.map(String),
+  });
+}
 
 const headers = [
   {
@@ -65,13 +74,16 @@ async function loadTasks() {
 
 onMounted(() => {
   loadTasks();
+  publishMcpState();
 });
+watch(selectedTasks, publishMcpState, { deep: true });
+onBeforeUnmount(() => clearMcpPageState("reseed"));
 
 async function deleteTask(task: IKeepUploadTask) {
   if (!confirm(t("KeepUploadTask.deleteConfirm"))) return;
 
   try {
-    await sendMessage("deleteKeepUploadTask", task.id);
+    await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId: task.id }, source: "ui" });
     tasks.value = tasks.value.filter((t) => t.id !== task.id);
     selectedTasks.value = selectedTasks.value.filter((id) => id !== task.id);
     runtimeStore.showSnakebar(t("KeepUploadTask.deleteSuccess"), { color: "success" });
@@ -87,7 +99,7 @@ async function deleteSelectedTasks() {
   try {
     const selectedIds = new Set(selectedTasks.value);
     for (const taskId of selectedIds) {
-      await sendMessage("deleteKeepUploadTask", taskId);
+      await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId }, source: "ui" });
     }
     tasks.value = tasks.value.filter((task) => !selectedIds.has(task.id));
     selectedTasks.value = [];
@@ -101,7 +113,7 @@ async function clearAllTasks() {
   if (!confirm(t("KeepUploadTask.clearConfirm"))) return;
 
   try {
-    await sendMessage("clearKeepUploadTasks", undefined);
+    await sendMessage("executePtpCommand", { command: "reseed.clear", input: {}, source: "ui" });
     tasks.value = [];
     selectedTasks.value = [];
     runtimeStore.showSnakebar(t("KeepUploadTask.clearSuccess"), { color: "success" });

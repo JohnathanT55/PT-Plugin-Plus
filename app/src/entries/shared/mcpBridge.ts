@@ -1,4 +1,7 @@
 import type { IAiAssistRequest, IAiAssistResponse } from "./aiAssistant.ts";
+import type { IMcpPageState } from "./mcpPageState.ts";
+export type { IMcpPageState } from "./mcpPageState.ts";
+export type TMcpPageName = "search" | "my-data" | "snapshot" | "download-history" | "collection" | "reseed" | "downloaders";
 
 export interface IMcpBridgeConfig {
   enabled: boolean;
@@ -29,9 +32,25 @@ export type TMcpCapabilityName =
   | "ptpp.sites.list"
   | "ptpp.user_data.get"
   | "ptpp.user_data.refresh"
+  | "ptpp.user_data.history"
+  | "ptpp.user_data.export"
+  | "ptpp.user_data.history_delete"
   | "ptpp.downloaders.list"
   | "ptpp.downloaders.status"
   | "ptpp.downloaders.torrents"
+  | "ptpp.downloader_configs.list"
+  | "ptpp.downloader_configs.form"
+  | "ptpp.downloader_configs.test"
+  | "ptpp.downloader_configs.save"
+  | "ptpp.downloader_configs.enabled"
+  | "ptpp.downloader_configs.delete"
+  | "ptpp.download_defaults.save"
+  | "ptpp.site_catalog.list"
+  | "ptpp.site_configs.form"
+  | "ptpp.site_configs.save"
+  | "ptpp.site_download_profiles.get"
+  | "ptpp.site_download_profiles.save"
+  | "ptpp.site_download_profiles.delete"
   | "ptpp.downloaders.pause"
   | "ptpp.downloaders.resume"
   | "ptpp.collections.list"
@@ -39,11 +58,46 @@ export type TMcpCapabilityName =
   | "ptpp.reseed.list"
   | "ptpp.snapshots.list"
   | "ptpp.snapshots.get"
+  | "ptpp.snapshots.open"
   | "ptpp.snapshots.delete"
+  | "ptpp.snapshots.rename"
+  | "ptpp.snapshots.clear"
+  | "ptpp.collections.remove"
+  | "ptpp.collections.update"
+  | "ptpp.collections.clear"
+  | "ptpp.collections.group_create"
+  | "ptpp.collections.group_update"
+  | "ptpp.collections.group_delete"
+  | "ptpp.collections.group_assign"
+  | "ptpp.collections.group_default"
+  | "ptpp.download_history.delete"
+  | "ptpp.download_history.clear"
+  | "ptpp.download_history.retry"
+  | "ptpp.downloads.prepare"
+  | "ptpp.downloads.submit"
+  | "ptpp.reseed.delete"
+  | "ptpp.reseed.clear"
+  | "ptpp.reseed.update"
+  | "ptpp.reseed.set_base"
+  | "ptpp.downloaders.delete"
+  | "ptpp.backups.run"
+  | "ptpp.backups.cancel_retry"
+  | "ptpp.operations.list"
+  | "ptpp.operations.get"
   | "ptpp.movies.search"
   | "ptpp.movies.get"
   | "ptpp.search.plans"
+  | "ptpp.search_solutions.list"
+  | "ptpp.search_solutions.form"
+  | "ptpp.search_solutions.save"
+  | "ptpp.search_solutions.enabled"
+  | "ptpp.search_solutions.default"
+  | "ptpp.search_solutions.copy"
+  | "ptpp.search_solutions.delete"
   | "ptpp.search.start"
+  | "ptpp.search.pause"
+  | "ptpp.search.resume"
+  | "ptpp.search.retry"
   | "ptpp.search.present"
   | "ptpp.search.status"
   | "ptpp.search.results"
@@ -52,10 +106,46 @@ export type TMcpCapabilityName =
   | "ptpp.signin.run"
   | "ptpp.backups.list"
   | "ptpp.backups.history"
+  | "ptpp.backups.files"
+  | "ptpp.backups.cleanup_preview"
   | "ptpp.settings.get"
+  | "ptpp.settings.form"
   | "ptpp.settings.validate"
   | "ptpp.settings.propose_patch"
   | "ptpp.settings.apply_patch";
+
+/**
+ * Stable business commands shared by the options UI and MCP handlers.
+ * These are deliberately not DOM actions: the same command may be reached
+ * from a page button, the external bridge, the assistant, or a scheduler.
+ */
+export type TMcpCommandName =
+  | "snapshots.rename"
+  | "snapshots.delete"
+  | "snapshots.clear"
+  | "collections.remove"
+  | "collections.update"
+  | "collections.clear"
+  | "collections.group_create"
+  | "collections.group_update"
+  | "collections.group_delete"
+  | "collections.group_assign"
+  | "collections.group_default"
+  | "download_history.delete"
+  | "download_history.clear"
+  | "reseed.delete"
+  | "reseed.clear"
+  | "downloaders.pause"
+  | "downloaders.resume"
+  | "downloaders.delete";
+
+export type TMcpCommandSource = "ui" | "mcp" | "ai" | "scheduler";
+
+export interface IMcpCommandRequest {
+  command: TMcpCommandName;
+  input?: unknown;
+  source?: TMcpCommandSource;
+}
 
 export type TMcpCapabilityKind = "query" | "action";
 export type TMcpCapabilitySensitivity = "public" | "account" | "private";
@@ -73,15 +163,25 @@ export interface IMcpCapabilityDescriptor {
 }
 
 export interface IMcpPageContextRequest {
-  page?: "search" | "my-data";
+  page?: TMcpPageName;
+  instanceId?: string;
   include?: Array<"searchKey" | "torrentTitles" | "torrentResults" | "siteSummary" | "failures">;
   maxItems?: number;
+}
+
+export interface IMcpPageContextRegistration {
+  page: TMcpPageName;
+  instanceId?: string;
+  context?: IAiAssistRequest["context"];
+  state?: IMcpPageState;
 }
 
 export interface IMcpToolRequest {
   requestId: string;
   capability: TMcpCapabilityName;
   input?: unknown;
+  /** The PTPP-issued confirmation this approved execution belongs to. */
+  confirmationId?: string;
   /** One-time user approval minted by PTPP for a confirmation-required action. */
   confirmationToken?: string;
 }

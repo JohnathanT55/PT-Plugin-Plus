@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { refDebounced } from "@vueuse/core";
@@ -10,6 +10,7 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { type TSearchSnapshotKey } from "@/shared/types.ts";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 import DeleteDialog from "@/options/components/DeleteDialog.vue";
 import NavButton from "@/options/components/NavButton.vue";
@@ -48,6 +49,17 @@ const tableHeader = [
 const tableSelected = ref<TSearchSnapshotKey[]>([]);
 const tableWaitFilter = ref("");
 const tableFilter = refDebounced(tableWaitFilter, 500); // 延迟搜索过滤词的生成
+
+function publishMcpState() {
+  setMcpPageState("snapshot", {
+    route: "SearchResultSnapshot",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableWaitFilter.value ? { query: tableWaitFilter.value } : undefined,
+    sortBy: configStore.tableBehavior.SearchResultSnapshot.sortBy,
+    itemsPerPage: configStore.tableBehavior.SearchResultSnapshot.itemsPerPage,
+  });
+}
 
 function viewSnapshot(searchSnapshotId: TSearchSnapshotKey) {
   router.push({
@@ -95,6 +107,10 @@ async function clearAllSearchSnapshots() {
     isClearingAll.value = false;
   }
 }
+
+watch([tableSelected, tableWaitFilter, () => configStore.tableBehavior.SearchResultSnapshot.sortBy, () => configStore.tableBehavior.SearchResultSnapshot.itemsPerPage], publishMcpState, { deep: true });
+onMounted(publishMcpState);
+onBeforeUnmount(() => clearMcpPageState("snapshot"));
 </script>
 
 <template>

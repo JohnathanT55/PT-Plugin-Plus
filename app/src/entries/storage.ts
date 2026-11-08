@@ -9,6 +9,7 @@ import {
   TDurableTaskStorageSchema,
   IDownloadBatchStorageSchema,
 } from "@/shared/types.ts";
+import type { IMcpOperationSnapshot } from "@/offscreen/utils/mcpOperationService.ts";
 
 export interface IExtensionStorageSchema {
   // 既可以被 pinia 使用，也可以被其他地方使用
@@ -21,6 +22,8 @@ export interface IExtensionStorageSchema {
   keepUploadTask: TKeepUploadTaskStorageSchema; // 用于存储辅种任务
   pendingOneShotTasks: TDurableTaskStorageSchema; // 不进入备份的 MV3 一次性后台任务
   downloadBatchResults: IDownloadBatchStorageSchema; // 不进入备份的后台批量任务与结果
+  // MCP operation journal; intentionally excluded from user-data backups.
+  mcpOperations: IMcpOperationSnapshot;
 }
 
 export type TExtensionStorageKey = keyof IExtensionStorageSchema;

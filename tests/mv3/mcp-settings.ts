@@ -18,7 +18,7 @@ const config = {
   signIn: { enabled: false, paused: false, intervalHours: 24 },
   mcp: { enabled: true, bridgeUrl: "http://127.0.0.1:19799", bridgeToken: "bridge-secret", timeoutMs: 30000 },
 } as any;
-const metadata = { defaultDownloader: { id: "transmission" }, downloaders: { transmission: { id: "transmission", name: "Transmission", type: "transmission", enabled: true } }, siteDownloadProfiles: { audiences: { downloaderId: "transmission", folder: "/downloads/audiences" } }, defaultSolutionId: "default", solutions: {}, backupServers: {} } as any;
+const metadata = { defaultDownloader: { id: "transmission" }, downloaders: { transmission: { id: "transmission", name: "Transmission", type: "transmission", enabled: true } }, siteDownloadProfiles: { audiences: { defaultDownloaderId: "transmission", byDownloader: { transmission: { directories: ["/downloads/audiences"], defaultDirectory: "/downloads/audiences", tags: ["audiences"], defaultTag: "audiences", autoStart: true } } } }, defaultSolutionId: "default", solutions: {}, backupServers: {} } as any;
 let stored = structuredClone(config);
 const writes: unknown[] = [];
 const confirmationStore = new McpConfirmationStore({ createToken: (() => { let i = 0; return () => `token-${++i}`; })() });
@@ -39,7 +39,26 @@ assert.equal(overview.groups.backup.settings["backup.encryptionKey"], undefined,
 assert.equal(overview.settings["mcp.bridgeToken"], undefined, "bridge token is never exposed");
 assert.equal(overview.semantics.defaultDownloaderConfigured, true);
 assert.equal(overview.relations.defaultDownloader.name, "Transmission");
-assert.equal(overview.relations.siteDownloadProfiles[0].folder, "/downloads/audiences");
+assert.equal(overview.relations.siteDownloadProfiles[0].defaultDownloaderId, "transmission");
+assert.deepEqual(overview.relations.siteDownloadProfiles[0].byDownloader.transmission, { directories: ["/downloads/audiences"], defaultDirectory: "/downloads/audiences", tags: ["audiences"], defaultTag: "audiences", autoStart: true });
+assert.ok(overview.fields.some((field: any) => field.path === "searchEntity.queueConcurrency" && field.schema.minimum === 1));
+
+const toolbarForm: any = await call("ptpp.settings.form", { group: "toolbar" });
+assert.equal(toolbarForm.status, "ready");
+assert.equal(toolbarForm.group.id, "toolbar");
+assert.equal(toolbarForm.values["contentScript.dockSide"], "right");
+assert.ok(toolbarForm.fields.some((field: any) => field.path === "contentScript.dockSide" && field.schema.enum.includes("left")));
+assert.equal(toolbarForm.sensitiveExcluded, true);
+assert.equal(toolbarForm.save.executionCapability, "ptpp.settings.apply_patch");
+
+const searchForm: any = await call("ptpp.settings.form", { group: "search" });
+assert.equal(searchForm.status, "ready");
+assert.equal(searchForm.values["searchEntity.queueConcurrency"], 4);
+assert.ok(searchForm.fields.some((field: any) => field.path === "searchEntity.movieSuggestionCount" && field.schema.maximum === 10));
+
+const invalidForm: any = await call("ptpp.settings.form", { group: "not-a-group" });
+assert.equal(invalidForm.status, "invalid");
+assert.ok(invalidForm.availableGroups.some((item: any) => item.id === "interface"));
 
 const before = JSON.stringify(stored);
 const valid: any = await call("ptpp.settings.validate", { changes: [{ path: "theme", value: "light" }, { path: "searchEntity.queueConcurrency", value: 2 }] });
@@ -51,6 +70,8 @@ const proposal: any = await call("ptpp.settings.propose_patch", { patch: { theme
 assert.equal(proposal.status, "proposal");
 assert.equal(proposal.requiresConfirmation, true);
 assert.equal(proposal.next.theme, "light");
+assert.equal(proposal.executionCapability, "ptpp.settings.apply_patch");
+assert.deepEqual(proposal.executionInput.changes, [{ path: "theme", value: "light" }, { path: "contentScript.dockSide", value: "left" }]);
 
 const invalid: any = await call("ptpp.settings.validate", { changes: [{ path: "mcp.bridgeToken", value: "new-secret" }, { path: "searchEntity.queueConcurrency", value: 99 }] });
 assert.equal(invalid.valid, false);
@@ -61,10 +82,20 @@ const proposal2: any = await call("ptpp.settings.propose_patch", { changes: [{ p
 const pending: any = await call("ptpp.settings.apply_patch", { changes: [{ path: "theme", value: "light" }] });
 assert.equal(pending.status, "confirmation_required");
 assert.equal(writes.length, 0);
+stored.lang = "en_US"; // An unrelated edit made while approval is pending must survive.
 const token = confirmationStore.approve(proposal2.confirmationId)!;
 const applied: any = await registry.handlers.get("ptpp.settings.apply_patch")!({ changes: [{ path: "theme", value: "light" }] }, { requestId: "test-request", capability: "ptpp.settings.apply_patch", input: {}, confirmationToken: token });
 assert.equal(applied.status, "applied");
 assert.equal(stored.theme, "light");
+assert.equal(stored.lang, "en_US");
+assert.equal(writes.length, 1);
+
+const proposal3: any = await call("ptpp.settings.propose_patch", { changes: [{ path: "theme", value: "dark" }] });
+stored.theme = "auto"; // The approved field itself changed: do not overwrite it.
+const token3 = confirmationStore.approve(proposal3.confirmationId)!;
+const conflict: any = await registry.handlers.get("ptpp.settings.apply_patch")!({ changes: [{ path: "theme", value: "dark" }] }, { requestId: "test-conflict", capability: "ptpp.settings.apply_patch", input: {}, confirmationToken: token3 });
+assert.equal(conflict.status, "conflict");
+assert.equal(stored.theme, "auto");
 assert.equal(writes.length, 1);
 
 console.log("MCP settings assistant tests passed: grouped read, semantic redaction, validation, diff preview, confirmation and apply.");

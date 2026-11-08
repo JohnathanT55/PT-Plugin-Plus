@@ -85,6 +85,26 @@ onMessage("removeSearchResultSnapshotData", async ({ data: snapshotId }) => {
   logger({ msg: `SearchResult Snapshot ${snapshotId} is removed.` });
 });
 
+// MCP uses these lifecycle-aware variants so a remote mutation cannot leave
+// snapshot metadata pointing at a deleted body. The options store keeps its
+// existing split calls for backwards compatibility.
+onMessage("removeSearchResultSnapshot", async ({ data: snapshotId }) => {
+  const snapshotData = await getSnapshotData();
+  delete snapshotData[snapshotId];
+  const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
+  if (metadata?.snapshots) delete metadata.snapshots[snapshotId];
+  await sendMessage("setExtStorage", { key: "searchResultSnapshot", value: snapshotData });
+  await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+  logger({ msg: `SearchResult Snapshot ${snapshotId} and metadata are removed.` });
+});
+
+onMessage("renameSearchResultSnapshot", async ({ data: { snapshotId, name } }) => {
+  const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
+  if (!metadata?.snapshots?.[snapshotId]) throw new Error("Search snapshot not found");
+  metadata.snapshots[snapshotId].name = name.trim().slice(0, 240);
+  await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+});
+
 onMessage("clearSearchResultSnapshotData", async () => {
   const count = await clearSearchSnapshotsWithRollback<TSearchResultSnapshotStorageSchema, IMetadataPiniaStorageSchema>(
     {

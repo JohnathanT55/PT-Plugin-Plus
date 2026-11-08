@@ -6,9 +6,12 @@ import { createMovieIdentityFromSuggestion, normalizeMovieExternalIds, parseDire
 import type { ISocialMovieSuggestion } from "../../../packages/social/movieSuggestions.ts";
 import { redactMcpText } from "../../shared/mcpRedaction.ts";
 import { resolveSearchSolution } from "../../shared/searchPlan.ts";
+import { resolveSiteDownloadTarget } from "../../shared/downloadTarget.ts";
+import type { IDownloadTorrentOption, IQueueDownloadBatchRequest } from "../../shared/types.ts";
 import type { IMcpCapabilityDescriptor, IMcpSearchPresentationPayload, TMcpCapabilityName } from "../../shared/mcpBridge.ts";
 import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
+import { McpConfirmationStore } from "./mcpConfirmation.ts";
 
 type JsonObject = Record<string, unknown>;
 type SearchStatus = "running" | "completed" | "partial" | "failed" | "cancelled";
@@ -33,6 +36,7 @@ interface SearchOptions {
   maxJobs?: number;
   maxResults?: number;
   requestTimeoutMs?: number;
+  confirmationStore?: McpConfirmationStore;
 }
 
 const objectSchema = (properties: JsonObject, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -156,8 +160,8 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   let expirationTimer: ReturnType<typeof setTimeout> | undefined;
   const handlers = new Map<TMcpCapabilityName, (input: unknown) => Promise<unknown>>();
   const descriptors: IMcpCapabilityDescriptor[] = [];
-  const register = (id: string, kind: "query" | "action", description: string, inputSchema: JsonObject, handler: (input: unknown) => Promise<unknown>) => {
-    descriptors.push({ id: id as TMcpCapabilityName, kind, description, version: 1, sensitivity: "account", confirmation: "none", inputSchema, outputSchema: { type: "object" }, maxResultBytes: 262_144 });
+  const register = (id: string, kind: "query" | "action", description: string, inputSchema: JsonObject, handler: (input: unknown, request?: import("../../shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>, confirmation: "none" | "required" = "none") => {
+    descriptors.push({ id: id as TMcpCapabilityName, kind, description, version: 1, sensitivity: "account", confirmation, inputSchema, outputSchema: { type: "object" }, maxResultBytes: 262_144 });
     handlers.set(id as TMcpCapabilityName, handler);
   };
   function prune() {
@@ -184,9 +188,135 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   function summary(job: SearchJob) {
     return { jobId: job.jobId, keyword: job.keyword, solutionId: job.solutionId, status: job.status, createdAt: job.createdAt, expiresAt: job.expiresAt,
       resultCount: job.results.length, totalEntries: job.totalEntries, completedEntries: job.completedEntries, failureCount: job.failures.length,
+      paused: job.queue.isPaused,
       filters: job.filters, sort: job.sort, truncated: job.truncated };
   }
   const metadata = async () => (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
+
+  type DownloadInput = {
+    jobId: string;
+    resultRefs: string[];
+    downloaderId?: string;
+    savePath?: string;
+    label?: string;
+    autoStart?: boolean;
+    intervalSeconds: number;
+  };
+  type DownloadPlan = {
+    input: DownloadInput;
+    items: IDownloadTorrentOption[];
+    summary: JsonObject;
+    missingRefs: string[];
+    failures: Array<{ resultRef: string; reason: string }>;
+    fingerprint: string;
+  };
+  const parseDownloadInput = (raw: unknown): DownloadInput => {
+    const value = record(raw, ["jobId", "resultRefs", "downloaderId", "savePath", "label", "autoStart", "intervalSeconds"]);
+    const jobId = text(value.jobId, 100, true)!;
+    if (!Array.isArray(value.resultRefs) || value.resultRefs.length < 1 || value.resultRefs.length > 100) throw new Error("resultRefs must contain 1 to 100 items");
+    const resultRefs = [...new Set(value.resultRefs.map((item) => text(item, 160, true)!))];
+    const downloaderId = value.downloaderId === undefined ? undefined : text(value.downloaderId, 160, true);
+    const savePath = value.savePath === undefined ? undefined : text(value.savePath, 500);
+    const label = value.label === undefined ? undefined : text(value.label, 200);
+    const autoStart = value.autoStart === undefined ? undefined : value.autoStart;
+    if (autoStart !== undefined && typeof autoStart !== "boolean") throw new Error("autoStart must be boolean");
+    const intervalSeconds = integer(value.intervalSeconds, 0, 0, 86_400);
+    return { jobId, resultRefs, ...(downloaderId ? { downloaderId } : {}), ...(savePath !== undefined ? { savePath } : {}), ...(label !== undefined ? { label } : {}), ...(autoStart !== undefined ? { autoStart } : {}), intervalSeconds };
+  };
+  const byteSize = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  const buildDownloadPlan = async (raw: unknown): Promise<DownloadPlan> => {
+    const input = parseDownloadInput(raw);
+    const job = jobById(input.jobId);
+    const missingRefs: string[] = [];
+    const failures: Array<{ resultRef: string; reason: string }> = [];
+    const selected: Array<{ resultRef: string; entry: { raw: JsonObject; siteId: string; entryId: string } }> = [];
+    const selectedKeys = new Set<string>();
+    for (const resultRef of input.resultRefs) {
+      const match = /^([^:]+):(\d+)$/.exec(resultRef);
+      const index = match?.[1] === job.jobId ? Number(match[2]) - 1 : -1;
+      const entry = index >= 0 ? job.internalResults[index] : undefined;
+      if (!entry || !Number.isInteger(index) || index < 0) { missingRefs.push(resultRef); continue; }
+      const key = `${entry.siteId}:${entry.entryId}:${index}`;
+      if (selectedKeys.has(key)) continue;
+      selectedKeys.add(key);
+      selected.push({ resultRef, entry });
+    }
+    const stored = await metadata();
+    const items: IDownloadTorrentOption[] = [];
+    const targetFingerprintParts: string[] = [];
+    const targetGroups = new Map<string, { downloaderId: string; source: string; reason: string; count: number; directoryConfigured: boolean }>();
+    for (const selectedItem of selected) {
+      const { resultRef, entry } = selectedItem;
+      let target: { downloaderId?: string; savePath: string; label: string; autoStart: boolean; source: string; reason: string; requiresSelection: boolean };
+      if (input.downloaderId === "local") {
+        target = { downloaderId: "local", savePath: "", label: "", autoStart: true, source: "manual", reason: "manual-selection", requiresSelection: false };
+      } else {
+        target = resolveSiteDownloadTarget(stored, entry.siteId, input.downloaderId as any);
+      }
+      if (!target.downloaderId || target.requiresSelection) {
+        failures.push({ resultRef, reason: target.reason || "target_selection_required" });
+        continue;
+      }
+      const addTorrentOptions = {
+        addAtPaused: !(input.autoStart ?? target.autoStart),
+        savePath: input.savePath ?? target.savePath ?? "",
+        ...(input.label !== undefined ? { label: input.label } : (target.label ? { label: target.label } : {})),
+      };
+      items.push({ torrent: { ...entry.raw, site: entry.siteId }, downloaderId: target.downloaderId, addTorrentOptions });
+      targetFingerprintParts.push(`${resultRef}|${target.downloaderId}|${target.savePath}|${target.label}|${target.autoStart}`);
+      const groupKey = `${target.downloaderId}|${target.source}|${target.reason}|${Boolean(addTorrentOptions.savePath)}`;
+      const group = targetGroups.get(groupKey) ?? { downloaderId: target.downloaderId, source: target.source, reason: target.reason, count: 0, directoryConfigured: Boolean(addTorrentOptions.savePath) };
+      group.count++;
+      targetGroups.set(groupKey, group);
+    }
+    const failedRefs = new Set(failures.map((failure) => failure.resultRef));
+    const totalBytes = selected.filter(({ resultRef }) => !failedRefs.has(resultRef)).reduce((sum, { entry }) => sum + byteSize(entry.raw.size), 0);
+    const targetSummary = [...targetGroups.values()];
+    return { input, items, missingRefs, failures, fingerprint: JSON.stringify(targetFingerprintParts), summary: { count: items.length, totalBytes, missingRefs: missingRefs.length, failures: failures.length, targets: targetSummary, intervalSeconds: input.intervalSeconds } };
+  };
+  const executeDownloadPlan = async (plan: DownloadPlan) => {
+    if (plan.missingRefs.length || plan.failures.length) return { status: "partial" as const, queued: 0, missingRefs: plan.missingRefs, failures: plan.failures };
+    if (!plan.items.length) return { status: "not_found" as const, queued: 0 };
+    const result = await sendMessage("queueDownloadBatch", { items: plan.items, intervalSeconds: plan.input.intervalSeconds } satisfies IQueueDownloadBatchRequest) as { batchId?: string; totalCount?: number } | undefined;
+    return { status: "queued" as const, batchId: result?.batchId, queued: result?.totalCount ?? plan.items.length, targets: plan.summary.targets };
+  };
+  const pendingDownloadPlans = new Map<string, string>();
+  const downloadSchema = objectSchema({
+    jobId: idSchema,
+    resultRefs: { type: "array", items: idSchema, minItems: 1, maxItems: 100 },
+    downloaderId: { type: "string", minLength: 1, maxLength: 160 },
+    savePath: { type: "string", maxLength: 500 },
+    label: { type: "string", maxLength: 200 },
+    autoStart: { type: "boolean" },
+    intervalSeconds: { type: "integer", minimum: 0, maximum: 86_400 },
+  }, ["jobId", "resultRefs"]);
+  register("ptpp.downloads.prepare", "query", "预检一个或多个搜索结果的下载目标；只返回数量、大小和目标优先级，不会执行下载。", downloadSchema, async (input) => {
+    const plan = await buildDownloadPlan(input);
+    return { status: plan.missingRefs.length || plan.failures.length ? "partial" : "ready", plan: plan.summary, missingRefs: plan.missingRefs, failures: plan.failures };
+  });
+  register("ptpp.downloads.submit", "action", "将搜索结果按站点绑定或默认下载器策略批量排队；必须明确确认后执行，不返回种子链接。", downloadSchema, async (input, request) => {
+    const plan = await buildDownloadPlan(input);
+    const capability = "ptpp.downloads.submit" as TMcpCapabilityName;
+    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
+    const approved = token ? options.confirmationStore?.consume(token, capability, plan.input) : undefined;
+    if (!approved) {
+      if (plan.missingRefs.length || plan.failures.length) return { status: "partial", plan: plan.summary, missingRefs: plan.missingRefs, failures: plan.failures };
+      const pending = options.confirmationStore?.create(capability, plan.input, `批量下载 ${plan.items.length} 个种子`, [
+        { path: "count", before: 0, after: plan.items.length },
+        { path: "totalBytes", before: 0, after: plan.summary.totalBytes },
+        { path: "targets", before: undefined, after: plan.summary.targets },
+      ]);
+      if (!pending) throw new Error("confirmation store unavailable");
+      pendingDownloadPlans.set(pending.confirmationId, plan.fingerprint);
+      while (pendingDownloadPlans.size > 50) pendingDownloadPlans.delete(pendingDownloadPlans.keys().next().value!);
+      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, plan: plan.summary, requiresConfirmation: true };
+    }
+    if (!approved) return { status: "confirmation_required" };
+    const expected = pendingDownloadPlans.get(approved.confirmationId);
+    pendingDownloadPlans.delete(approved.confirmationId);
+    if (expected && expected !== plan.fingerprint) return { status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan: plan.summary };
+    return await executeDownloadPlan(plan);
+  }, "required");
 
   register("ptpp.movies.search", "query", "查询影片候选（片名、年份、IMDb/豆瓣 ID）。多个同名候选时请让用户选择，不猜测影片。", objectSchema({ query: stringSchema, count: { type: "integer", minimum: 1, maximum: 10 } }, ["query"]), async (input) => {
     prune();
@@ -369,6 +499,35 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     const inFlightMayComplete = job.status === "running" && job.queue.pending > 0;
     if (job.status === "running") { job.status = "cancelled"; job.queue.clear(); }
     return { ...summary(job), inFlightMayComplete };
+  });
+  for (const action of ["pause", "resume"] as const) {
+    register(`ptpp.search.${action}`, "action", action === "pause" ? "暂停搜索队列；不会取消已经发往站点的请求。" : "继续已暂停的搜索队列。", objectSchema({ jobId: idSchema }, ["jobId"]), async (input) => {
+      const value = record(input, ["jobId"]);
+      const job = jobById(value.jobId);
+      if (job.status === "running") {
+        if (action === "pause") job.queue.pause();
+        else job.queue.start();
+      }
+      return { ...summary(job), action };
+    });
+  }
+  register("ptpp.search.retry", "action", "重新执行一个已完成或部分失败的搜索；可只重试失败站点，不会混入原任务结果。", objectSchema({ jobId: idSchema, failedOnly: { type: "boolean" } }, ["jobId"]), async (input) => {
+    const value = record(input, ["jobId", "failedOnly"]);
+    const job = jobById(value.jobId);
+    if (job.status === "running") throw new Error("Search is still running; pause or cancel it before retrying");
+    const failedOnly = value.failedOnly === true;
+    const failedSiteIds = [...new Set(job.failures.map((item) => typeof item.siteId === "string" ? item.siteId : "").filter(Boolean))];
+    if (failedOnly && failedSiteIds.length === 0) return { status: "no_change", previousJobId: job.jobId, reason: "no_failed_sites" };
+    const start = handlers.get("ptpp.search.start");
+    if (!start) throw new Error("search start capability unavailable");
+    const restarted = await start({
+      keyword: job.keyword,
+      ...(failedOnly ? { siteIds: failedSiteIds } : {}),
+      solutionId: job.solutionId,
+      filters: job.filters,
+      sort: job.sort,
+    });
+    return { status: "restarted", scope: failedOnly ? "failed" : "all", previousJobId: job.jobId, job: restarted };
   });
   const consumePresentation = async (token: string): Promise<IMcpSearchPresentationPayload | { status: "pending" | "expired" } | undefined> => {
     prune();

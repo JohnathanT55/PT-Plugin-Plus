@@ -6,6 +6,7 @@ import { McpConfirmationStore } from "./mcpConfirmation.ts";
 
 type JsonObject = Record<string, unknown>;
 type Change = { path: string; value: unknown };
+type ChangeDiff = { path: string; before: unknown; after: unknown };
 
 interface SettingsOptions {
   confirmationStore?: McpConfirmationStore;
@@ -23,8 +24,8 @@ const GROUPS: Record<string, { label: string; description: string; paths: string
   mcp: { label: "AI 与 MCP", description: "本机桥接开关和响应超时（令牌不会返回）", paths: ["mcp"] },
 };
 
-const SECRET_PATH = /(?:token|secret|password|passwd|cookie|cookies|apiKey|api[_-]?key|encryptionKey|authorization|username|email)/i;
-const URL_PATH = /(?:url|endpoint|address|baseUrl|host)/i;
+const SECRET_PATH = /(?:^|\.)(?:token|bridgeToken|secret|password|passwd|cookie|cookies|apiKey|api[_-]?key|encryptionKey|authorization|username|email)(?:\.|$)/i;
+const URL_PATH = /(?:^|\.)(?:url|bridgeUrl|endpoint|address|baseUrl|host)(?:\.|$)/i;
 const allowedPaths = new Map<string, { kind: "boolean" | "number" | "string"; min?: number; max?: number; values?: string[] }>();
 const add = (path: string, kind: "boolean" | "number" | "string", options: Omit<Parameters<typeof allowedPaths.set>[1], "kind"> = {}) => allowedPaths.set(path, { kind, ...options });
 
@@ -59,15 +60,19 @@ function normalizeChanges(input: unknown): Change[] {
   const value = input as JsonObject;
   const raw = Array.isArray(value.changes) ? value.changes : value.patch && typeof value.patch === "object" ? Object.entries(value.patch).map(([path, next]) => ({ path, value: next })) : [];
   if (!raw.length || raw.length > 30) throw new Error("patch must contain 1-30 changes");
+  const paths = new Set<string>();
   return raw.map((item) => {
     const object = item as unknown as JsonObject;
     if (!item || typeof item !== "object" || typeof object.path !== "string" || !object.path.trim()) throw new Error("Invalid patch item");
-    return { path: object.path.trim(), value: object.value };
+    const path = object.path.trim();
+    if (paths.has(path)) throw new Error(`Duplicate settings path: ${path}`);
+    paths.add(path);
+    return { path, value: object.value };
   });
 }
 function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[]) {
   const next = clone(config) as unknown as JsonObject;
-  const diff: Array<{ path: string; before: unknown; after: unknown }> = [];
+  const diff: ChangeDiff[] = [];
   const errors: Array<{ path: string; message: string }> = [];
   for (const change of changes) {
     const rule = allowedPaths.get(change.path);
@@ -89,6 +94,45 @@ function grouped(settings: JsonObject) {
   return Object.fromEntries(Object.entries(GROUPS).map(([id, group]) => [id, { id, label: group.label, description: group.description, settings: Object.fromEntries(group.paths.flatMap((prefix) => Object.entries(settings).filter(([path]) => path === prefix || path.startsWith(`${prefix}.`)))) }]));
 }
 
+/** The same field rules drive discovery and validation; no raw storage schema is exposed. */
+function settingFields(requested?: Set<string>) {
+  return [...allowedPaths].flatMap(([path, rule]) => {
+    if (SECRET_PATH.test(path) || URL_PATH.test(path)) return [];
+    const group = Object.entries(GROUPS).find(([, value]) => value.paths.some((prefix) => path === prefix || path.startsWith(`${prefix}.`)))?.[0];
+    if (requested && (!group || !requested.has(group))) return [];
+    return [{
+      path,
+      group,
+      writable: true,
+      schema: {
+        type: rule.kind,
+        ...(rule.min !== undefined ? { minimum: rule.min } : {}),
+        ...(rule.max !== undefined ? { maximum: rule.max } : {}),
+        ...(rule.values ? { enum: [...rule.values] } : {}),
+      },
+    }];
+  });
+}
+
+/** Compare only approved paths; unrelated settings must remain editable while approval is pending. */
+function approvalConflicts(config: IConfigPiniaStorageSchema, changes: Change[], diff: unknown) {
+  if (!Array.isArray(diff)) return changes.map(({ path }) => ({ path, message: "确认内容不完整，请重新预览修改" }));
+  const approvedDiff = new Map<string, ChangeDiff>();
+  for (const item of diff) {
+    if (!item || typeof item !== "object" || typeof item.path !== "string") continue;
+    approvedDiff.set(item.path, item as ChangeDiff);
+  }
+  return changes.flatMap(({ path, value }) => {
+    const original = approvedDiff.get(path);
+    // A submitted path absent from the diff was already equal to its requested
+    // value at preview time. It still needs the same concurrency protection.
+    const expected = original ? original.before : value;
+    const current = getAt(config, path);
+    if (Object.is(current, expected)) return [];
+    return [{ path, before: expected, current, after: value, message: "该设置在确认期间已改变，请重新预览修改" }];
+  });
+}
+
 const settingsChangeSchema = {
   type: "object",
   properties: {
@@ -107,9 +151,28 @@ const settingsPatchSchema = {
   additionalProperties: false,
 };
 
+// This batch intentionally exposes only the three non-sensitive scalar forms.
+// Backup and MCP connection forms remain page-local until their secretRef
+// workflow is implemented.
+const FORM_GROUPS = ["interface", "toolbar", "search"] as const;
+
+const settingsFormSchema = {
+  type: "object",
+  properties: {
+    group: {
+      type: "string",
+      enum: [...FORM_GROUPS],
+      description: "设置表单分组，例如 interface、toolbar 或 search",
+    },
+  },
+  required: ["group"],
+  additionalProperties: false,
+};
+
 export function createMcpSettingsCapabilities(sendMessage: TMcpMessage, options: SettingsOptions = {}): IMcpBusinessRegistry {
   const descriptors = ( [
     ["ptpp.settings.get", "query", "读取按分组整理的 PTPP 设置语义；敏感凭据只返回是否已配置。", { type: "object", properties: { groups: { type: "array", items: { type: "string" }, maxItems: 20 } }, additionalProperties: false }],
+    ["ptpp.settings.form", "query", "读取界面、站点工具栏或搜索设置表单的字段、当前值和校验约束；敏感字段与地址不会返回。保存需使用设置修改确认流程。", settingsFormSchema],
     ["ptpp.settings.validate", "query", "校验设置修改草稿并返回结构化差异，不会保存。用 changes 数组（每项含 path 和 value）或 patch 映射。", settingsPatchSchema],
     ["ptpp.settings.propose_patch", "query", "生成设置修改方案和影响说明，不会保存，需用户确认。用 changes 数组（每项含 path 和 value）或 patch 映射。", settingsPatchSchema],
     ["ptpp.settings.apply_patch", "action", "在用户明确确认后应用已校验的设置修改。用 changes 数组（每项含 path 和 value）或 patch 映射；必须先取得用户确认令牌。", settingsPatchSchema],
@@ -126,42 +189,90 @@ export function createMcpSettingsCapabilities(sendMessage: TMcpMessage, options:
     const relations = {
       defaultDownloader: metadata.defaultDownloader?.id ? { id: metadata.defaultDownloader.id, name: metadata.downloaders?.[metadata.defaultDownloader.id]?.name } : undefined,
       downloaders: Object.values(metadata.downloaders ?? {}).map((downloader: any) => ({ id: downloader.id, name: downloader.name, type: downloader.type, enabled: downloader.enabled })),
-      siteDownloadProfiles: Object.entries(metadata.siteDownloadProfiles ?? {}).map(([siteId, profile]: [string, any]) => ({
+      siteDownloadProfiles: Object.entries(metadata.siteDownloadProfiles ?? {}).map(([siteId, rawProfile]) => {
+        const profile = rawProfile as { defaultDownloaderId?: string; byDownloader?: Record<string, { directories?: unknown; tags?: unknown; defaultDirectory?: unknown; defaultTag?: unknown; autoStart?: unknown }> };
+        return ({
         siteId,
-        downloaderId: profile.downloaderId,
-        folder: typeof profile.folder === "string" ? profile.folder : undefined,
-        enabled: profile.enabled !== false,
-      })),
+        ...(profile.defaultDownloaderId ? { defaultDownloaderId: profile.defaultDownloaderId } : {}),
+        byDownloader: Object.fromEntries(Object.entries(profile.byDownloader ?? {}).map(([downloaderId, target]) => [downloaderId, {
+          directories: Array.isArray(target.directories) ? target.directories.filter((value): value is string => typeof value === "string") : [],
+          tags: Array.isArray(target.tags) ? target.tags.filter((value): value is string => typeof value === "string") : [],
+          ...(typeof target.defaultDirectory === "string" ? { defaultDirectory: target.defaultDirectory } : {}),
+          ...(typeof target.defaultTag === "string" ? { defaultTag: target.defaultTag } : {}),
+          ...(typeof target.autoStart === "boolean" ? { autoStart: target.autoStart } : {}),
+        }])),
+        });
+      }),
       searchPlan: { id: metadata.defaultSolutionId, name: metadata.solutions?.[metadata.defaultSolutionId]?.name },
       backupServers: Object.values(metadata.backupServers ?? {}).map((server: any) => ({ id: server.id, name: server.name, type: server.type, enabled: server.enabled })),
     };
-    const result: JsonObject = { groups: requested ? Object.fromEntries(Object.entries(grouped(settings)).filter(([id]) => requested.has(id))) : grouped(settings), settings, relations, semantics: { defaultDownloaderConfigured: Boolean(metadata.defaultDownloader?.id), credentialsExcluded: true } };
+    const result: JsonObject = { groups: requested ? Object.fromEntries(Object.entries(grouped(settings)).filter(([id]) => requested.has(id))) : grouped(settings), settings, fields: settingFields(requested), relations, semantics: { defaultDownloaderConfigured: Boolean(metadata.defaultDownloader?.id), credentialsExcluded: true, siteDirectoryBindingTakesPriority: true } };
     return result;
+  });
+  handlers.set("ptpp.settings.form", async (input) => {
+    const value = input && typeof input === "object" ? input as JsonObject : {};
+    const groupId = typeof value.group === "string" ? value.group : "";
+    const group = FORM_GROUPS.includes(groupId as (typeof FORM_GROUPS)[number]) ? GROUPS[groupId] : undefined;
+    if (!group) {
+      return {
+        status: "invalid",
+        error: "未知设置分组",
+        availableGroups: FORM_GROUPS.map((id) => ({ id, label: GROUPS[id].label, description: GROUPS[id].description })),
+      };
+    }
+    const config = await readConfig();
+    const settings = projectConfig(config);
+    const values = Object.fromEntries(
+      Object.entries(settings).filter(([path]) => group.paths.some((prefix) => path === prefix || path.startsWith(`${prefix}.`))),
+    );
+    const fields = settingFields(new Set([groupId])).map((field) => ({
+      ...field,
+      current: values[field.path],
+    }));
+    return {
+      status: "ready",
+      group: { id: groupId, label: group.label, description: group.description },
+      values,
+      fields,
+      save: {
+        capability: "ptpp.settings.propose_patch",
+        executionCapability: "ptpp.settings.apply_patch",
+        requiresConfirmation: true,
+      },
+      sensitiveExcluded: true,
+    };
   });
   const draft = async (input: unknown) => { const changes = normalizeChanges(input); const config = await readConfig(); const result = validateChanges(config, changes); return { valid: !result.errors.length, errors: result.errors, changes: result.diff, requiresConfirmation: result.diff.length > 0, current: projectConfig(config), next: result.errors.length ? undefined : projectConfig(result.next as unknown as IConfigPiniaStorageSchema) }; };
   handlers.set("ptpp.settings.validate", draft);
   handlers.set("ptpp.settings.propose_patch", async (input) => {
     const proposal = await draft(input);
-    if (!proposal.valid || !proposal.changes.length) return { ...proposal, status: "no_change" };
+    if (!proposal.valid) return { ...proposal, status: "invalid" };
+    if (!proposal.changes.length) return { ...proposal, status: "no_change" };
+    const executionInput = { changes: normalizeChanges(input) };
     const request = confirmations.create(
       "ptpp.settings.apply_patch",
-      { changes: normalizeChanges(input) },
+      executionInput,
       "应用已确认的 PTPP 设置修改",
       proposal.changes,
     );
-    return { ...proposal, status: "proposal", confirmationId: request.confirmationId, expiresAt: request.expiresAt, summary: request.summary };
+    return { ...proposal, status: "proposal", executionCapability: "ptpp.settings.apply_patch", executionInput, confirmationId: request.confirmationId, expiresAt: request.expiresAt, summary: request.summary };
   });
   handlers.set("ptpp.settings.apply_patch", async (input: unknown, request) => {
-    const value = input && typeof input === "object" ? input as JsonObject : {};
     const proposal = await draft(input); const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
     if (!proposal.valid) return { status: "invalid", ...proposal };
     const changes = normalizeChanges(input);
     const approved = token ? confirmations.consume(token, "ptpp.settings.apply_patch", { changes }) : undefined;
     if (!approved) {
+      if (!proposal.changes.length) return { ...proposal, status: "no_change" };
       const request = confirmations.create("ptpp.settings.apply_patch", { changes }, "应用已确认的 PTPP 设置修改", proposal.changes);
-      return { status: "confirmation_required", confirmationId: request.confirmationId, expiresAt: request.expiresAt, summary: request.summary, changes: proposal.changes, requiresConfirmation: true };
+      return { status: "confirmation_required", executionCapability: "ptpp.settings.apply_patch", executionInput: { changes }, confirmationId: request.confirmationId, expiresAt: request.expiresAt, summary: request.summary, changes: proposal.changes, requiresConfirmation: true };
     }
-    const config = await readConfig(); const applied = validateChanges(config, changes); if (applied.errors.length) return { status: "conflict", ...applied };
+    const config = await readConfig();
+    const conflicts = approvalConflicts(config, changes, approved.diff);
+    if (conflicts.length) return { status: "conflict", conflicts, requiresConfirmation: true };
+    const applied = validateChanges(config, changes);
+    if (applied.errors.length) return { status: "invalid", errors: applied.errors };
+    if (!applied.diff.length) return { status: "no_change", changes: [], settings: projectConfig(config) };
     await sendMessage("setExtStorage", { key: "config", value: applied.next });
     return { status: "applied", changes: applied.diff, settings: projectConfig(applied.next as unknown as IConfigPiniaStorageSchema) };
   });

@@ -9,7 +9,8 @@ const sendMessage = async (type: string, data?: unknown): Promise<any> => {
   calls.push({ type, data });
   if (type === "pauseClientTorrent" || type === "resumeClientTorrent") torrentMessages.push({ type, data });
   if (type === "getExtStorage") return storage;
-  if (type === "removeSearchResultSnapshotData") {
+  if (type === "openOptionsPage") return true;
+  if (type === "removeSearchResultSnapshot" || type === "removeSearchResultSnapshotData") {
     delete storage[String(data)];
     return undefined;
   }
@@ -21,9 +22,14 @@ let sequence = 0;
 const confirmations = new McpConfirmationStore({ now: () => now, ttlMs: 60_000, createToken: () => `token-${++sequence}` });
 const registry = createMcpActionCapabilities(sendMessage, { confirmationStore: confirmations });
 const id = "ptpp.snapshots.delete";
-assert.equal(registry.descriptors[0].id, id);
-assert.equal(registry.descriptors[0].kind, "action");
-assert.equal(registry.descriptors[0].confirmation, "required");
+const openId = "ptpp.snapshots.open";
+const deleteDescriptor = registry.descriptors.find((item) => item.id === id)!;
+assert.equal(deleteDescriptor.kind, "action");
+assert.equal(deleteDescriptor.confirmation, "required");
+assert.equal(registry.descriptors.find((item) => item.id === openId)?.confirmation, "none");
+
+const opened: any = await registry.handlers.get(openId)!({ snapshotId: "snap1" }, { requestId: "open-1", capability: openId, input: { snapshotId: "snap1" } });
+assert.deepEqual(opened, { status: "opened", snapshotId: "snap1" });
 
 const handler = registry.handlers.get(id)!;
 const pending: any = await handler({ snapshotId: "snap1" }, { requestId: "r1", capability: id, input: { snapshotId: "snap1" } });
@@ -54,53 +60,6 @@ assert.equal(storage.snap1 !== undefined, true);
 
 const notFound: any = await handler({ snapshotId: "missing" }, { requestId: "r4", capability: id, input: { snapshotId: "missing" } });
 assert.deepEqual(notFound, { status: "not_found", snapshotId: "missing" });
-assert.ok(calls.some((call) => call.type === "removeSearchResultSnapshotData"));
+assert.ok(calls.some((call) => call.type === "removeSearchResultSnapshot"));
 
-// Downloader actions must inspect the live task list before asking for
-// confirmation, and the approval must be bound to the exact downloader/task.
-const originalSendMessage = sendMessage;
-// The test transport returns a task list for downloader `qb`; all other IDs
-// are deliberately treated as unknown.
-const actionSendMessage = async (type: string, data?: unknown): Promise<any> => {
-  if (type === "getClientTorrents") {
-    return String(data) === "qb" ? { success: true, data: [{ id: "hash-1", name: "fixture" }] } : { success: true, data: [] };
-  }
-  if (type === "pauseClientTorrent" || type === "resumeClientTorrent") {
-    torrentMessages.push({ type, data });
-    return true;
-  }
-  return originalSendMessage(type, data);
-};
-const actionRegistry = createMcpActionCapabilities(actionSendMessage, { confirmationStore: confirmations });
-for (const action of ["pause", "resume"] as const) {
-  const actionId = `ptpp.downloaders.${action}`;
-  const actionHandler = actionRegistry.handlers.get(actionId)!;
-  const beforeRequired = torrentMessages.length;
-  const required: any = await actionHandler(
-    { downloaderId: "qb", torrentId: "hash-1" },
-    { requestId: `${action}-1`, capability: actionId as any, input: { downloaderId: "qb", torrentId: "hash-1" } },
-  );
-  assert.equal(required.status, "confirmation_required");
-  assert.equal(torrentMessages.length, beforeRequired, "missing approval must not mutate the downloader");
-  const token = confirmations.approve(required.confirmationId);
-  assert.ok(token);
-  const executed: any = await actionHandler(
-    { downloaderId: "qb", torrentId: "hash-1" },
-    { requestId: `${action}-2`, capability: actionId as any, input: { downloaderId: "qb", torrentId: "hash-1" }, confirmationToken: token },
-  );
-  assert.equal(executed.status, "executed");
-  assert.equal(torrentMessages.at(-1)?.type, action === "pause" ? "pauseClientTorrent" : "resumeClientTorrent");
-  const beforeReplay = torrentMessages.length;
-  const replayAction: any = await actionHandler(
-    { downloaderId: "qb", torrentId: "hash-1" },
-    { requestId: `${action}-3`, capability: actionId as any, input: { downloaderId: "qb", torrentId: "hash-1" }, confirmationToken: token },
-  );
-  assert.equal(replayAction.status, "confirmation_required", "a consumed token cannot be replayed");
-  assert.equal(torrentMessages.length, beforeReplay);
-  const wrongTorrent: any = await actionHandler(
-    { downloaderId: "qb", torrentId: "missing" },
-    { requestId: `${action}-4`, capability: actionId as any, input: { downloaderId: "qb", torrentId: "missing" } },
-  );
-  assert.deepEqual(wrongTorrent, { status: "not_found", downloaderId: "qb", torrentId: "missing" });
-}
-console.log("MCP action tests passed: snapshot deletion and downloader pause/resume are confirmation-bound and replay-safe.");
+console.log("MCP action tests passed: snapshot deletion is confirmation-bound and replay-safe.");

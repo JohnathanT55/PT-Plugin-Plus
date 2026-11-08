@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DataTableHeader } from "vuetify";
 
@@ -15,6 +15,7 @@ import {
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 import DeleteDialog from "./DeleteDialog.vue";
 import PushToDownloaderDialog from "./PushToDownloaderDialog.vue";
@@ -46,6 +47,20 @@ const operationBusy = ref(false);
 
 const tableSelected = ref<CTorrent[]>([]);
 const searchText = ref("");
+
+function publishMcpState() {
+  setMcpPageState("downloaders", {
+    route: "MyClient",
+    visible: true,
+    selectionIds: tableSelected.value.map(torrentKey),
+    filters: {
+      ...(searchText.value ? { query: searchText.value } : {}),
+      ...(selectedDownloaderIds.value.length ? { downloaderIds: selectedDownloaderIds.value.join(",") } : {}),
+    },
+    sortBy: configStore.tableBehavior["MyClient"]?.sortBy,
+    itemsPerPage: configStore.tableBehavior["MyClient"]?.itemsPerPage ?? 25,
+  });
+}
 
 // delete dialog
 const showDeleteDialog = ref(false);
@@ -151,8 +166,10 @@ watch(selectedDownloaderIds, () => {
   tableSelected.value = [];
   rescheduleActiveDownloaders();
 });
+watch([tableSelected, searchText, selectedDownloaderIds, () => configStore.tableBehavior["MyClient"]?.sortBy, () => configStore.tableBehavior["MyClient"]?.itemsPerPage], publishMcpState, { deep: true });
 
 onMounted(() => {
+  publishMcpState();
   if (configStore.download.initDownloaderTorrentOnEnter) {
     loadTorrents();
   }
@@ -161,6 +178,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopAllTimers();
 });
+onBeforeUnmount(() => clearMcpPageState("downloaders"));
 
 // ── actions ───────────────────────────────────────────────────────────────
 async function pauseTorrents(torrents: CTorrent[]) {
@@ -202,10 +220,16 @@ async function runTorrentOperation(action: "pause" | "resume", torrentList: CTor
   try {
     const results = await Promise.all(
       torrentList.map((torrent) =>
-        sendMessage(action === "pause" ? "pauseClientTorrent" : "resumeClientTorrent", {
+        sendMessage("executePtpCommand", {
+          command: action === "pause" ? "downloaders.pause" : "downloaders.resume",
+          input: { downloaderId: torrent.clientId, torrentId: String(torrent.id) },
+          source: "ui",
+        }).then((result) => ({
+          success: Boolean(result && typeof result === "object" && (result as { status?: unknown }).status === "executed"),
+          action,
           downloaderId: torrent.clientId,
-          id: torrent.id,
-        }).catch(
+          data: result,
+        }) as IClientOperationResult<unknown>).catch(
           (error): IClientOperationResult => ({
             success: false,
             action,
@@ -236,12 +260,17 @@ async function confirmDeleteTorrent(torrentKey_: string, removeData: boolean): P
   const torrent = toDeleteTorrents.value.find((t) => torrentKey(t) === torrentKey_);
   if (!torrent) return;
   operationBusy.value = true;
-  const result = await sendMessage("deleteClientTorrent", {
+  const result = await sendMessage("executePtpCommand", {
+    command: "downloaders.delete",
+    input: { downloaderId: torrent.clientId, torrentId: String(torrent.id), removeData },
+    source: "ui",
+  }).then((payload) => ({
+    success: Boolean(payload && typeof payload === "object" && (payload as { status?: unknown }).status === "executed"),
+    action: "delete" as const,
     downloaderId: torrent.clientId,
-    id: torrent.id,
-    removeData,
-  }).catch(
-    (error): IClientOperationResult => ({
+    data: payload,
+  }) as IClientOperationResult<unknown>).catch(
+    (error): IClientOperationResult<unknown> => ({
       success: false,
       action: "delete",
       downloaderId: torrent.clientId,
@@ -251,7 +280,7 @@ async function confirmDeleteTorrent(torrentKey_: string, removeData: boolean): P
   deleteResults.value.push(result);
 }
 
-const deleteResults = ref<IClientOperationResult[]>([]);
+const deleteResults = ref<IClientOperationResult<unknown>[]>([]);
 
 async function handleDeleteComplete() {
   try {

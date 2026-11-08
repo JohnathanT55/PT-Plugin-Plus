@@ -28,6 +28,12 @@ export interface IMcpConfirmationRequest {
   expiresAt: number;
 }
 
+/** Internal-only execution data. Never include this object in discovery/list responses. */
+export interface IMcpConfirmationExecution extends IMcpPendingConfirmation {
+  input: unknown;
+  scope: string;
+}
+
 type ConfirmationOptions = {
   now?: () => number;
   ttlMs?: number;
@@ -38,6 +44,7 @@ type ConfirmationOptions = {
 interface StoredConfirmation extends IMcpPendingConfirmation {
   scope: string;
   canonicalInput: string;
+  input: unknown;
   approvalToken?: string;
 }
 
@@ -82,12 +89,14 @@ export class McpConfirmationStore {
 
   create(capability: string, input: unknown, summary: string, diff: unknown, scope = ""): IMcpConfirmationRequest {
     this.prune();
+    const canonicalInput = confirmationFingerprint(input);
     const confirmationId = this.createToken();
     const createdAt = this.now();
     const item: StoredConfirmation = {
       confirmationId,
       capability,
-      canonicalInput: confirmationFingerprint(input),
+      canonicalInput,
+      input: JSON.parse(canonicalInput),
       scope,
       status: "pending",
       summary: summary.slice(0, 500),
@@ -103,12 +112,20 @@ export class McpConfirmationStore {
     }
     return {
       code: "confirmation_required",
-      message: "请在 PTPP AI 浮窗中确认这项修改后再继续。",
+      message: "请在 PTPP 待确认操作中核对并确认后再继续。",
       confirmationId,
       summary: item.summary,
       diff: structuredClone(diff),
       expiresAt: item.expiresAt,
     };
+  }
+
+  /** Resolve the stored action, not a capability/input supplied by a UI caller. */
+  getExecution(confirmationId: string, scope = ""): IMcpConfirmationExecution | undefined {
+    this.prune();
+    const item = this.pending.get(confirmationId);
+    if (!item || item.scope !== scope) return undefined;
+    return { ...this.publicItem(item), input: structuredClone(item.input), scope: item.scope };
   }
 
   /** Only a trusted PTPP UI confirmation handler may call this method. */
@@ -130,8 +147,9 @@ export class McpConfirmationStore {
     return this.publicItem(item);
   }
 
-  revoke(confirmationId: string): boolean {
-    return this.pending.delete(confirmationId);
+  revoke(confirmationId: string, scope = ""): boolean {
+    const item = this.pending.get(confirmationId);
+    return Boolean(item && item.scope === scope && this.pending.delete(confirmationId));
   }
 
   clear(): void {

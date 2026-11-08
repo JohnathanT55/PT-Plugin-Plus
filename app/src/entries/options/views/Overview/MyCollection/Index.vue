@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import type { DataTableHeader } from "vuetify";
@@ -10,6 +10,7 @@ import {
   visibleCollectionGroupIds,
 } from "@foundation/collection/view";
 import { getCollectionMovieLookup } from "@foundation/collection/movieInfo";
+import { collectionItemKey } from "@foundation/collection/model";
 
 import {
   sendMessage,
@@ -26,6 +27,8 @@ import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
 import SiteName from "@/options/components/SiteName.vue";
 import ActionTd from "@/options/views/Overview/SearchEntity/ActionTd.vue";
 import GroupCard from "./GroupCard.vue";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
+import { opaquePageItemId } from "@/shared/mcpPageState.ts";
 
 const ALL_GROUP = COLLECTION_ALL_GROUP_ID;
 const NO_GROUP = COLLECTION_NO_GROUP_ID;
@@ -147,6 +150,20 @@ const selectedItems = computed(() => {
   const links = new Set(selectedLinks.value);
   return visibleItems.value.filter((item) => item.link && links.has(item.link));
 });
+
+function publishMcpState() {
+  const selectedIds = collection.value.items
+    .filter((item) => item.link && selectedLinks.value.includes(item.link))
+    .map((item) => opaquePageItemId(collectionItemKey(item)));
+  setMcpPageState("collection", {
+    route: "MyCollection",
+    visible: true,
+    selectionIds: selectedIds,
+    filters: { group: activeGroupId.value, ...(filter.value ? { query: filter.value } : {}) },
+    itemsPerPage: configStore.tableBehavior.MyCollection?.itemsPerPage ?? 10,
+    sortBy: configStore.tableBehavior.MyCollection?.sortBy,
+  });
+}
 const cards = computed(() => {
   const card = (
     id: string,
@@ -219,12 +236,12 @@ async function applyMutation(job: Promise<IPtppCollectionState>, success: string
 async function removeItems(items: IPtppCollectionItem[]) {
   const links = items.map((item) => item.link).filter(Boolean) as string[];
   if (!links.length || !confirm(t("MyCollection.removeConfirm", { count: links.length }))) return;
-  await applyMutation(sendMessage("removePtppCollectionItems", { links }), t("MyCollection.removed"));
+  await applyMutation(sendMessage("executePtpCommand", { command: "collections.remove", input: { links }, source: "ui" }) as Promise<IPtppCollectionState>, t("MyCollection.removed"));
 }
 
 async function clearAll() {
   if (!collection.value.items.length || !confirm(t("MyCollection.clearConfirm"))) return;
-  await applyMutation(sendMessage("clearPtppCollection", undefined), t("MyCollection.cleared"));
+  await applyMutation(sendMessage("executePtpCommand", { command: "collections.clear", input: {}, source: "ui" }) as Promise<IPtppCollectionState>, t("MyCollection.cleared"));
   activeGroupId.value = ALL_GROUP;
 }
 
@@ -254,28 +271,28 @@ async function saveGroup() {
   if (!groupForm.value.name.trim()) return;
   const data = { ...groupForm.value, name: groupForm.value.name.trim() };
   const job = editingGroupId.value
-    ? sendMessage("updatePtppCollectionGroup", { groupId: editingGroupId.value, patch: data })
-    : sendMessage("createPtppCollectionGroup", data);
+    ? sendMessage("executePtpCommand", { command: "collections.group_update", input: { groupId: editingGroupId.value, patch: data }, source: "ui" }) as Promise<IPtppCollectionState>
+    : sendMessage("executePtpCommand", { command: "collections.group_create", input: data, source: "ui" }) as Promise<IPtppCollectionState>;
   if (await applyMutation(job, t("MyCollection.groupSaved"))) groupDialog.value = false;
 }
 
 async function removeGroup(groupId: string) {
   const group = collection.value.groups.find((item) => item.id === groupId);
   if (!group || !confirm(t("MyCollection.removeGroupConfirm", { name: group.name, count: group.count || 0 }))) return;
-  await applyMutation(sendMessage("deletePtppCollectionGroup", { groupId }), t("MyCollection.groupRemoved"));
+  await applyMutation(sendMessage("executePtpCommand", { command: "collections.group_delete", input: { groupId }, source: "ui" }) as Promise<IPtppCollectionState>, t("MyCollection.groupRemoved"));
   if (activeGroupId.value === groupId) activeGroupId.value = ALL_GROUP;
 }
 
 async function toggleDefaultGroup(groupId: string) {
   const next = collection.value.defaultGroupId === groupId ? undefined : groupId;
-  await applyMutation(sendMessage("setPtppDefaultCollectionGroup", { groupId: next }), t("MyCollection.defaultSaved"));
+  await applyMutation(sendMessage("executePtpCommand", { command: "collections.group_default", input: { groupId: next }, source: "ui" }) as Promise<IPtppCollectionState>, t("MyCollection.defaultSaved"));
 }
 
 async function toggleItemGroup(item: IPtppCollectionItem, groupId: string) {
   if (!item.link) return;
   const assigned = !item.groups?.includes(groupId);
   try {
-    collection.value = await sendMessage("setPtppCollectionItemGroup", { link: item.link, groupId, assigned });
+    collection.value = await sendMessage("executePtpCommand", { command: "collections.group_assign", input: { link: item.link, groupId, assigned }, source: "ui" }) as IPtppCollectionState;
   } catch (error) {
     runtimeStore.showSnakebar(String(error), { color: "error" });
   }
@@ -316,15 +333,19 @@ async function saveItem() {
   if (doubanId) movieInfo.doubanId = doubanId;
   else delete movieInfo.doubanId;
   const saved = await applyMutation(
-    sendMessage("updatePtppCollectionItem", {
-      link: editingItem.value.link,
-      patch: {
+    sendMessage("executePtpCommand", {
+      command: "collections.update",
+      source: "ui",
+      input: {
+        link: editingItem.value.link,
+        patch: {
         title: itemForm.value.title,
         subTitle: itemForm.value.subTitle,
         imdbId,
         movieInfo,
+        },
       },
-    }),
+    }) as Promise<IPtppCollectionState>,
     t("MyCollection.itemSaved"),
   );
   if (saved) itemDialog.value = false;
@@ -370,7 +391,12 @@ function collectionRowProps({ item }: { item: IPtppCollectionItem }) {
   };
 }
 
-onMounted(loadCollection);
+onMounted(async () => {
+  await loadCollection();
+  publishMcpState();
+});
+watch([selectedLinks, activeGroupId, filter, () => configStore.tableBehavior.MyCollection?.itemsPerPage, () => configStore.tableBehavior.MyCollection?.sortBy], publishMcpState, { deep: true });
+onBeforeUnmount(() => clearMcpPageState("collection"));
 </script>
 
 <template>

@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 
-import { sendMessage, type IPtppCollectionGroup } from "@/messages.ts";
+import { sendMessage, type IPtppCollectionGroup, type IPtppCollectionState } from "@/messages.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 
 const props = defineProps<{
@@ -90,10 +90,14 @@ async function createAndSelectGroup() {
   loading.value = true;
   try {
     const existingIds = new Set(groups.value.map((group) => group.id));
-    const state = await sendMessage("createPtppCollectionGroup", {
-      name: name.trim(),
-      color: GROUP_COLORS[groups.value.length % GROUP_COLORS.length],
-    });
+    const state = await sendMessage("executePtpCommand", {
+      command: "collections.group_create",
+      source: "ui",
+      input: {
+        name: name.trim(),
+        color: GROUP_COLORS[groups.value.length % GROUP_COLORS.length],
+      },
+    }) as IPtppCollectionState;
     const created = state.groups.find((group) => group.id && !existingIds.has(group.id));
     if (!created?.id) throw new Error("Favorite group was not created");
     emit("select", created.id);

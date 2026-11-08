@@ -74,6 +74,10 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
 {
   const h = createHarness();
   const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  const paused = await h.call("ptpp.search.pause", { jobId: started.jobId });
+  assert.equal(paused.paused, true, "search queue can be paused before site requests drain");
+  const resumed = await h.call("ptpp.search.resume", { jobId: started.jobId });
+  assert.equal(resumed.paused, false, "search queue can resume without restarting the job");
   assert.equal(started.solutionId, "movies", "search uses configured default plan, not all sites");
   let status: any;
   await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
@@ -98,6 +102,9 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   const reset = await h.call("ptpp.search.results", { jobId: started.jobId, filters: {}, sort: { field: "size", direction: "asc" } });
   assert.equal(reset.total, 3);
   assert.equal(h.calls.filter((call) => call.type === "getSiteSearchResult").length, 1, "filter/sort/pages never requery trackers");
+  const retried = await h.call("ptpp.search.retry", { jobId: started.jobId, failedOnly: false });
+  assert.equal(retried.status, "restarted");
+  assert.notEqual(retried.job.jobId, started.jobId, "retry creates an isolated search job");
   await assert.rejects(h.call("ptpp.search.results", { jobId: started.jobId, limit: 100 }), /range/);
   await assert.rejects(h.call("ptpp.search.start", { keyword: "Film", arbitraryScript: "ignored?" }), /Unsupported/);
   await assert.rejects(h.call("ptpp.search.start", { keyword: "Film", siteIds: ["not-configured"] }), /not configured/);
@@ -129,6 +136,10 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   assert.equal(result.failureCount, 1);
   assert.equal(result.failures[0].status, "needLogin", "parse failures are not misreported as empty success");
   assert.equal(result.total, 1);
+  const failedRetry = await h.call("ptpp.search.retry", { jobId: started.jobId, failedOnly: true });
+  assert.equal(failedRetry.status, "restarted");
+  assert.equal(failedRetry.scope, "failed");
+  assert.notEqual(failedRetry.job.jobId, started.jobId);
 }
 
 {
