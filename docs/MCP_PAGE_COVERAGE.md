@@ -31,7 +31,7 @@
 | `forms.describe` / `forms.draft` / `forms.validate` | 表单字段、默认值、枚举、动态字段、编辑草稿、重置/取消 | 设置 Editor、各 Dialog、`mcpSettingsCapabilities.ts`、动态配置/备份 capability | **已接入常规设置非敏感标量分组、下载器/站点/搜索方案/备份动态 schema、草稿和同源校验**；敏感值通过页面本地输入或 `secretRef`，文件通过 `fileRef`/`outputRef` | UI 与 MCP 使用同一校验；取消不写存储；条件字段不会丢失 |
 | `operations.prepare` / `operations.confirm` / `operations.status` | 保存、删除、批量执行、确认/取消、进度与重试 | `mcpConfirmation.ts`、`mcpActionCapabilities.ts`、`mcpOperationService.ts`、`AiAssistantDialog.vue`、durable tasks | **MCP proposal 在确认前写入 pending journal；新增 `ptpp.operations.pending` 查询和 `ptpp.operations.cancel` 无副作用取消；AI 浮窗可恢复尚未过期的确认卡并确认/取消；Logger 确认/取消路径已独立接线并共享状态解释**；全部页面动作统一接线仍待完成 | 审批绑定参数/资源版本；失败不显示成功；重复调用不重复执行 |
 | `audit.list` / `audit.get` / `audit.export` | 写操作记录、详情与导出 | `mcpOperationService.ts`、`AiAssistantDialog.vue`、当前 `logger.ts` | **UI/MCP/AI/计划任务 command 进入 operation journal；Logger 可独立确认/取消并展示最近 100 条操作记录，AI 浮窗可恢复确认并展示最近 10 条记录；终态状态、失败和取消共用解释，错误正文不持久化**；完整分页详情、导出和完整审计页面仍待完成 | 覆盖 UI/MCP/AI/计划任务；记录摘要而非秘密；保留期及容量 |
-| `files.stage` / `files.export` | 文件导入、导出、剪贴板输出 | `downloadFile`、各 FileReader/saveAs、offscreen clipboard | 待接入 | 使用受控 fileRef/outputRef；不把本机任意路径或凭据交给模型 |
+| `files.stage` / `files.export` | 文件导入、导出、剪贴板输出 | `downloadFile`、各 FileReader/saveAs、offscreen clipboard | `files.export` 已支持受控 `outputRef`、一次性确认和本地下载，且已完成真实回归；`files.stage` 及更多页面文件引用仍待接入 | 使用受控 fileRef/outputRef；不把本机任意路径或凭据交给模型 |
 | `ai.session` | 右下角助手、建议 prompt、输入草稿、多轮记录、清空、发送、确认 | `AiAssistantFab.vue`、`AiAssistantDialog.vue`、`useAiSession` | AI UI 已有；MCP 工具集合仍为子集 | 页面切换保留约定会话；断开隐藏入口；确认结果真实反馈；不递归调用自身 |
 
 显示/关闭菜单、对话框、悬浮提示、密码显隐属于 `ui.page_state` 或表单生命周期。业务执行不依赖菜单先打开；自动化若需检验界面状态，可显式打开表单，而不是假造 click 工具。
@@ -48,7 +48,7 @@
 | `user_data.refresh` / `user_data.cancel_refresh` | 选中/全部刷新、单站刷新、队列取消与进度 | `executePtpCommand` → `user_data.refresh/user_data.cancel_refresh`、`utils/lastUserData.ts`、`flushSiteLastUserInfo` | MCP refresh 已注册；UI 单站刷新和取消已复用 command，仍需补 MCP 批量刷新、统一进度查询和真实页面验收 | 未选中按 UI 规则处理；状态列同步；取消后不再排入新请求 |
 | `sites.open` | 批量打开、单站标题链接、规则/等级链接 | `executePtpCommand` → `sites.open`、`multiOpen`、`openSiteTabs`、`UserLevelsComponent.vue` | 批量打开已由 UI 与 MCP 复用 command；MCP 只返回数量，不返回站点 URL；单站规则/等级链接仍待接入 | 无选中打开全部、有选中仅打开选中；业务链接在本机解析 |
 | `user_data.history` / `user_data.history_delete` | 历史列表、原始记录详情、单日/批量删除 | `HistoryDataViewDialog.vue`、`executePtpCommand` → `user_data.history_delete`、`getSiteUserInfo`、`removeSiteUserInfo` | 已接入分页/指定日安全详情及确认删除；UI 删除已复用 command；保留下级门槛和注册时长，注明按当前定义计算；MCP 确认期间目标变化、页面选择同步和真实验收待完成 | 日期/站点边界；删除不误改其他站点；详情不原样外泄身份 |
-| `user_data.export` | CSV/JSON、导出字段选择、历史导出 | `ExportUserInfoDialog.vue`、`exportSiteHistoryData` | 已接入字段白名单和分页导出预览，明确 `fileCreated: false`；CSV/JSON 本地文件及 outputRef 仍待完成 | 输出与选定日期/字段一致；必要列保留；本地生成文件 |
+| `user_data.export` | CSV/JSON、导出字段选择、历史导出 | `ExportUserInfoDialog.vue`、`exportSiteHistoryData`、`mcpUserDataHistoryCapabilities.ts` | 已接入字段白名单和分页导出预览，支持 JSON/CSV 并生成短期本地 `outputRef`；正文不返回 MCP；JSON 的 `files.export` 确认落盘已完成真实回归，CSV 格式由自动测试覆盖，页面同步仍待验收 | 输出与选定日期/字段一致；必要列保留；文件正文只在扩展本地流转 |
 | `user_data.display` | 加入时间格式、等级条件显示、数字简化、表格列 | `Index.vue`、`UserLevelShowSpan.vue`、`myDataTableControl` | 待接入 | 只变显示不改统计值；主题/重新进入后持久化符合 UI |
 | `charts.timeline` | 打开时间线；昵称、标题、背景色、顶部/时间线、图标模糊、总计/站点字段、日期格式、站点选择；保存/导出图片 | `UserDataTimeline/Index.vue`、`userDataTimelineControl` | 待接入 | 数据读取与画图状态分离；图片导出需真实渲染，不冒充数据导出 |
 | `charts.statistic` | 打开统计图；图表开关、日期范围/预设、占比阈值、站点、昵称；保存/导出图片 | `UserDataStatistic/Index.vue`、`userStatisticControl` | 待接入 | 日期和站点过滤一致；导出不泄露未经选择的账号身份 |

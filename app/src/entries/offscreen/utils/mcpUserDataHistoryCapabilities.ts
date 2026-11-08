@@ -5,6 +5,7 @@ import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
 import { normalizeJoinTime, projectLevelStats, projectRegistrationProgress, redactMcpText } from "@/shared/mcpRedaction.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -27,6 +28,11 @@ const metricKeys = [
   "hnrUnsatisfied", "hnrPreWarning",
 ] as const;
 const exportFields = ["siteId", "date", "status", "updatedAt", "joinedAt", "level", ...metricKeys] as const;
+
+function csvCell(value: unknown): string {
+  const textValue = value === undefined || value === null ? "" : String(value);
+  return /[\",\r\n]/.test(textValue) ? `"${textValue.replace(/"/g, '""')}"` : textValue;
+}
 
 const objectSchema = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false,
@@ -139,7 +145,7 @@ export function createMcpUserDataHistoryCapabilities(sendMessage: TMcpMessage, o
   const deletionRevisions = new Map<string, { revision: string; expiresAt: number }>();
   const descriptors: IMcpCapabilityDescriptor[] = [
     { id: "ptpp.user_data.history", version: 1, kind: "query", sensitivity: "private", description: "读取指定站点的用户数据历史和下一等级缺口；不返回用户名、用户 ID、头像、Cookie、URL 或原始站点响应。提供 date 时返回该日详情。", confirmation: "none", inputSchema: objectSchema(pageSchema, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 131_072 },
-    { id: "ptpp.user_data.export", version: 1, kind: "query", sensitivity: "private", description: "生成有界、脱敏的用户数据历史导出预览；不会写本地文件或返回原始身份字段。", confirmation: "none", inputSchema: objectSchema({ siteIds: { type: "array", items: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,120}$" }, maxItems: 50 }, fields: { type: "array", items: { type: "string", enum: [...exportFields] }, minItems: 1, maxItems: exportFields.length }, offset: pageSchema.offset, limit: pageSchema.limit }), outputSchema: { type: "object" }, maxResultBytes: 131_072 },
+    { id: "ptpp.user_data.export", version: 1, kind: "query", sensitivity: "private", description: "生成有界、脱敏的用户数据历史导出预览和短期本地 outputRef；文件正文不会返回 MCP，需另行调用 files.export 保存。", confirmation: "none", inputSchema: objectSchema({ siteIds: { type: "array", items: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,120}$" }, maxItems: 50 }, fields: { type: "array", items: { type: "string", enum: [...exportFields] }, minItems: 1, maxItems: exportFields.length }, format: { enum: ["json", "csv"] }, offset: pageSchema.offset, limit: pageSchema.limit }), outputSchema: { type: "object" }, maxResultBytes: 131_072 },
     { id: "ptpp.user_data.history_delete", version: 1, kind: "action", sensitivity: "private", description: "删除指定站点的历史用户数据日期；当天记录不可删除，必须明确确认。", confirmation: "required", inputSchema: objectSchema({ siteId: pageSchema.siteId, dates: { type: "array", items: { type: "string", maxLength: 32 }, minItems: 1, maxItems: 100 } }, ["siteId", "dates"]), outputSchema: { type: "object" }, maxResultBytes: 32_768 },
   ];
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
@@ -184,7 +190,17 @@ export function createMcpUserDataHistoryCapabilities(sendMessage: TMcpMessage, o
       if ((metricKeys as readonly string[]).includes(field)) return [field, (item.statistics as JsonObject)?.[field]];
       return [field, item[field]];
     })));
-    return { status: "preview", fields, ...selectedPage, items: rows, fileCreated: false, localFileRequired: true };
+    const format = value.format === "csv" ? "csv" : "json";
+    const filename = `ptpp-user-data.${format}`;
+    const textValue = format === "csv"
+      ? [fields.join(","), ...rows.map((row) => fields.map((field) => csvCell(row[field])).join(","))].join("\r\n")
+      : JSON.stringify({ fields, items: rows });
+    const output = mcpLocalReferences.put("output", {
+      text: textValue,
+      mimeType: format === "csv" ? "text/csv" : "application/json",
+      filename,
+    });
+    return { status: "preview", fields, ...selectedPage, items: rows, format, outputRef: output.ref, outputExpiresAt: output.expiresAt, fileCreated: false, localFileRequired: true };
   });
 
   handlers.set("ptpp.user_data.history_delete", async (raw, request) => {

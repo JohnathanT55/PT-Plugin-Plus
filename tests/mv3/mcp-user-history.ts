@@ -74,10 +74,15 @@ const exported: any = await run("ptpp.user_data.export", { fields: ["siteId", "d
 assert.equal(exported.status, "preview");
 assert.equal(exported.total, 4);
 assert.equal(exported.fileCreated, false);
+assert.equal(exported.format, "json");
+assert.equal(typeof exported.outputRef, "string", "user history export stages a local output reference");
 assert.equal(exported.nextOffset, 3);
 assert.deepEqual(Object.keys(exported.items[0]), ["siteId", "date", "uploaded"]);
 assert.equal(JSON.stringify(exported).includes("private-user"), false);
 assert.equal(JSON.stringify(exported).includes("example.invalid"), false);
+const exportedCsv: any = await run("ptpp.user_data.export", { fields: ["siteId", "date", "uploaded"], format: "csv", limit: 1 });
+assert.equal(exportedCsv.format, "csv", "user history export supports CSV");
+assert.equal(typeof exportedCsv.outputRef, "string");
 await assert.rejects(run("ptpp.user_data.export", { fields: ["name"] }), /fields/);
 await assert.rejects(run("ptpp.user_data.export", { fields: ["trueUploaded"] }), /fields/);
 await assert.rejects(run("ptpp.user_data.export", { siteIds: ["__proto__"] }), /siteIds/);
