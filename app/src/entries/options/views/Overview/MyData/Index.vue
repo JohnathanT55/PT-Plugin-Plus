@@ -23,6 +23,7 @@ import ResultParseStatus from "@/options/components/ResultParseStatus.vue";
 import NavButton from "@/options/components/NavButton.vue";
 import UserLevelRequirementsTd from "./UserLevelRequirementsTd.vue";
 import BonusFormatSpan from "./BonusFormatSpan.vue";
+import SiteSignInDialog from "./SiteSignInDialog.vue";
 
 import { formatRatio } from "./utils/format.ts";
 import { tableData, initTableData, flushSiteLastUserInfo } from "./utils/lastUserData.ts";
@@ -269,6 +270,8 @@ function viewStatistic() {
           :title="t('MyData.index.multiOpenHint')"
           @click="multiOpen"
         />
+
+        <SiteSignInDialog />
 
         <v-btn
           class="ptpp-chart-button ptpp-toolbar-button--fixed"

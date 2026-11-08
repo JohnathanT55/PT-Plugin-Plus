@@ -37,6 +37,7 @@ import { sendMessage } from "@/messages.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { hasSiteDownloadDirectoryBinding, normalizeSiteDownloadTarget } from "@/shared/downloadTarget.ts";
+import { normalizeSiteSignInRecord } from "@/shared/siteSignIn.ts";
 
 type TSimplePatchFieldKey = keyof Pick<
   IMetadataPiniaStorageSchema,
@@ -48,6 +49,13 @@ export const useMetadataStore = defineStore("metadata", {
     afterRestore: (context) => {
       const state = context.store.$state as IMetadataPiniaStorageSchema;
       let needsSave = repairBackupServerRecordIds(state.backupServers);
+      for (const [siteId, record] of Object.entries(state.siteSignIns ?? {})) {
+        const normalized = normalizeSiteSignInRecord(record);
+        if (JSON.stringify(normalized) !== JSON.stringify(record)) {
+          state.siteSignIns[siteId] = normalized;
+          needsSave = true;
+        }
+      }
       for (const server of Object.values(state.backupServers ?? {})) {
         const normalized = normalizeBackupFields(server.backupFields, server.backupFieldsVersion, BackupFields);
         if (normalized.changed) {

@@ -14,10 +14,18 @@ import {
 
 import { onMessage, sendMessage } from "@/messages.ts";
 import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
+import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
+import {
+  buildCaptchaOcrUrl,
+  parseHDSkyOcrResponse,
+  parseHDSkyAttendanceResponse,
+  parseHDSkyImageHash,
+} from "@/shared/hdskySignIn.ts";
 import {
   classifySignInError,
   classifySignInResponse,
   normalizeSignInDefinition,
+  normalizeSiteSignInRecord,
   updateSiteSignInState,
   type ISiteSignInResult,
 } from "@/shared/siteSignIn.ts";
@@ -30,15 +38,21 @@ export async function getSiteUserConfig(siteId: TSiteID, flush = false) {
   const storedSiteUserConfig = metadataStore?.sites?.[siteId] ?? {};
 
   const siteMetaData = await getDefinedSiteMetadata(siteId);
+  let changed = false;
+  const setDefault = <K extends keyof ISiteUserConfig>(key: K, value: NonNullable<ISiteUserConfig[K]>) => {
+    if (storedSiteUserConfig[key] === undefined) {
+      storedSiteUserConfig[key] = value as ISiteUserConfig[K];
+      changed = true;
+    }
+  };
 
   if (flush || isEmpty(storedSiteUserConfig)) {
     const isDeadSite = siteMetaData.isDead ?? false;
-    storedSiteUserConfig.isOffline ??= isDeadSite;
-    storedSiteUserConfig.sortIndex ??= 100;
-    storedSiteUserConfig.allowSearch ??= !isDeadSite && checkSiteMetadataAllow(siteMetaData, "search");
-    storedSiteUserConfig.allowQueryUserInfo ??= !isDeadSite && checkSiteMetadataAllow(siteMetaData, "userInfo");
-    if (siteMetaData.signIn) storedSiteUserConfig.signInEnabled ??= false;
-    storedSiteUserConfig.timeout ??= 30e3;
+    setDefault("isOffline", isDeadSite);
+    setDefault("sortIndex", 100);
+    setDefault("allowSearch", !isDeadSite && checkSiteMetadataAllow(siteMetaData, "search"));
+    setDefault("allowQueryUserInfo", !isDeadSite && checkSiteMetadataAllow(siteMetaData, "userInfo"));
+    setDefault("timeout", 30e3);
 
     const inputSetting = {} as Record<string, string>;
     if (siteMetaData.userInputSettingMeta) {
@@ -46,14 +60,26 @@ export async function getSiteUserConfig(siteId: TSiteID, flush = false) {
         inputSetting[userInputMeta.name] = "";
       }
     }
-    storedSiteUserConfig.inputSetting ??= inputSetting;
+    setDefault("inputSetting", inputSetting);
 
-    storedSiteUserConfig.groups ??= siteMetaData.tags ?? [];
-    storedSiteUserConfig.downloadInterval ??= siteMetaData?.download?.interval ?? 0;
-    storedSiteUserConfig.uploadSpeedLimit ??= 0;
-    storedSiteUserConfig.allowContentScript ??= true;
-    storedSiteUserConfig.downloadLinkAppendix ??= "";
-    storedSiteUserConfig.merge ??= {};
+    setDefault("groups", siteMetaData.tags ?? []);
+    setDefault("downloadInterval", siteMetaData?.download?.interval ?? 0);
+    setDefault("uploadSpeedLimit", 0);
+    setDefault("allowContentScript", true);
+    setDefault("downloadLinkAppendix", "");
+    setDefault("merge", {});
+  }
+
+  // Migrate existing site records created before sign-in support was added.
+  // Keep every site opt-in.  The history dialog only lists sites explicitly
+  // enabled by the user; do not turn a newly discovered site into an
+  // automatic signer merely because the site module declares a rule.
+  if (siteMetaData.signIn) {
+    setDefault("signInEnabled", false);
+  }
+  if (changed && metadataStore?.sites?.[siteId]) {
+    metadataStore.sites[siteId] = storedSiteUserConfig;
+    await sendMessage("setExtStorage", { key: "metadata", value: metadataStore });
   }
 
   logger({ msg: `getSiteUserConfig for ${siteId}`, data: storedSiteUserConfig });
@@ -171,10 +197,174 @@ function buildSignInFormData(definition: NonNullable<ReturnType<typeof normalize
   return values;
 }
 
-export async function runSiteSignIn(siteId: TSiteID): Promise<ISiteSignInResult> {
+function binaryToBase64(value: unknown): string | undefined {
+  let bytes: Uint8Array | undefined;
+  if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+  else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (!bytes?.length || typeof btoa !== "function") return undefined;
+
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+async function runHDSkySignIn(
+  site: Awaited<ReturnType<typeof getSiteInstance<"private">>>,
+  appConfig: IConfigPiniaStorageSchema | undefined,
+): Promise<{ status: ISiteSignInResult["status"]; error?: string }> {
+  const home = await site.request({ url: "/", method: "get", responseType: "document" }, false);
+  // Do not run the generic challenge-marker classifier on the home page:
+  // HDSky's authenticated page contains ordinary CAPTCHA-related markup even
+  // when the session is valid, which otherwise short-circuits the dedicated
+  // image-CAPTCHA flow and reports a misleading manual-only result.
+  const homeText =
+    typeof home.data === "string"
+      ? home.data
+      : typeof Document !== "undefined" && home.data instanceof Document
+        ? home.data.documentElement?.outerHTML ?? ""
+        : "";
+  if (/login(?:\.php|["'/?#])/i.test(homeText)) {
+    return { status: "notLoggedIn", error: "Cookie 已失效，请先登录 HDSky。" };
+  }
+  if (/(已签到|今日已签到|已经签到|签到已得)/i.test(homeText)) return { status: "alreadySigned" };
+
+  // HDSky occasionally returns an empty/expired hash on the first request.
+  // MoviePilot retries this endpoint; doing the same avoids immediately
+  // falling back to the manual flow on a transient response.
+  let imageHash: string | undefined;
+  for (let attempt = 0; attempt < 4 && !imageHash; attempt += 1) {
+    try {
+      const hashResponse = await site.request(
+        {
+          url: "/image_code_ajax.php",
+          method: "post",
+          // HDSky has returned both JSON and plain-text payloads from this
+          // endpoint over time.  Keep the raw response and let the bounded
+          // parser handle either form instead of letting Axios throw before
+          // we can classify the result.
+          responseType: "text",
+          headers: {
+            Referer: `${site.url.replace(/\/$/, "")}/index.php`,
+            "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            Accept: "*/*",
+          },
+          data: { action: "new" },
+        },
+        false,
+      );
+      imageHash = parseHDSkyImageHash(hashResponse?.data);
+    } catch {
+      // Retry the same authenticated request; the final error is reported as
+      // a manual CAPTCHA requirement so the user can still complete it.
+    }
+  }
+  if (!imageHash) return { status: "needsManual", error: "HDSky 未能获取验证码，请打开站点手动完成签到。" };
+
+  const ocrUrl = buildCaptchaOcrUrl(appConfig?.signIn?.ocrEndpoint ?? "");
+  if (!ocrUrl) {
+    return { status: "needsManual", error: "HDSky 需要验证码；请配置 OCR 服务或打开站点手动完成。" };
+  }
+
+  let imageResponse;
+  try {
+    imageResponse = await site.request(
+      {
+        url: "/image.php",
+        method: "get",
+        params: { action: "regimage", imagehash: imageHash },
+        responseType: "arraybuffer",
+        headers: {
+          Referer: `${site.url.replace(/\/$/, "")}/index.php`,
+          Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        },
+      },
+      false,
+    );
+  } catch {
+    return { status: "needsManual", error: "HDSky 验证码图片无法读取，请打开站点手动完成。" };
+  }
+  const imageBase64 = binaryToBase64(imageResponse.data);
+  if (!imageBase64 || imageBase64.length > 5 * 1024 * 1024 * 1.4) {
+    return { status: "needsManual", error: "HDSky 验证码图片无法读取，请打开站点手动完成。" };
+  }
+
+  let captchaText: string | undefined;
+  const ocrServiceRoot = ocrUrl.replace(/\/captcha\/base64$/i, "");
+  const rawImageOcrUrl = `${ocrServiceRoot}/captcha/image`;
+
+  // Match MoviePilot's production order: send the original image bytes to
+  // /captcha/image first, then fall back to its JSON Base64 endpoint.  Both
+  // requests deliberately omit credentials so site cookies never leave the
+  // extension.  A bounded retry handles transient OCR service failures.
+  for (let attempt = 0; attempt < 3 && !captchaText; attempt += 1) {
+    try {
+      const rawOcrResponse = await fetch(rawImageOcrUrl, {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: imageResponse.data as ArrayBuffer,
+      });
+      if (rawOcrResponse.ok) captchaText = parseHDSkyOcrResponse(await rawOcrResponse.text());
+    } catch {
+      // Fall through to the compatible Base64 request below.
+    }
+    if (captchaText) break;
+    try {
+      const base64OcrResponse = await fetch(ocrUrl, {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base64_img: imageBase64 }),
+      });
+      if (base64OcrResponse.ok) captchaText = parseHDSkyOcrResponse(await base64OcrResponse.text());
+    } catch {
+      // Keep the manual fallback actionable; OCR is an optional service.
+    }
+  }
+  if (!captchaText) {
+    return { status: "needsManual", error: "HDSky OCR 未返回有效验证码，请打开站点手动完成。" };
+  }
+
+  let submitResponse;
+  try {
+    submitResponse = await site.request(
+      {
+        url: "/showup.php",
+        method: "post",
+        // showup.php is an AJAX endpoint, but some deployments return a
+        // JSON-looking string with a text content type.  Parsing as text keeps
+        // the response available for the success/already-signed markers.
+        responseType: "text",
+        headers: {
+          Referer: `${site.url.replace(/\/$/, "")}/`,
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          Accept: "application/json, text/javascript, */*; q=0.01",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        data: { action: "showup", imagehash: imageHash, imagestring: captchaText },
+      },
+      false,
+    );
+  } catch {
+    return { status: "failed", error: "HDSky 签到请求失败，请稍后重试。" };
+  }
+  const attendanceStatus = parseHDSkyAttendanceResponse(submitResponse.data);
+  if (attendanceStatus === "success") return { status: "success" };
+  if (attendanceStatus === "alreadySigned") return { status: "alreadySigned" };
+  if (attendanceStatus === "invalidCaptcha") return { status: "failed", error: "HDSky 验证码识别错误。" };
+  return { status: "failed", error: "HDSky 签到响应未确认成功。" };
+}
+
+export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean } = {}): Promise<ISiteSignInResult> {
   const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
-  const config = metadata?.sites?.[siteId];
-  const previous = metadata?.siteSignIns?.[siteId];
+  const appConfig = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema | undefined;
+  const config = await getSiteUserConfig(siteId, true);
+  const storedPrevious = metadata?.siteSignIns?.[siteId];
+  const previous = storedPrevious ? normalizeSiteSignInRecord(storedPrevious) : undefined;
   const now = Date.now();
   let definition: ReturnType<typeof normalizeSignInDefinition>;
   if (config) {
@@ -194,23 +384,27 @@ export async function runSiteSignIn(siteId: TSiteID): Promise<ISiteSignInResult>
   // newly available rule (this is also important when a generic NexusPHP
   // fallback is added after an earlier run).
   if (
+    !options.force &&
     previous?.nextRunAt &&
     previous.nextRunAt > now &&
     previous.status !== "needsManual" &&
     previous.status !== "notLoggedIn"
   ) {
-    return {
-      siteId,
-      ...previous,
-      error: `签到冷却中，预计 ${new Date(previous.nextRunAt).toLocaleString()} 后可再次尝试。`,
-    };
+    // No request was made: preserve the last actual outcome and timestamps.
+    // nextRunAt already describes scheduling; it must not become an error.
+    return { siteId, ...previous };
   }
   // `isOffline` is a search/user-info display preference, not a session
   // guarantee. MoviePilot still attempts a selected site's attendance URL
   // when its indexer is marked offline, so an explicitly enabled sign-in must
   // not be blocked by that unrelated flag.
-  if (!config || !definition || config.signInEnabled !== true) {
-    const result = emptyResult("needsManual", "该站点未声明可安全执行的签到能力，需手动完成。");
+  if (!config || !definition) {
+    const result = emptyResult("needsManual", "该站点未声明签到能力，请打开站点手动完成。");
+    await saveSignInState(siteId, result);
+    return result;
+  }
+  if (config.signInEnabled !== true) {
+    const result = emptyResult("needsManual", "该站点签到未启用，请在签到设置中开启。");
     await saveSignInState(siteId, result);
     return result;
   }
@@ -231,32 +425,38 @@ export async function runSiteSignIn(siteId: TSiteID): Promise<ISiteSignInResult>
   let status: ISiteSignInResult["status"] = "failed";
   let errorMessage: string | undefined;
   try {
-    const response = await site.request(
-      {
-        url: definition.path,
-        method: definition.method,
-        responseType: definition.responseType,
-        params: definition.params,
-        data: definition.data,
-      },
-      false,
-    );
-    status = classifySignInResponse(definition, { status: response.status, data: response.data });
-    if (status === "failed" && definition.form) {
-      const data = buildSignInFormData(definition, response.data);
-      if (!data) {
-        errorMessage = "签到页面未找到可提交的动态表单。";
-      } else {
-        const formResponse = await site.request(
-          {
-            url: definition.form.submitPath,
-            method: "post",
-            responseType: definition.responseType,
-            data,
-          },
-          false,
-        );
-        status = classifySignInResponse(definition, { status: formResponse.status, data: formResponse.data });
+    if (siteId === "hdsky") {
+      const hDskyResult = await runHDSkySignIn(site, appConfig);
+      status = hDskyResult.status;
+      errorMessage = hDskyResult.error;
+    } else {
+      const response = await site.request(
+        {
+          url: definition.path,
+          method: definition.method,
+          responseType: definition.responseType,
+          params: definition.params,
+          data: definition.data,
+        },
+        false,
+      );
+      status = classifySignInResponse(definition, { status: response.status, data: response.data });
+      if (status === "failed" && definition.form) {
+        const data = buildSignInFormData(definition, response.data);
+        if (!data) {
+          errorMessage = "签到页面未找到可提交的动态表单。";
+        } else {
+          const formResponse = await site.request(
+            {
+              url: definition.form.submitPath,
+              method: "post",
+              responseType: definition.responseType,
+              data,
+            },
+            false,
+          );
+          status = classifySignInResponse(definition, { status: formResponse.status, data: formResponse.data });
+        }
       }
     }
   } catch (error) {
@@ -271,16 +471,27 @@ export async function runSiteSignIn(siteId: TSiteID): Promise<ISiteSignInResult>
   // are used without uploading them or running remote scripts.  This fallback
   // is only enabled by an explicit site definition or the NexusPHP generic
   // rule, and a challenge page is never considered a successful sign-in.
-  if (definition.browserNavigation && status !== "success" && status !== "alreadySigned") {
+  // HDSky has a dedicated image-CAPTCHA flow above.  Do not run the generic
+  // browser-navigation fallback afterwards: it would replace a meaningful
+  // OCR/submit result (for example, "验证码识别错误") with a vague manual-only
+  // status and make it look as if the CAPTCHA flow was never attempted.
+  if (definition.browserNavigation && siteId !== "hdsky" && status !== "success" && status !== "alreadySigned") {
     try {
       const navigationUrl = new URL(definition.path, site.url).href;
       const captured = await captureNavigationDocument(navigationUrl);
       if (!captured?.html) {
-        status = "failed";
-        errorMessage = "浏览器签到页面没有返回内容。";
+        status = definition.manualOnUnmatched ? "needsManual" : "failed";
+        errorMessage = definition.manualOnUnmatched
+          ? "签到页面需要验证码或页面操作，请打开站点完成签到。"
+          : "浏览器签到页面没有返回内容。";
       } else {
         status = classifySignInResponse(definition, { status: 200, data: captured.html });
-        errorMessage = status === "failed" ? "签到响应未匹配成功或已签到标记。" : undefined;
+        errorMessage =
+          status === "needsManual"
+            ? "签到页面需要验证码或页面操作，请打开站点完成签到。"
+            : status === "failed"
+              ? "签到响应未匹配成功或已签到标记。"
+              : undefined;
       }
     } catch (error) {
       const classified = classifySignInError(error);
@@ -299,4 +510,7 @@ export async function runSiteSignIn(siteId: TSiteID): Promise<ISiteSignInResult>
 
 onMessage("clearSiteFaviconCache", async () => await clearSiteFaviconCache());
 
-onMessage("runSiteSignIn", async ({ data: siteId }) => await runSiteSignIn(siteId));
+onMessage("runSiteSignIn", async ({ data }) => {
+  const request = typeof data === "string" ? { siteId: data as TSiteID, force: false } : data;
+  return await runSiteSignIn(request.siteId, { force: request.force === true });
+});

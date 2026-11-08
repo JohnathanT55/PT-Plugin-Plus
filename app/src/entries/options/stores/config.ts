@@ -115,7 +115,7 @@ export const useConfigStore = defineStore("config", {
         };
         needsSave = true;
       }
-      state.signIn ??= { enabled: false, paused: false, intervalHours: 24 };
+      state.signIn ??= { enabled: false, paused: false, intervalHours: 24, ocrEndpoint: "https://movie-pilot.org" };
       if (typeof state.signIn.enabled !== "boolean") {
         state.signIn.enabled = false;
         needsSave = true;
@@ -130,6 +130,10 @@ export const useConfigStore = defineStore("config", {
         needsSave = true;
       } else if (signInInterval > 168) {
         state.signIn.intervalHours = 168;
+        needsSave = true;
+      }
+      if (typeof state.signIn.ocrEndpoint !== "string") {
+        state.signIn.ocrEndpoint = "https://movie-pilot.org";
         needsSave = true;
       }
       if (!state.backup.retry) {
@@ -485,6 +489,7 @@ export const useConfigStore = defineStore("config", {
       enabled: false,
       paused: false,
       intervalHours: 24,
+      ocrEndpoint: "https://movie-pilot.org",
     },
 
     download: {

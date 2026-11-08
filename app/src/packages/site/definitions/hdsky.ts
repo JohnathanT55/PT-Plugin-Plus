@@ -133,6 +133,28 @@ export const siteMetadata: ISiteMetadata = {
 
   urls: ["https://hdsky.me/"],
 
+  // HDSky's attendance flow requires a six-character image CAPTCHA.  The
+  // runtime uses the configured, optional MoviePilot-compatible OCR endpoint
+  // for the image and falls back to a manual browser flow when OCR is empty or
+  // unavailable.  Site cookies never leave the extension.
+  signIn: {
+    enabled: true,
+    source: "site",
+    // HDSky does not expose /attendance.php.  Its sign-in dialog is opened
+    // from the authenticated home page and then requires the image CAPTCHA.
+    // Request the real home document so we can detect login/"already signed"
+    // states instead of classifying a 404 page as a generic failure.
+    path: "/",
+    method: "get",
+    responseType: "document",
+    browserNavigation: true,
+    manualOnUnmatched: true,
+    // Runtime flow: POST /image_code_ajax.php, GET /image.php, POST /showup.php.
+    success: { responseTextIncludes: ["签到成功"] },
+    alreadySigned: { responseTextIncludesAny: ["已签到", "今日已签到", "已经签到", "签到已得"] },
+    notLoggedIn: { responseTextIncludes: ["login.php"] },
+  },
+
   category: [
     {
       name: "类别",

@@ -83,7 +83,15 @@ const businessSchemas: Partial<Record<TMcpCapabilityName, { inputSchema: TJsonSc
   },
   "ptpp.signin.run": {
     inputSchema: objectSchema({ siteId: { type: "string", minLength: 1 } }, ["siteId"]),
-    outputSchema: { type: "object" },
+    outputSchema: objectSchema({
+      siteId: { type: "string" }, siteName: { type: "string" }, status: { type: "string" }, error: { type: "string" },
+      enabled: { type: "boolean" }, globalEnabled: { type: "boolean" }, paused: { type: "boolean" }, canRun: { type: "boolean" },
+      blockedReasons: { type: "array", items: { type: "string" } },
+      automaticSupported: { type: "boolean" }, requiresManual: { type: "boolean" }, captchaOcr: { type: "boolean" },
+      capabilitySource: { type: "string" }, cooldownMinutes: { type: "integer" }, cooldownRemainingMs: { type: "integer" },
+      lastAttemptAt: { type: "integer" }, lastSuccessAt: { type: "integer" }, nextRunAt: { type: "integer" },
+      failureCount: { type: "integer" }, history: { type: "array" }, observedAt: { type: "integer" },
+    }),
   },
   "ptpp.backups.list": {
     inputSchema: objectSchema(paginationProperties),
@@ -230,6 +238,99 @@ interface ISearchJob {
   error?: string;
 }
 
+/**
+ * Project the persisted sign-in state into an AI-friendly, secret-free
+ * summary.  Keeping this projection here prevents the assistant from having
+ * to infer cooldowns or enabled state from raw metadata records.
+ */
+function projectSignInState(
+  siteId: string,
+  record: Record<string, unknown> | undefined,
+  siteConfig: Record<string, unknown> | undefined,
+  globalConfig: Record<string, unknown> | undefined,
+  siteName?: string,
+  capability?: Record<string, unknown>,
+) {
+  const now = Date.now();
+  const nextRunAt = typeof record?.nextRunAt === "number" ? record.nextRunAt : undefined;
+  const history = Array.isArray(record?.history)
+    ? record.history.slice(0, 30).map((entry: any) => ({
+      date: typeof entry?.date === "string" ? entry.date : undefined,
+      status: typeof entry?.status === "string" ? entry.status : "unknown",
+      ...(typeof entry?.attemptedAt === "number" ? { attemptedAt: entry.attemptedAt } : {}),
+      ...(typeof entry?.successAt === "number" ? { successAt: entry.successAt } : {}),
+      ...(typeof entry?.error === "string" ? { error: redactMcpText(entry.error, 240) } : {}),
+    }))
+    : [];
+  const signInConfig = globalConfig?.signIn && typeof globalConfig.signIn === "object"
+    ? globalConfig.signIn as Record<string, unknown>
+    : undefined;
+  const enabled = siteConfig?.signInEnabled === true;
+  const globalEnabled = signInConfig?.enabled === true;
+  const paused = signInConfig?.paused === true;
+  const automaticSupported = capability?.automaticSupported !== false;
+  const cooldownRemainingMs = nextRunAt ? Math.max(0, nextRunAt - now) : 0;
+  const status = typeof record?.status === "string" ? record.status : "unknown";
+  const blockedReasons = [
+    ...(!automaticSupported ? ["manual-only"] : []),
+    ...(!enabled ? ["site-disabled"] : []),
+    ...(!globalEnabled ? ["global-disabled"] : []),
+    ...(paused ? ["paused"] : []),
+    ...(cooldownRemainingMs > 0 ? ["cooldown"] : []),
+    ...(status === "needsManual" ? ["needs-manual"] : []),
+    ...(status === "notLoggedIn" ? ["not-logged-in"] : []),
+    ...(status === "failed" ? ["last-failure"] : []),
+    ...(status === "unknown" && !record?.lastAttemptAt ? ["not-run"] : []),
+  ];
+  return {
+    siteId,
+    ...(siteName ? { siteName } : {}),
+    ...(capability ?? {}),
+    enabled,
+    globalEnabled,
+    paused,
+    status,
+    canRun: automaticSupported && enabled && globalEnabled && !paused && cooldownRemainingMs === 0,
+    blockedReasons,
+    ...(typeof record?.lastAttemptAt === "number" ? { lastAttemptAt: record.lastAttemptAt } : {}),
+    ...(typeof record?.lastSuccessAt === "number" ? { lastSuccessAt: record.lastSuccessAt } : {}),
+    ...(nextRunAt ? { nextRunAt, cooldownRemainingMs } : {}),
+    ...(typeof record?.failureCount === "number" ? { failureCount: record.failureCount } : {}),
+    ...(typeof record?.error === "string" ? { error: redactMcpText(record.error, 240) } : {}),
+    history,
+    observedAt: now,
+  };
+}
+
+async function getSignInCapability(sendMessage: TMcpMessage, siteId: string): Promise<Record<string, unknown>> {
+  try {
+    const definition = (await getDefinedSiteMetadata(siteId as any)).signIn;
+    const requiresManual = !definition?.enabled || Boolean(definition.manualOnUnmatched || definition.requiresPageSession || definition.requiresJavaScript);
+    const captchaOcr = siteId === "hdsky";
+    return {
+      // A manual-on-unmatched rule is not advertised as fully automatic. HDSky
+      // is the bounded exception because its OCR path is explicitly supported.
+      automaticSupported: definition?.enabled === true && (!requiresManual && !definition?.manualOnUnmatched || captchaOcr),
+      ...(definition?.source ? { capabilitySource: definition.source } : {}),
+      ...(typeof definition?.cooldownMinutes === "number" ? { cooldownMinutes: definition.cooldownMinutes } : {}),
+      requiresManual,
+      ...(captchaOcr ? { captchaOcr: true } : {}),
+    };
+  } catch {
+    return { automaticSupported: false, requiresManual: true };
+  }
+}
+
+async function getSiteDisplayName(sendMessage: TMcpMessage, siteId: string): Promise<string | undefined> {
+  try {
+    const sites = await sendMessage("getSiteList") as Array<{ id?: unknown; name?: unknown }>;
+    const site = sites.find((item) => item?.id === siteId);
+    return typeof site?.name === "string" && site.name ? site.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBusinessRegistry {
   const jobs = new Map<string, ISearchJob>();
   const descriptors = ( [
@@ -241,8 +342,8 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
     ["ptpp.search.start", "action", "在指定站点启动一次搜索任务。"],
     ["ptpp.search.status", "query", "读取搜索任务状态。"],
     ["ptpp.search.results", "query", "分页读取搜索任务结果。"],
-    ["ptpp.signin.status", "query", "读取签到状态摘要。"],
-    ["ptpp.signin.run", "action", "手动执行单站点签到。"],
+    ["ptpp.signin.status", "query", "读取签到状态、启用状态、冷却倒计时、最近错误和最近 30 天历史；不返回 Cookie、地址或凭据。"],
+    ["ptpp.signin.run", "action", "执行单站点签到并返回结构化结果；结果包含成功/已签到/需手动/未登录/失败状态及持久化历史。"],
     ["ptpp.backups.list", "query", "读取备份服务器摘要。"],
     ["ptpp.backups.history", "query", "读取备份历史摘要，不返回路径或配置。"],
     ["ptpp.backups.files", "query", "读取远程备份文件的分类摘要，不返回文件名、路径、凭据或备份内容。"],
@@ -323,13 +424,47 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
   });
   handlers.set("ptpp.signin.status", async (input) => {
     const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
-    const ids = input && typeof input === "object" && Array.isArray((input as any).siteIds) ? (input as any).siteIds.filter((id: unknown): id is string => typeof id === "string") : Object.keys(metadata?.siteSignIns ?? {});
-    return paginate(ids.map((siteId: string) => ({ siteId, ...(metadata?.siteSignIns?.[siteId] ?? { status: "unknown" }) })), input);
+    const config = (await sendMessage("getExtStorage", "config")) as Record<string, unknown> | undefined;
+    const requested = input && typeof input === "object" && Array.isArray((input as any).siteIds)
+      ? (input as any).siteIds.filter((id: unknown): id is string => typeof id === "string" && Boolean(id.trim())).slice(0, 50)
+      : [];
+    const ids = requested.length ? requested : Object.keys(metadata?.sites ?? {});
+    let names = new Map<string, string>();
+    try {
+      const sites = await sendMessage("getSiteList") as Array<{ id?: unknown; name?: unknown }>;
+      names = new Map(sites.map((site) => [String(site.id ?? ""), typeof site.name === "string" ? site.name : ""]));
+    } catch {
+      // Site names are optional context; status remains available if the list cannot be loaded.
+    }
+    const items = await Promise.all(ids.map(async (siteId: string) => projectSignInState(
+      siteId,
+      (metadata?.siteSignIns?.[siteId] ?? undefined) as unknown as Record<string, unknown> | undefined,
+      (metadata?.sites?.[siteId] ?? undefined) as unknown as Record<string, unknown> | undefined,
+      config,
+      names.get(siteId),
+      await getSignInCapability(sendMessage, siteId),
+    )));
+    return paginate(items, input);
   });
   handlers.set("ptpp.signin.run", async (input) => {
     const siteId = input && typeof input === "object" && typeof (input as any).siteId === "string" ? (input as any).siteId : "";
     if (!siteId) throw new Error("siteId is required");
-    return await sendMessage("runSiteSignIn", siteId);
+    // MCP never bypasses the low-frequency cooldown. The page-level “立即签到”
+    // action may explicitly force a retry, but an assistant must not turn that
+    // into an unattended high-frequency loop.
+    const result = await sendMessage("runSiteSignIn", { siteId, force: false });
+    const record = result && typeof result === "object" ? result as Record<string, unknown> : { status: "unknown" };
+    const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
+    const config = (await sendMessage("getExtStorage", "config")) as Record<string, unknown> | undefined;
+    const projected = projectSignInState(
+      siteId,
+      record,
+      (metadata?.sites?.[siteId] ?? undefined) as unknown as Record<string, unknown> | undefined,
+      config,
+      await getSiteDisplayName(sendMessage, siteId),
+      await getSignInCapability(sendMessage, siteId),
+    );
+    return { ...projected, observedAt: Date.now() };
   });
   handlers.set("ptpp.backups.list", async (input) => {
     const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;

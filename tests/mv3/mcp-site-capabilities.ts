@@ -55,6 +55,7 @@ const registry = createMcpSiteCapabilities(sendMessage, {
     tags: ["电影"],
     search: {},
     userInfo: {},
+    signIn: { enabled: true, source: "site", path: "/attendance.php" },
     userInputSettingMeta: [
       { name: "username", label: "用户名", required: true },
       { name: "passkey", label: "Passkey", required: true },
@@ -80,6 +81,7 @@ const catalog: any = await handler("ptpp.site_catalog.list")({});
 assert.equal(catalog.total, 1);
 assert.equal(catalog.items[0].siteId, "audiences");
 assert.equal("url" in catalog.items[0], false, "catalog must not expose site URL");
+assert.equal(catalog.items[0].signInEnabled, false, "MCP site defaults must keep sign-in opt-in");
 
 const form: any = await handler("ptpp.site_configs.form")({ siteId: "audiences" });
 assert.equal(form.status, "ok");

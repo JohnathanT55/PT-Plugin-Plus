@@ -8,6 +8,7 @@ import type {
   TSiteSignInStatus,
 } from "@ptd/site";
 import type { TSelectSearchCategoryValue } from "@ptd/site";
+import type { ISiteSignInHistoryEntry } from "@/shared/siteSignIn.ts";
 import type { CAddTorrentOptions, DownloaderBaseConfig } from "@ptd/downloader";
 import type { IMediaServerBaseConfig } from "@ptd/mediaServer";
 import type { IBackupConfig } from "@ptd/backupServer";
@@ -58,6 +59,7 @@ export interface ISiteSignInState {
   nextRunAt?: number;
   failureCount?: number;
   error?: string;
+  history?: ISiteSignInHistoryEntry[];
 }
 
 export type TDownloaderKey = string;

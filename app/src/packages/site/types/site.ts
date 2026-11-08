@@ -59,9 +59,26 @@ export interface ISiteSignInDefinition {
   form?: ISiteSignInFormDefinition;
   /** Retry the bounded request through a real browser tab when XHR is challenged. */
   browserNavigation?: boolean;
-  success?: { statusCodes?: number[]; responseTextIncludes?: string[]; responseTextExcludes?: string[] };
-  alreadySigned?: { statusCodes?: number[]; responseTextIncludes?: string[]; responseTextExcludes?: string[] };
-  notLoggedIn?: { statusCodes?: number[]; responseTextIncludes?: string[]; responseTextExcludes?: string[] };
+  /** Treat an otherwise valid but inconclusive page as a user-action flow. */
+  manualOnUnmatched?: boolean;
+  success?: {
+    statusCodes?: number[];
+    responseTextIncludes?: string[];
+    responseTextIncludesAny?: string[];
+    responseTextExcludes?: string[];
+  };
+  alreadySigned?: {
+    statusCodes?: number[];
+    responseTextIncludes?: string[];
+    responseTextIncludesAny?: string[];
+    responseTextExcludes?: string[];
+  };
+  notLoggedIn?: {
+    statusCodes?: number[];
+    responseTextIncludes?: string[];
+    responseTextIncludesAny?: string[];
+    responseTextExcludes?: string[];
+  };
   cooldownMinutes?: number;
   requiresPageSession?: boolean;
   requiresJavaScript?: boolean;

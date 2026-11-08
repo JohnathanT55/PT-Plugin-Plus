@@ -173,6 +173,9 @@ function withSiteDefaults(metadata: ISiteMetadata, stored: ISiteUserConfig | und
   config.isOffline ??= metadata.isDead === true;
   config.allowSearch ??= !metadata.isDead && Boolean(metadata.search);
   config.allowQueryUserInfo ??= !metadata.isDead && Boolean(metadata.userInfo);
+  // Sign-in is always an explicit user opt-in.  The site definition only
+  // declares that a flow exists; it must never silently enable it in the MCP
+  // projection (or diverge from the options-page defaults).
   if (metadata.signIn) config.signInEnabled ??= false;
   config.timeout ??= 30_000;
   config.groups ??= metadata.tags ?? [];

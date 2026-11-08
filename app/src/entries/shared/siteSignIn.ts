@@ -9,6 +9,17 @@ export interface ISiteSignInRecord {
   nextRunAt?: number;
   failureCount?: number;
   error?: string;
+  /** Recent daily outcomes, newest first. Kept separately from the summary fields for compatibility. */
+  history?: ISiteSignInHistoryEntry[];
+}
+
+export interface ISiteSignInHistoryEntry {
+  /** Calendar day represented as YYYY-MM-DD in the user's local timezone. */
+  date: string;
+  status: TSiteSignInStatus;
+  attemptedAt?: number;
+  successAt?: number;
+  error?: string;
 }
 
 export interface ISiteSignInResult extends ISiteSignInRecord {
@@ -22,7 +33,35 @@ export interface ISiteSignInResponse {
 
 const MIN_COOLDOWN_MINUTES = 360;
 const MAX_COOLDOWN_MINUTES = 7 * 24 * 60;
+const MAX_HISTORY_DAYS = 30;
 const SENSITIVE_CONFIG_KEY = /cookie|passkey|token|password|authorization|secret|api[-_]?key/i;
+
+export function signInCalendarDay(timestamp: number): string {
+  const date = new Date(timestamp);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function isSuccessfulSignIn(status: TSiteSignInStatus): boolean {
+  return status === "success" || status === "alreadySigned";
+}
+
+/** Repair legacy UI cooldown text without inventing successful attempts. */
+export function normalizeSiteSignInRecord<T extends ISiteSignInRecord>(record: T): T {
+  const normalized = { ...record };
+  if (isSuccessfulSignIn(record.status) || record.error?.startsWith("签到冷却中，预计 ")) {
+    delete normalized.error;
+  }
+  if (record.history) {
+    normalized.history = record.history.map((entry) => {
+      const clean = { ...entry };
+      if (isSuccessfulSignIn(entry.status) || entry.error?.startsWith("签到冷却中，预计 ")) delete clean.error;
+      return clean;
+    });
+  }
+  return normalized;
+}
 
 function hasSensitiveConfigKey(value: Record<string, unknown> | undefined): boolean {
   return Object.keys(value ?? {}).some((key) => SENSITIVE_CONFIG_KEY.test(key));
@@ -91,7 +130,14 @@ function hasGenericSignInEvidence(text: string): boolean {
 }
 
 function matches(
-  definition: { statusCodes?: number[]; responseTextIncludes?: string[]; responseTextExcludes?: string[] } | undefined,
+  definition:
+    | {
+        statusCodes?: number[];
+        responseTextIncludes?: string[];
+        responseTextIncludesAny?: string[];
+        responseTextExcludes?: string[];
+      }
+    | undefined,
   response: ISiteSignInResponse,
   text: string,
 ) {
@@ -100,10 +146,13 @@ function matches(
   const textMatches = definition.responseTextIncludes?.length
     ? definition.responseTextIncludes.every((marker) => text.includes(marker))
     : false;
+  const textAnyMatches = definition.responseTextIncludesAny?.length
+    ? definition.responseTextIncludesAny.some((marker) => text.includes(marker))
+    : false;
   const textExcludesMatch = definition.responseTextExcludes?.length
     ? text.length > 0 && definition.responseTextExcludes.every((marker) => !text.includes(marker))
     : true;
-  return textExcludesMatch && (statusMatches || textMatches);
+  return textExcludesMatch && (statusMatches || textMatches || textAnyMatches);
 }
 
 export function classifySignInResponse(
@@ -119,6 +168,7 @@ export function classifySignInResponse(
   if (matches(definition.alreadySigned, response, text)) return "alreadySigned";
   if (definition.source === "generic" && !hasGenericSignInEvidence(text)) return "needsManual";
   if (matches(definition.success, response, text)) return "success";
+  if (definition.manualOnUnmatched) return "needsManual";
   return "failed";
 }
 
@@ -138,14 +188,44 @@ export function updateSiteSignInState(
   cooldownMinutes: number,
   error?: unknown,
 ): ISiteSignInRecord {
+  previous = previous ? normalizeSiteSignInRecord(previous) : undefined;
+  const succeeded = isSuccessfulSignIn(status);
+  const failureMessage = !succeeded && error ? sanitizeDownloadErrorMessage(error) : undefined;
   const failed = status === "failed" || status === "notLoggedIn";
+  const day = signInCalendarDay(now);
+  const oldHistory = previous?.history?.length
+    ? previous.history
+    : previous?.lastAttemptAt
+      ? [
+          {
+            date: signInCalendarDay(previous.lastAttemptAt),
+            status: previous.status,
+            attemptedAt: previous.lastAttemptAt,
+            ...(previous.lastSuccessAt ? { successAt: previous.lastSuccessAt } : {}),
+            ...(previous.error ? { error: previous.error } : {}),
+          },
+        ]
+      : [];
+  const dailyEntry: ISiteSignInHistoryEntry = {
+    date: day,
+    status,
+    attemptedAt: now,
+    ...(succeeded ? { successAt: now } : {}),
+    ...(failureMessage ? { error: failureMessage } : {}),
+  };
+  // A later failed verification does not undo an attendance already confirmed
+  // today. The summary still describes the latest attempt and its real error.
+  const confirmedToday = oldHistory.find((entry) => entry.date === day && isSuccessfulSignIn(entry.status));
+  const history = [!succeeded && confirmedToday ? confirmedToday : dailyEntry, ...oldHistory.filter((entry) => entry.date !== day)].slice(0, MAX_HISTORY_DAYS);
+  const lastSuccessAt = succeeded ? now : previous?.lastSuccessAt;
   return {
     status,
     lastAttemptAt: now,
-    ...(status === "success" || status === "alreadySigned" ? { lastSuccessAt: now } : {}),
+    ...(lastSuccessAt !== undefined ? { lastSuccessAt } : {}),
     nextRunAt: now + cooldownMinutes * 60_000,
     failureCount: failed ? (previous?.failureCount ?? 0) + 1 : 0,
-    ...(error ? { error: sanitizeDownloadErrorMessage(error) } : {}),
+    ...(failureMessage ? { error: failureMessage } : {}),
+    history,
   };
 }
 

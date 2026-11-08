@@ -23,6 +23,8 @@ export interface ISiteSignInConfig {
   enabled: boolean;
   paused: boolean;
   intervalHours: number;
+  /** Optional MoviePilot-compatible CAPTCHA OCR endpoint. Empty disables OCR. */
+  ocrEndpoint: string;
 }
 type UiTableBehaviorKey = "SetSite" | "SearchEntity" | "MyData" | "DownloadHistory" | "MyClient" | string;
 interface UiTableBehaviorItem<T = string> {

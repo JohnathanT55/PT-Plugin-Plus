@@ -82,7 +82,7 @@ export async function getDefinedSiteMetadata(definition: string): Promise<ISiteM
       method: "get",
       responseType: "document",
       success: { statusCodes: [200], responseTextExcludes: ["login.php"] },
-      alreadySigned: { responseTextIncludes: ["已签到", "今日已签到", "已经签到", "签到已得"] },
+      alreadySigned: { responseTextIncludesAny: ["已签到", "今日已签到", "已经签到", "签到已得"] },
       notLoggedIn: { responseTextIncludes: ["login.php"] },
     };
   }
