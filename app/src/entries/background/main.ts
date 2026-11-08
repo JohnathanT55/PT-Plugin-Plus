@@ -12,6 +12,11 @@ import "./utils/alarms.ts";
 import "./utils/webRequest.ts";
 import "./utils/legacyBackup.ts";
 import "./utils/contentBridge.ts";
+import { searchRuntimeSessionKey } from "@/shared/searchRuntimeSession.ts";
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(searchRuntimeSessionKey(tabId)).catch(() => undefined);
+});
 
 initializePtppRuntimeMigration()
   .then((report) => {

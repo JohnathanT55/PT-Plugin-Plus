@@ -25,12 +25,23 @@ export const activeAiPageContext = ref<IAiPageContext>({});
 
 export function setAiPageContext(key: string, value: IAiPageContext) {
   activeAiPageKey.value = key;
-  activeAiPageContext.value = value;
+  const page = key === "SearchEntity" ? "search" : key === "MyData" ? "my-data" : undefined;
+  const pageInstanceId = page ? instanceIdFor(key) : undefined;
+  activeAiPageContext.value = page
+    ? {
+        ...value,
+        context: {
+          ...value.context,
+          page,
+          pageInstanceId,
+        },
+      }
+    : value;
   if (key === "SearchEntity" || key === "MyData") {
     void sendMessage("setMcpPageContext", {
-      page: key === "SearchEntity" ? "search" : "my-data",
-      instanceId: instanceIdFor(key),
-      context: value.context,
+      page: page!,
+      instanceId: pageInstanceId,
+      context: activeAiPageContext.value.context,
     }).catch(() => undefined);
   }
 }

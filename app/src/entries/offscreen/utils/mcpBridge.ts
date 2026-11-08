@@ -223,7 +223,11 @@ function limitPageContext(
   const maxItems = request.maxItems ?? 30;
   const bounded = sanitizeAiContext(context);
   if (!bounded) return undefined;
-  const result: TPageContext = {};
+  const result: TPageContext = {
+    ...(bounded.page ? { page: bounded.page } : {}),
+    ...(bounded.pageInstanceId ? { pageInstanceId: bounded.pageInstanceId } : {}),
+    ...(bounded.selection ? { selection: bounded.selection } : {}),
+  };
   if (include.has("searchKey") && bounded.searchKey) result.searchKey = bounded.searchKey;
   if (include.has("torrentTitles") && bounded.torrentTitles)
     result.torrentTitles = bounded.torrentTitles.slice(0, maxItems);

@@ -1,6 +1,6 @@
 # PT-Plugin-Plus Manifest V3 首发与第二批更新清单
 
-更新日期：2026-10-25
+更新日期：2026-11-04
 
 依据：`usable_function/`、本仓库 `legacy-mv2/` 中的归档版 PTPP、[pt-plugins/PT-Plugin-Plus](https://github.com/pt-plugins/PT-Plugin-Plus)，以及 PT-depiler 中与 PTPP 原有功能重合的实现。
 
@@ -401,6 +401,14 @@ A、B、C 以及本机全部技术门禁均已完成；Chrome Stable、最终 ZI
 - [x] 新增 `ptpp.search.present`：AI 完成 `search.start` 后可直接创建一次性短期 presentation token，自动打开/激活搜索结果页；搜索页未预先打开不再构成限制，搜索仍在进行时由页面轮询，完成后自动载入结果。
 - [x] presentation 复用原有搜索表格、筛选、排序、选择和操作栏；AI 指定的第一季、BD、分辨率、字幕组、体积及最大体积排序在扩展内部应用。原始详情链接、磁链和下载字段仅在扩展内部 token 消费链路中保留，不经 MCP 返回。
 - [x] presentation token 为一次性、短 TTL、内存态数据；过期、重复消费或页面卸载不会写入 PTPP storage，也不会污染普通搜索历史；覆盖过滤排序、慢站点 pending、自动打开和隐私边界测试。
+
+#### 10.1.3 前十案例收口（自动回归完成，实机复核待补）
+
+- [x] 搜索刷新恢复增加搜索代际保护：旧搜索在异步清理临时副本期间不能重置更新一轮搜索的关键词、筛选或结果；覆盖 tab 隔离、TTL、未完成请求不续跑和超限清理测试。
+- [x] AI 对服务端 `finish_reason=length` 统一执行一次有界续写，不再用句末标点猜测回答是否完整；续写返回 `<COMPLETE>` 时不会显示该内部标记，覆盖 MCP 协议测试。
+- [x] 用户数据投影过滤真实流量字段的零占位统计，同时保留站点确实用作等级门槛的非零 `trueUploaded`、`trueDownloaded` 与 `trueRatio`，避免再次丢失升级缺口。
+- [x] PTPP 与外部 MCP 类型检查、全量自动测试、生产构建、MV3 产物校验和隐私审计通过；当前工作区不包含真实站点数据、凭据或地址。
+- [ ] 使用最新构建在真实浏览器中复核连续快速搜索、刷新后恢复、长回答续写和设置确认卡的可见性；本轮 Edge 窗口未能取得键盘焦点，未把该项误记为完成。
 
 ### 10.2 站点签到助手（规则与真实站点验收完成，定时 alarm 专项待验收）
 

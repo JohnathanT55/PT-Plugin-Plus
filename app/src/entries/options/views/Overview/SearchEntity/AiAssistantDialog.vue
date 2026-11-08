@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { sendMessage } from "@/messages.ts";
-import type { IAiAssistRequest, IAiAssistResponse } from "@/shared/aiAssistant.ts";
+import { inspectAiConfirmationResult, type IAiAssistRequest, type IAiAssistResponse } from "@/shared/aiAssistant.ts";
 import { useAiSession } from "@/options/utils/aiSession.ts";
 import MarkdownContent from "./utils/MarkdownContent.vue";
 
@@ -13,6 +13,9 @@ const props = defineProps<{
   torrentTitles?: Context["torrentTitles"];
   torrentResults?: Context["torrentResults"];
   siteSummary?: Context["siteSummary"];
+  page?: Context["page"];
+  pageInstanceId?: Context["pageInstanceId"];
+  selection?: Context["selection"];
   suggestions?: string[];
 }>();
 const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
@@ -22,12 +25,26 @@ const { prompt, messages: conversationMessages } = session;
 const errorMessage = ref("");
 const loading = ref(false);
 const pendingConfirmations = ref<NonNullable<IAiAssistResponse["pendingConfirmations"]>>([]);
+const pendingActionId = ref<string>();
+const pendingActionType = ref<"confirm" | "cancel">();
+const actionFeedback = ref<{ type: "success" | "error"; message: string }>();
+const confirmationErrors = ref<Record<string, string>>({});
 function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]): Array<{ path: string; before?: unknown; after?: unknown }> {
   return Array.isArray(item.diff) ? item.diff.filter((change): change is { path: string; before?: unknown; after?: unknown } => Boolean(change && typeof change === "object" && typeof (change as any).path === "string")) : [];
 }
 const chatLog = ref<HTMLElement>();
 const input = ref<{ focus: () => void }>();
 let disposed = false;
+let scrollFrame: number | undefined;
+
+async function scrollChatToLatest() {
+  await nextTick();
+  if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = undefined;
+    if (chatLog.value) chatLog.value.scrollTop = chatLog.value.scrollHeight;
+  });
+}
 
 const contextLabel = computed(() => {
   if (props.siteSummary?.length) return t("aiAssistant.siteContext", { count: props.siteSummary.length });
@@ -39,9 +56,36 @@ function close() {
   emit("update:modelValue", false);
 }
 function clearConversation() {
+  void clearConversationAndConfirmations();
+}
+async function clearConversationAndConfirmations() {
+  const existingConfirmations = [...pendingConfirmations.value];
   session.clear();
   errorMessage.value = "";
-  void nextTick(() => input.value?.focus());
+  confirmationErrors.value = {};
+  actionFeedback.value = undefined;
+  if (existingConfirmations.length) {
+    pendingActionId.value = "__clear__";
+    pendingActionType.value = "cancel";
+    const results = await Promise.allSettled(
+      existingConfirmations.map((item) => sendMessage("cancelMcpAction", { confirmationId: item.confirmationId })),
+    );
+    const retained = existingConfirmations.filter((_, index) => {
+      const result = results[index];
+      return result.status === "rejected" || result.value !== true;
+    });
+    pendingConfirmations.value = retained;
+    confirmationErrors.value = Object.fromEntries(
+      retained.map((item) => [item.confirmationId, t("aiAssistant.changeCancelFailed")]),
+    );
+    actionFeedback.value = retained.length
+      ? { type: "error", message: t("aiAssistant.changeClearPartial", { count: retained.length }) }
+      : { type: "success", message: t("aiAssistant.changeCancelled") };
+    pendingActionId.value = undefined;
+    pendingActionType.value = undefined;
+  }
+  await nextTick();
+  input.value?.focus();
 }
 function useSuggestion(suggestion: string) {
   session.expireIfNeeded();
@@ -49,20 +93,94 @@ function useSuggestion(suggestion: string) {
   void nextTick(() => input.value?.focus());
 }
 
+function mergePendingConfirmations(
+  incoming: NonNullable<IAiAssistResponse["pendingConfirmations"]> | undefined,
+) {
+  const now = Date.now();
+  const active = [...pendingConfirmations.value, ...(incoming ?? [])].filter(
+    (item) => !item.expiresAt || item.expiresAt > now,
+  );
+  const byId = new Map(active.map((item) => [item.confirmationId, item]));
+  pendingConfirmations.value = [...byId.values()];
+  if (incoming?.length) {
+    const nextErrors = { ...confirmationErrors.value };
+    incoming.forEach((item) => delete nextErrors[item.confirmationId]);
+    confirmationErrors.value = nextErrors;
+  }
+}
+
+function confirmationStatusMessage(status: string) {
+  const supported = ["conflict", "invalid", "confirmation_required", "failed", "not_found", "cancelled"];
+  return supported.includes(status) ? t(`aiAssistant.changeStatus.${status}`) : t("aiAssistant.changeUnknown");
+}
+
 async function confirmChange(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]) {
-  const result = await sendMessage("confirmMcpAction", {
-    confirmationId: item.confirmationId,
-    capability: item.capability,
-    input: item.input,
-  });
-  pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
-  if (!result.ok) errorMessage.value = result.error || "设置修改未能应用";
-  else errorMessage.value = "设置修改已应用";
+  if (pendingActionId.value) return;
+  pendingActionId.value = item.confirmationId;
+  pendingActionType.value = "confirm";
+  actionFeedback.value = undefined;
+  try {
+    const result = await sendMessage("confirmMcpAction", {
+      confirmationId: item.confirmationId,
+      capability: item.capability,
+      input: item.input,
+    });
+    const outcome = inspectAiConfirmationResult(result);
+    if (outcome.succeeded) {
+      pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
+      const nextErrors = { ...confirmationErrors.value };
+      delete nextErrors[item.confirmationId];
+      confirmationErrors.value = nextErrors;
+      actionFeedback.value = { type: "success", message: t("aiAssistant.changeApplied") };
+      return;
+    }
+
+    if (outcome.expired) {
+      pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
+      actionFeedback.value = { type: "error", message: t("aiAssistant.changeExpired") };
+    } else {
+      confirmationErrors.value = {
+        ...confirmationErrors.value,
+        [item.confirmationId]: outcome.error || (outcome.status ? confirmationStatusMessage(outcome.status) : t("aiAssistant.changeUnknown")),
+      };
+    }
+  } catch (error) {
+    confirmationErrors.value = {
+      ...confirmationErrors.value,
+      [item.confirmationId]: error instanceof Error ? error.message : t("aiAssistant.changeUnknown"),
+    };
+  } finally {
+    pendingActionId.value = undefined;
+    pendingActionType.value = undefined;
+  }
 }
 
 async function cancelChange(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]) {
-  await sendMessage("cancelMcpAction", { confirmationId: item.confirmationId });
-  pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
+  if (pendingActionId.value) return;
+  pendingActionId.value = item.confirmationId;
+  pendingActionType.value = "cancel";
+  actionFeedback.value = undefined;
+  try {
+    const cancelled = await sendMessage("cancelMcpAction", { confirmationId: item.confirmationId });
+    if (cancelled) {
+      pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
+      const nextErrors = { ...confirmationErrors.value };
+      delete nextErrors[item.confirmationId];
+      confirmationErrors.value = nextErrors;
+      actionFeedback.value = { type: "success", message: t("aiAssistant.changeCancelled") };
+    } else {
+      pendingConfirmations.value = pendingConfirmations.value.filter((candidate) => candidate.confirmationId !== item.confirmationId);
+      actionFeedback.value = { type: "error", message: t("aiAssistant.changeCancelUnavailable") };
+    }
+  } catch (error) {
+    confirmationErrors.value = {
+      ...confirmationErrors.value,
+      [item.confirmationId]: error instanceof Error ? error.message : t("aiAssistant.changeCancelFailed"),
+    };
+  } finally {
+    pendingActionId.value = undefined;
+    pendingActionType.value = undefined;
+  }
 }
 
 watch(
@@ -73,17 +191,21 @@ watch(
     if (!conversationMessages.value.length && !prompt.value.trim() && props.suggestions?.[0]) {
       prompt.value = props.suggestions[0];
     }
-    await nextTick();
+    await scrollChatToLatest();
     input.value?.focus();
-    if (chatLog.value) chatLog.value.scrollTop = chatLog.value.scrollHeight;
   },
 );
 watch(
-  () => conversationMessages.value.length,
-  async () => {
-    await nextTick();
-    if (chatLog.value) chatLog.value.scrollTop = chatLog.value.scrollHeight;
-  },
+  () => [
+    conversationMessages.value.length,
+    loading.value,
+    pendingConfirmations.value.length,
+    errorMessage.value,
+    actionFeedback.value?.type,
+    actionFeedback.value?.message,
+    JSON.stringify(confirmationErrors.value),
+  ],
+  scrollChatToLatest,
 );
 
 async function ask() {
@@ -94,24 +216,30 @@ async function ask() {
     errorMessage.value = t("aiAssistant.empty");
     return;
   }
+  const history = conversationMessages.value.map((message) => ({ ...message }));
   const token = session.beginTurn();
+  session.submitTurn(token, userPrompt);
   loading.value = true;
   errorMessage.value = "";
+  actionFeedback.value = undefined;
   try {
     const response = await sendMessage("runAiAssistant", {
       mode: "assist",
       prompt: userPrompt,
-      history: conversationMessages.value.map((message) => ({ ...message })),
+      history,
       context: {
         searchKey: props.searchKey,
         torrentTitles: props.torrentTitles,
         torrentResults: props.torrentResults,
         siteSummary: props.siteSummary,
+        page: props.page,
+        pageInstanceId: props.pageInstanceId,
+        selection: props.selection,
       },
     });
     if (!disposed) {
       session.completeTurn(token, userPrompt, response.text);
-      pendingConfirmations.value = response.pendingConfirmations ?? [];
+      mergePendingConfirmations(response.pendingConfirmations);
     }
   } catch (error) {
     if (!disposed && session.revision.value === token) {
@@ -123,6 +251,7 @@ async function ask() {
 }
 onBeforeUnmount(() => {
   disposed = true;
+  if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   session.dispose();
 });
 </script>
@@ -146,9 +275,9 @@ onBeforeUnmount(() => {
         icon="mdi-chat-plus-outline"
         size="small"
         variant="text"
-        :disabled="loading"
         :title="t('aiAssistant.clearConversation')"
         :aria-label="t('aiAssistant.clearConversation')"
+        :disabled="loading || Boolean(pendingActionId)"
         @click="clearConversation"
       />
       <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('aiAssistant.close')" @click="close" />
@@ -170,10 +299,14 @@ onBeforeUnmount(() => {
         </div>
         <MarkdownContent :source="message.content" />
       </div>
-      <div v-if="loading" class="d-flex align-center ga-2 text-body-2" role="status">
-        <v-progress-circular indeterminate size="16" width="2" />{{ t("aiAssistant.thinking") }}
+      <div v-if="loading" class="ai-chat-message ai-chat-message--assistant ai-thinking-message" role="status">
+        <div class="text-caption text-medium-emphasis mb-1">{{ t("aiAssistant.assistant") }}</div>
+        <div class="d-flex align-center ga-2 text-body-2">
+          <div class="ai-thinking-dots" aria-hidden="true"><span /><span /><span /></div>
+          <span>{{ t("aiAssistant.thinking") }}</span>
+        </div>
       </div>
-      <v-alert v-if="errorMessage" density="compact" type="error" variant="tonal">{{ errorMessage }}</v-alert>
+      <v-alert v-if="errorMessage" class="ai-chat-notice" density="compact" type="error" variant="tonal">{{ errorMessage }}</v-alert>
       <v-alert
         v-for="item in pendingConfirmations"
         :key="item.confirmationId"
@@ -186,10 +319,16 @@ onBeforeUnmount(() => {
         <div v-for="change in diffChanges(item)" :key="change.path" class="text-caption mb-1">
           <code>{{ change.path }}</code>：{{ String(change.before ?? "未设置") }} → {{ String(change.after ?? "未设置") }}
         </div>
+        <v-alert v-if="confirmationErrors[item.confirmationId]" class="mt-2" density="compact" type="error" variant="tonal">
+          {{ confirmationErrors[item.confirmationId] }}
+        </v-alert>
         <div class="d-flex ga-2 mt-2">
-          <v-btn size="small" color="primary" @click="confirmChange(item)">确认应用</v-btn>
-          <v-btn size="small" variant="text" @click="cancelChange(item)">取消</v-btn>
+          <v-btn size="small" color="primary" :disabled="Boolean(pendingActionId || confirmationErrors[item.confirmationId])" :loading="pendingActionId === item.confirmationId && pendingActionType === 'confirm'" @click="confirmChange(item)">{{ t("aiAssistant.confirmChange") }}</v-btn>
+          <v-btn size="small" variant="text" :disabled="Boolean(pendingActionId)" :loading="pendingActionId === item.confirmationId && pendingActionType === 'cancel'" @click="cancelChange(item)">{{ t("aiAssistant.cancelChange") }}</v-btn>
         </div>
+      </v-alert>
+      <v-alert v-if="actionFeedback" class="ai-chat-notice" density="compact" :type="actionFeedback.type" variant="tonal">
+        {{ actionFeedback.message }}
       </v-alert>
     </div>
     <div class="ptpp-ai-panel__composer">
@@ -237,6 +376,8 @@ onBeforeUnmount(() => {
   bottom: 88px;
   width: min(420px, calc(100vw - 32px));
   height: min(620px, calc(100dvh - 108px));
+  max-height: calc(100dvh - 108px);
+  min-height: min(320px, calc(100dvh - 108px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -275,6 +416,45 @@ onBeforeUnmount(() => {
   max-width: 90%;
   background: rgba(var(--v-theme-primary), 0.12);
 }
+.ai-confirmation {
+  flex: 0 0 auto;
+  width: 100%;
+  overflow-wrap: anywhere;
+  :deep(.v-alert__content) {
+    min-width: 0;
+  }
+  :deep(code) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+.ai-chat-notice {
+  flex: 0 0 auto;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.ai-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-primary), 0.12);
+  span {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgb(var(--v-theme-primary));
+    animation: ai-thinking-pulse 1s ease-in-out infinite;
+    &:nth-child(2) { animation-delay: 120ms; }
+    &:nth-child(3) { animation-delay: 240ms; }
+  }
+}
+@keyframes ai-thinking-pulse {
+  0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
 .ai-suggestions {
   display: flex;
   flex-wrap: wrap;
@@ -293,12 +473,11 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-height: 540px) {
-  .ptpp-ai-panel {
-    overflow-y: auto;
+  .ptpp-ai-panel__composer {
+    padding: 8px 12px;
   }
-  .ai-chat-log {
-    flex: 0 0 auto;
-    max-height: 160px;
+  .ptpp-ai-panel__composer :deep(.v-field) {
+    margin-top: 6px !important;
   }
 }
 </style>

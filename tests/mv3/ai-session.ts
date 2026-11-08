@@ -86,9 +86,18 @@ assert(!f.session.completeTurn(first, "old", "late"), "late response cannot resu
 
 f.session.prompt.value = "sent";
 const token = f.session.beginTurn();
+assert(f.session.submitTurn(token, "sent"), "user message is committed before the asynchronous response");
+assert.deepEqual(f.session.messages.value, [{ role: "user", content: "sent" }]);
+assert.equal(f.session.prompt.value, "", "sent draft is cleared immediately");
+const inFlightSnapshot = JSON.parse(f.storage.getItem(AI_SESSION_KEY)!);
+assert.equal(inFlightSnapshot.messages[0].content, "sent", "in-flight user message is persisted immediately in this tab");
 f.session.prompt.value = "new draft entered during request";
 assert(f.session.completeTurn(token, "sent", "reply"));
 assert.equal(f.session.prompt.value, "new draft entered during request");
+assert.deepEqual(f.session.messages.value.slice(-2), [
+  { role: "user", content: "sent" },
+  { role: "assistant", content: "reply" },
+]);
 f.session.clear();
 assert(!f.session.completeTurn(token, "sent", "late"), "clear invalidates pending turns");
 assert.equal(f.storage.getItem(AI_SESSION_KEY), null);

@@ -6,7 +6,7 @@ let sequence = 0;
 const confirmations = new McpConfirmationStore({ createToken: () => `history-${++sequence}` });
 const history: Record<string, Record<string, any>> = {
   fixture: {
-    "2026-01-01": { site: "fixture", name: "private-user", id: 123, levelId: 0, levelName: "User", uploaded: 50, downloaded: 10, ratio: 5, status: 0, updateAt: 1, joinTime: Date.now() - 7 * 86400000, password: "must-not-appear", url: "https://example.invalid" },
+    "2026-01-01": { site: "fixture", name: "private-user", id: 123, levelId: 0, levelName: "User", uploaded: 50, downloaded: 10, trueUploaded: 0, trueDownloaded: 0, trueRatio: 0, ratio: 5, status: 0, updateAt: 1, joinTime: Date.now() - 7 * 86400000, password: "must-not-appear", url: "https://example.invalid" },
     "2026-01-02": { site: "fixture", name: "private-user", levelId: 0, levelName: "User", uploaded: 60, status: 0, updateAt: 2 },
     "2026-01-03": { site: "fixture", levelName: "User", status: 0, updateAt: 3 },
     latest: { site: "fixture", levelName: "User", status: 0, updateAt: 99 },
@@ -49,6 +49,9 @@ assert.equal(list.items[0].date, "2026-01-03");
 assert.equal(projections, 1, "pagination happens before definition loading and projection");
 const detail: any = await run("ptpp.user_data.history", { siteId: "fixture", date: "2026-01-01" });
 assert.equal(detail.item.statistics.uploaded, 50);
+assert.equal("trueUploaded" in detail.item.statistics, false);
+assert.equal("trueDownloaded" in detail.item.statistics, false);
+assert.equal("trueRatio" in detail.item.statistics, false);
 assert.equal(detail.item.nextLevel.requirements.uploaded, 100);
 assert.equal(detail.item.nextLevel.intervalRequirement, "P80W");
 assert.equal(detail.item.nextLevel.registrationStatus, "incomplete");
@@ -76,6 +79,7 @@ assert.deepEqual(Object.keys(exported.items[0]), ["siteId", "date", "uploaded"])
 assert.equal(JSON.stringify(exported).includes("private-user"), false);
 assert.equal(JSON.stringify(exported).includes("example.invalid"), false);
 await assert.rejects(run("ptpp.user_data.export", { fields: ["name"] }), /fields/);
+await assert.rejects(run("ptpp.user_data.export", { fields: ["trueUploaded"] }), /fields/);
 await assert.rejects(run("ptpp.user_data.export", { siteIds: ["__proto__"] }), /siteIds/);
 await assert.rejects(run("ptpp.user_data.history", { siteId: "__proto__.name" }), /siteId/);
 

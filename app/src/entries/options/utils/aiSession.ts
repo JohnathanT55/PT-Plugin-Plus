@@ -184,11 +184,22 @@ export function useAiSession(options: SessionOptions = {}) {
     return revision.value;
   }
 
+  function submitTurn(token: number, userPrompt: string): boolean {
+    expireIfNeeded();
+    if (disposed || token !== revision.value) return false;
+    messages.value = [...messages.value, { role: "user", content: userPrompt }];
+    if (prompt.value.trim() === userPrompt.trim()) prompt.value = "";
+    return true;
+  }
+
   function completeTurn(token: number, userPrompt: string, reply: string): boolean {
     expireIfNeeded();
     if (disposed || token !== revision.value) return false;
-    messages.value = [...messages.value, { role: "user", content: userPrompt }, { role: "assistant", content: reply }];
-    // Keep text entered while a request was running; clear only the sent draft.
+    const lastMessage = messages.value.at(-1);
+    const userAlreadySubmitted = lastMessage?.role === "user" && lastMessage.content === userPrompt;
+    messages.value = userAlreadySubmitted
+      ? [...messages.value, { role: "assistant", content: reply }]
+      : [...messages.value, { role: "user", content: userPrompt }, { role: "assistant", content: reply }];
     if (prompt.value.trim() === userPrompt.trim()) prompt.value = "";
     return true;
   }
@@ -199,5 +210,5 @@ export function useAiSession(options: SessionOptions = {}) {
     stop();
   }
   if (getCurrentScope()) onScopeDispose(dispose);
-  return { prompt, messages, revision, clear, expireIfNeeded, beginTurn, completeTurn, dispose };
+  return { prompt, messages, revision, clear, expireIfNeeded, beginTurn, submitTurn, completeTurn, dispose };
 }

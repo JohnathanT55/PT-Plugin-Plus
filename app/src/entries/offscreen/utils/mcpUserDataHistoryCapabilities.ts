@@ -21,7 +21,7 @@ const pageSchema = {
   limit: { type: "integer", minimum: 1, maximum: 100 },
 };
 const metricKeys = [
-  "totalTraffic", "downloaded", "trueDownloaded", "uploaded", "trueUploaded", "ratio", "trueRatio",
+  "totalTraffic", "downloaded", "uploaded", "ratio",
   "seeding", "seedingSize", "seedingTime", "averageSeedingTime", "bonus", "seedingBonus",
   "bonusPerHour", "seedingBonusPerHour", "uploads", "leeching", "snatches", "posts", "adoptions",
   "hnrUnsatisfied", "hnrPreWarning",

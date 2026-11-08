@@ -43,6 +43,11 @@ export interface IAiFailureContext {
   message?: string;
 }
 
+export interface IAiSelectionContext {
+  source: "selected" | "none";
+  siteIds: string[];
+}
+
 export interface IAiAssistRequest {
   mode: TAiAssistMode;
   prompt?: string;
@@ -52,6 +57,11 @@ export interface IAiAssistRequest {
     torrentTitles?: string[];
     torrentResults?: IAiTorrentContext[];
     siteSummary?: IAiSiteSummaryContext[];
+    /** Active page instance makes MCP page-state reads target the visible view. */
+    page?: "my-data" | "search";
+    pageInstanceId?: string;
+    /** Never interpret an empty selection as a request to read all records. */
+    selection?: IAiSelectionContext;
     failures?: IAiFailureContext[];
   };
 }
@@ -111,6 +121,46 @@ function sanitizeTorrentResult(item: IAiTorrentContext): IAiTorrentContext | und
   };
 }
 
+export interface IAiConfirmationResult {
+  succeeded: boolean;
+  expired: boolean;
+  status?: string;
+  error?: string;
+}
+
+/** The bridge wraps concrete results in the extension's operation journal. */
+export function inspectAiConfirmationResult(result: {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}): IAiConfirmationResult {
+  const operation = result.result && typeof result.result === "object" && !Array.isArray(result.result)
+    ? result.result as Record<string, unknown>
+    : undefined;
+  const business = operation?.result && typeof operation.result === "object" && !Array.isArray(operation.result)
+    ? operation.result as Record<string, unknown>
+    : undefined;
+  const status = typeof business?.status === "string"
+    ? business.status
+    : typeof operation?.status === "string"
+      ? operation.status
+      : undefined;
+  const operationError = operation?.error && typeof operation.error === "object" && !Array.isArray(operation.error)
+    ? operation.error as Record<string, unknown>
+    : undefined;
+  const error = typeof operationError?.message === "string"
+    ? operationError.message
+    : result.error;
+  const succeeded = result.ok && (
+    status === "applied"
+    || status === "no_change"
+    || business?.success === true
+  );
+  const expired = status === "expired" || status === "not_found" || status === "cancelled"
+    || /expired|过期|已取消/i.test(error ?? "");
+  return { succeeded, expired, ...(status ? { status } : {}), ...(error ? { error } : {}) };
+}
+
 function sanitizeSiteSummary(item: IAiSiteSummaryContext): IAiSiteSummaryContext | undefined {
   if (!item || typeof item !== "object") return undefined;
   const site = clampString(item.site, 80);
@@ -151,12 +201,24 @@ export function sanitizeAiContext(context?: IAiAssistRequest["context"]): IAiAss
   const torrentTitles = Array.isArray(context.torrentTitles) ? context.torrentTitles.filter((value): value is string => typeof value === "string").map((value) => redactMcpText(value, 180)).filter(Boolean).slice(0, 20) : [];
   const torrentResults = Array.isArray(context.torrentResults) ? context.torrentResults.map(sanitizeTorrentResult).filter((item): item is IAiTorrentContext => Boolean(item)).slice(0, 30) : [];
   const siteSummary = Array.isArray(context.siteSummary) ? context.siteSummary.map(sanitizeSiteSummary).filter((item): item is IAiSiteSummaryContext => Boolean(item)).slice(0, 20) : [];
+  const page = context.page === "my-data" || context.page === "search" ? context.page : undefined;
+  const pageInstanceId = clampString(context.pageInstanceId, 160);
+  const rawSelection = context.selection;
+  const selectionIds = rawSelection && Array.isArray(rawSelection.siteIds)
+    ? rawSelection.siteIds.filter((siteId): siteId is string => typeof siteId === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(siteId)).slice(0, 50)
+    : [];
+  const selection = rawSelection && (rawSelection.source === "selected" || rawSelection.source === "none") && Array.isArray(rawSelection.siteIds)
+    ? { source: selectionIds.length ? "selected" as const : "none" as const, siteIds: selectionIds }
+    : undefined;
   const failures = Array.isArray(context.failures) ? context.failures.map(sanitizeFailure).filter((item): item is IAiFailureContext => Boolean(item)).slice(0, 30) : [];
   const sanitized = {
     ...(searchKey ? { searchKey } : {}),
     ...(torrentTitles.length ? { torrentTitles } : {}),
     ...(torrentResults.length ? { torrentResults } : {}),
     ...(siteSummary.length ? { siteSummary } : {}),
+    ...(page ? { page } : {}),
+    ...(pageInstanceId ? { pageInstanceId } : {}),
+    ...(selection ? { selection } : {}),
     ...(failures.length ? { failures } : {}),
   };
   if (!Object.keys(sanitized).length) return undefined;
@@ -166,6 +228,9 @@ export function sanitizeAiContext(context?: IAiAssistRequest["context"]): IAiAss
     ...(torrentTitles.length ? { torrentTitles: torrentTitles.slice(0, 8) } : {}),
     ...(torrentResults.length ? { torrentResults: torrentResults.slice(0, 12) } : {}),
     ...(siteSummary.length ? { siteSummary: siteSummary.slice(0, 8) } : {}),
+    ...(page ? { page } : {}),
+    ...(pageInstanceId ? { pageInstanceId } : {}),
+    ...(selection ? { selection } : {}),
     ...(failures.length ? { failures: failures.slice(0, 12) } : {}),
   };
 }

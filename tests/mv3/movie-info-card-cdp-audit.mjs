@@ -205,6 +205,16 @@ const originalState = await evaluate(
     Promise.resolve(location.hash),
   ]).then(([storage, runtime, database, hash]) => ({ storage, runtime, database, hash }))`,
 );
+originalState.searchRuntimeSession = await evaluate(
+  page,
+  `chrome.tabs.getCurrent().then((tab) => {
+    const key = typeof tab?.id === 'number' ? 'ptpp:search-runtime:v1:' + tab.id : undefined;
+    return key ? chrome.storage.session.get(key).then((items) => ({ key, value: items[key] })) : {};
+  })`,
+);
+if (originalState.searchRuntimeSession.key) {
+  await evaluate(page, `chrome.storage.session.remove(${JSON.stringify(originalState.searchRuntimeSession.key)})`);
+}
 
 const dbExpression = `new Promise((resolve, reject) => {
   const request = indexedDB.open('ptd');
@@ -480,7 +490,7 @@ try {
   );
   assert(
     !reloadedOrdinarySearch.identity && !reloadedOrdinarySearch.searchKey && !reloadedOrdinarySearch.card,
-    "ordinary search survived a page refresh",
+    "an uncheckpointed in-memory fixture was not persisted automatically",
     reloadedOrdinarySearch,
   );
   assert(reloadedOrdinarySearch.persistedRuntime === null, "ordinary search runtime returned after refresh");
@@ -891,6 +901,12 @@ try {
         const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('runtime');
         if (runtime === null) { store.$reset(); sessionStorage.removeItem('__ptd_runtime_store'); }
         else { store.$patch(JSON.parse(runtime)); sessionStorage.setItem('__ptd_runtime_store', runtime); }
+      }),
+      Promise.resolve().then(() => {
+        const saved = ${JSON.stringify(originalState.searchRuntimeSession)};
+        if (!saved?.key) return;
+        if (saved.value === undefined) return chrome.storage.session.remove(saved.key);
+        return chrome.storage.session.set({ [saved.key]: saved.value });
       }),
     ]).then(() => { location.hash = ${JSON.stringify(originalState.hash)}; return true; })`,
   ).catch((error) => console.error("Movie CDP audit state restoration failed", error));

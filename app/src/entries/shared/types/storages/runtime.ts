@@ -1,8 +1,9 @@
 /**
  * 此文件描述选项页当前运行态。
  *
- * 这些字段故意只保留在当前页面内存中：普通搜索词、结果和影片身份不应写入
- * sessionStorage、chrome.storage 或 IndexedDB。只有用户主动创建搜索快照时才会持久化完整搜索数据。
+ * 普通搜索词、结果和影片身份不写入磁盘型扩展存储或 IndexedDB。已完成的普通搜索
+ * 可短暂保存在按 tab 隔离的 chrome.storage.session 中，以支持页面刷新；只有用户主动创建
+ * 搜索快照才会持久化完整搜索数据，且关闭 tab 或过期后清除临时副本。
  */
 import type { VNodeProps } from "vue";
 import type { VSnackbar } from "vuetify/components";
@@ -42,8 +43,8 @@ export interface ISearchData {
   // 该搜索相关的搜索条件
   searchKey: string;
   searchPlanKey: string;
-  // Current movie identity. It stays page-memory-only unless the user explicitly
-  // saves this search as a snapshot.
+  // Current movie identity stays in volatile runtime/session state unless the user
+  // explicitly saves this search as a snapshot.
   movieIdentity?: IMovieSearchIdentity;
 
   // 该搜索相关的搜索结果

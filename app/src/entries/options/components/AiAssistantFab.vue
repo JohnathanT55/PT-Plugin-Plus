@@ -122,6 +122,8 @@ onBeforeUnmount(() => {
     color="deep-purple"
     elevation="5"
     icon="mdi-robot-outline"
+    rounded="circle"
+    size="56"
     :title="t('aiAssistant.dialogTitle')"
     :aria-label="t('aiAssistant.dialogTitle')"
     :aria-expanded="open"
@@ -134,6 +136,9 @@ onBeforeUnmount(() => {
     :torrent-titles="context?.torrentTitles"
     :torrent-results="torrentResults"
     :site-summary="context?.siteSummary"
+    :page="context?.page"
+    :page-instance-id="context?.pageInstanceId"
+    :selection="context?.selection"
     :suggestions="suggestions"
     @update:model-value="open = $event"
   />
@@ -145,5 +150,10 @@ onBeforeUnmount(() => {
   z-index: 20;
   right: 20px;
   bottom: 20px;
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  border-radius: 50% !important;
+  box-shadow: 0 5px 18px rgba(83, 45, 133, 0.28), 0 0 0 4px rgba(126, 87, 194, 0.1);
 }
 </style>

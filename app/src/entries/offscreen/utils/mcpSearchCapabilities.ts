@@ -465,7 +465,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     while (presentations.size > 16) presentations.delete(presentations.keys().next().value!);
     scheduleExpiry();
     try {
-      await sendMessage("openOptionsPage", { path: "/search-entity", query: { mcpPresentation: presentationId } });
+      await sendMessage("openOptionsPage", { path: "/search-entity", query: { mcpPresentation: presentationId }, reuseExisting: true });
     } catch (error) {
       presentations.delete(presentationId);
       throw error;

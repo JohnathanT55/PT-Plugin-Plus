@@ -159,7 +159,13 @@ async function refreshAiSiteSummaries() {
           ? t("aiAssistant.suggestions.siteSelected", { sites })
           : t("aiAssistant.suggestions.siteSelectedMany", { count: selectedItems.length, sites });
     setAiPageContext("MyData", {
-      context: { siteSummary: summaries },
+      context: {
+        siteSummary: summaries,
+        selection: {
+          source: selectedItems.length ? "selected" : "none",
+          siteIds: selectedItems.map((item) => item.site),
+        },
+      },
       suggestions: [summarySuggestion],
     });
   }

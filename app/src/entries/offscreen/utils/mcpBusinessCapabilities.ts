@@ -132,11 +132,11 @@ function paginate<T>(items: T[], input: unknown) {
 const numericUserFields = [
   "totalTraffic",
   "downloaded",
-  "trueDownloaded",
   "uploaded",
+  "trueDownloaded",
   "trueUploaded",
-  "ratio",
   "trueRatio",
+  "ratio",
   "seeding",
   "seedingSize",
   "seedingTime",
@@ -158,7 +158,10 @@ function numericProjection(value: Record<string, unknown>) {
   const output: Record<string, number> = {};
   for (const key of numericUserFields) {
     const candidate = value[key];
-    if (typeof candidate === "number" && Number.isFinite(candidate)) output[key] = candidate;
+    if (typeof candidate === "number" && Number.isFinite(candidate)) {
+      if ((key === "trueUploaded" || key === "trueDownloaded" || key === "trueRatio") && candidate === 0) continue;
+      output[key] = candidate;
+    }
   }
   return output;
 }
@@ -189,7 +192,9 @@ async function projectUser(siteId: string, userInfo: IUserInfo | undefined): Pro
   if (registration.registrationStatus === "unavailable") delete unmetStats.interval;
   const next = nextLevel
     ? {
-        status: Object.keys(unmet).filter((key) => key !== "level").length ? "incomplete" : "met",
+        // A future registration threshold is still a real unmet requirement;
+        // expectedAt explains when it will be met rather than contradicting it.
+        status: Object.keys(unmet).some((key) => key !== "level") ? "incomplete" : "met",
         requirements: requirementProjection(nextLevel),
         unmet: {
           ...unmetStats,

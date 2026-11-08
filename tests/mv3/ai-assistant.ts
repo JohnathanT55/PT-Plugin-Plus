@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { sanitizeAiContext } from "../../app/src/entries/shared/aiAssistant.ts";
+import { inspectAiConfirmationResult, sanitizeAiContext } from "../../app/src/entries/shared/aiAssistant.ts";
 import { projectLevelStats, redactMcpText } from "../../app/src/entries/shared/mcpRedaction.ts";
 
 const context = sanitizeAiContext({
   searchKey: "  一部电影 ".repeat(100),
   torrentTitles: ["保留标题", "", "x".repeat(400)],
 });
+assert.deepEqual(
+  inspectAiConfirmationResult({ ok: true, result: { status: "done", result: { status: "applied" } } }),
+  { succeeded: true, expired: false, status: "applied" },
+  "a successful journal outcome exposes its concrete business status",
+);
+assert.deepEqual(
+  inspectAiConfirmationResult({ ok: true, result: { status: "done", result: { status: "no_change" } } }),
+  { succeeded: true, expired: false, status: "no_change" },
+  "an idempotent no-change result is still a completed confirmation",
+);
+assert.deepEqual(
+  inspectAiConfirmationResult({ ok: false, result: { status: "failed", error: { message: "确认已过期" } } }),
+  { succeeded: false, expired: true, status: "failed", error: "确认已过期" },
+  "nested operation errors retain their human-readable reason",
+);
 assert(context?.searchKey && context.searchKey.length <= 240, "search context is bounded");
 assert.deepEqual(context?.torrentTitles, ["保留标题", "x".repeat(180)]);
 const projected = sanitizeAiContext({
@@ -62,6 +77,20 @@ assert.deepEqual(registrationProjection?.siteSummary?.[0].nextLevel, {
   intervalRemaining: "P18W",
   expectedAt: 1_800_000_000_000,
 });
+assert.equal(registrationProjection?.siteSummary?.[0].nextLevel?.registrationStatus, "incomplete", "a future requirement can be incomplete while also having an expected completion date");
+assert.equal(registrationProjection?.siteSummary?.[0].nextLevel?.expectedAt, 1_800_000_000_000, "expectedAt is the estimate for when the unmet time requirement will become eligible");
+
+const selectionScope = sanitizeAiContext({
+  siteSummary: [{ site: "audiences", level: "Insane User" }],
+  page: "my-data",
+  pageInstanceId: "instance-1",
+  selection: { source: "selected", siteIds: ["audiences"] },
+});
+assert.equal(selectionScope?.page, "my-data");
+assert.equal(selectionScope?.pageInstanceId, "instance-1");
+assert.deepEqual(selectionScope?.selection, { source: "selected", siteIds: ["audiences"] });
+const emptySelectionScope = sanitizeAiContext({ siteSummary: [], page: "my-data", selection: { source: "none", siteIds: [] } });
+assert.deepEqual(emptySelectionScope?.selection, { source: "none", siteIds: [] }, "empty selection is explicit, never silently widened to all sites");
 
 const nextLevel = {
   levelName: "PowerUser",
@@ -141,6 +170,16 @@ assert.deepEqual(
   { downloaded: 0 },
   "non-finite values do not corrupt exported JSON",
 );
+assert.deepEqual(
+  projectLevelStats({ uploaded: 9, downloaded: 4, trueUploaded: 0, trueDownloaded: 0, ratio: 2, trueRatio: 0 }),
+  { uploaded: 9, downloaded: 4, ratio: 2 },
+  "true traffic values and trueRatio are not part of the AI-facing level projection",
+);
+assert.deepEqual(
+  projectLevelStats({ trueDownloaded: 120, trueUploaded: 240, trueRatio: 2 }),
+  { trueDownloaded: 120, trueUploaded: 240, trueRatio: 2 },
+  "non-zero real-traffic requirements remain available for sites that use them",
+);
 assert.equal(redactMcpText("蓝光 1080p HDR 10bit", 120), "蓝光 1080p HDR 10bit", "ordinary search terms are unchanged");
 
 const storage = readFileSync("app/src/entries/storage.ts", "utf8");
@@ -186,10 +225,25 @@ assert(
   myDataView.includes("nextLevel"),
   "My Data context retains next-level requirements needed for useful AI analysis",
 );
+assert(myDataView.includes('source: selectedItems.length ? "selected" : "none"'), "My Data AI context identifies selected-site scope and does not broaden an empty selection");
 assert(aiDialog.includes("MarkdownContent"), "AI responses use the Markdown renderer");
 assert(aiDialog.includes("useSuggestion(suggestion)"), "AI suggestions fill an editable draft before sending");
 assert(aiDialog.includes("useAiSession()"), "AI conversation restores its short-lived local session");
 assert(aiDialog.includes("session.expireIfNeeded()"), "AI conversation checks idle expiry before opening and sending");
+const aiAskSource = aiDialog.match(/async function ask\(\)[\s\S]*?onBeforeUnmount/)?.[0] ?? "";
+assert(
+  aiAskSource.includes("actionFeedback.value = undefined"),
+  "a new AI turn clears stale confirmation feedback instead of leaving it clipped in the chat log",
+);
+assert(
+  aiDialog.includes("actionFeedback.value?.message") && aiDialog.includes("JSON.stringify(confirmationErrors.value)"),
+  "confirmation feedback and errors participate in automatic chat scrolling",
+);
+assert(aiDialog.includes("scrollChatToLatest"), "AI chat scrolling waits for the rendered message height before moving to the latest content");
+assert(
+  aiDialog.includes('v-if="actionFeedback" class="ai-chat-notice"') && aiDialog.includes(".ai-chat-notice {\n  flex: 0 0 auto;"),
+  "confirmation feedback keeps its full rendered height in the chat flex layout",
+);
 assert(
   aiDialog.includes('class="ptpp-ai-panel"'),
   "AI conversation uses a floating panel instead of a centered dialog",

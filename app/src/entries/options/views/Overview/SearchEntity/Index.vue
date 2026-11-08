@@ -26,6 +26,7 @@ import SaveSnapshotDialog from "./SaveSnapshotDialog.vue";
 import AdvanceFilterGenerateDialog from "./AdvanceFilterGenerateDialog.vue";
 import MovieInfoCard from "./MovieInfoCard.vue";
 import { clearAiPageContext, setAiPageContext } from "@/options/utils/aiContext.ts";
+import { persistCurrentTabSearchRuntimeSession } from "@/shared/searchRuntimeSession.ts";
 
 // 主要助手方法
 import { tableCustomFilter } from "./utils/filter";
@@ -209,6 +210,7 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
     searchPlan: (payload.searchPlan ?? {}) as any,
     searchResult: searchResult.map((item) => markRaw(item)),
   };
+  void persistCurrentTabSearchRuntimeSession(runtimeStore);
   tableSelectedRaw.value = [];
   presentationSort.value = payload.sort?.field
     ? [{ key: payload.sort.field, order: payload.sort.direction ?? "desc" }]

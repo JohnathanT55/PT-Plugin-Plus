@@ -27,6 +27,9 @@ const approvedProposal = await first.recordProposal({ ...request, confirmationId
 assert.equal(approvedProposal?.status, "pending");
 const approvedResult = await first.execute({ ...request, confirmationId: "confirmation-approved" }, async () => ({ status: "applied" }));
 assert.equal(approvedResult.status, "done", "a pending proposal executes once after approval");
+const noChangeResult = await first.execute({ ...request, confirmationId: "confirmation-no-change" }, async () => ({ status: "no_change" }));
+assert.equal(noChangeResult.status, "done", "an idempotent no-change result is a successful completed operation");
+assert.equal(noChangeResult.result?.status, "no_change");
 const expiringProposal = await first.recordProposal({ ...request, confirmationId: "confirmation-expiring", expiresAt: clock + 100 });
 assert.equal(expiringProposal?.status, "pending");
 clock += 101;

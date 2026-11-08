@@ -113,7 +113,7 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   const staged = await h.call("ptpp.search.present", { jobId: started.jobId, filters: { source: "蓝光" }, sort: { field: "size", direction: "desc" } });
   assert.equal(staged.status, "opened");
   assert.ok(staged.presentationId);
-  assert.ok(h.calls.some((call) => call.type === "openOptionsPage"));
+  assert.ok(h.calls.some((call) => call.type === "openOptionsPage" && call.data?.reuseExisting === true), "present search in the existing PTPP page to preserve the AI tab session");
   assert(!JSON.stringify(staged).includes("fixture.invalid"), "presentation response keeps raw links inside the extension");
   const internal = await h.registry.consumePresentation!(staged.presentationId);
   assert.equal((internal as any).searchResult.length, 2, "presentation applies the requested filter internally");

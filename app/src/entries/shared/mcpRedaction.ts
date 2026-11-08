@@ -23,10 +23,13 @@ const LEVEL_FIELDS = new Set([
   "totalTraffic",
   "uploaded",
   "downloaded",
+  // Some site definitions use real traffic as an actual level requirement.
+  // Zero-valued incidental statistics are filtered below, but non-zero
+  // requirements/gaps must remain available to the assistant.
   "trueUploaded",
   "trueDownloaded",
-  "ratio",
   "trueRatio",
+  "ratio",
   "seeding",
   "seedingSize",
   "specialSeedingSize",
@@ -110,7 +113,12 @@ export function projectLevelStats(value: unknown): Record<string, string | numbe
   const result: Record<string, string | number> = {};
   for (const [key, item] of Object.entries(value)) {
     if (!LEVEL_FIELDS.has(key)) continue;
-    if (typeof item === "number" && Number.isFinite(item)) result[key] = item;
+    if (typeof item === "number" && Number.isFinite(item)) {
+      // Most sites expose zero placeholders for real-traffic fields. Keep
+      // meaningful non-zero requirements while omitting those placeholders.
+      if ((key === "trueUploaded" || key === "trueDownloaded" || key === "trueRatio") && item === 0) continue;
+      result[key] = item;
+    }
     else if (typeof item === "string" && item.trim()) result[key] = redactMcpText(item, 120);
   }
   return Object.keys(result).length ? result : undefined;

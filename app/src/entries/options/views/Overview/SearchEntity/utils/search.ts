@@ -14,6 +14,10 @@ import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import type { ISearchResultTorrent, TSearchSolutionKey } from "@/shared/types.ts";
 import { createSearchRunGuard } from "@foundation/search/runGuard";
+import {
+  clearCurrentTabSearchRuntimeSession,
+  persistCurrentTabSearchRuntimeSession,
+} from "@/shared/searchRuntimeSession.ts";
 
 import { tableCustomFilter } from "./filter.ts";
 
@@ -56,6 +60,8 @@ searchQueue.on("active", () => {
 searchQueue.on("idle", () => {
   runtimeStore.search.isSearching = false;
   runtimeStore.search.endAt = Date.now();
+
+  void persistCurrentTabSearchRuntimeSession(runtimeStore);
 
   globalExistingIds.clear(); // 队列空闲时，清空全局 Set
   buildAdvanceItemPropsFn(); // 队列空闲时，构建高级筛选词
@@ -231,6 +237,11 @@ export async function doSearch(search: string, plan?: string, flush: boolean = t
   const movieIdentity = flush ? runtimeStore.consumeMovieSearch(searchKey) : runtimeStore.search.movieIdentity;
 
   if (flush) {
+    await clearCurrentTabSearchRuntimeSession();
+    // Clearing the volatile checkpoint is asynchronous. A newer search may
+    // have started while it was in flight; never let the older run reset or
+    // filter the newer run's visible state.
+    if (!searchRunGuard.isCurrent(runId)) return;
     runtimeStore.resetSearchData();
 
     try {

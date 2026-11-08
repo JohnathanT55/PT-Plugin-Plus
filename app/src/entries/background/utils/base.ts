@@ -2,6 +2,7 @@ import { stringify } from "urlencode";
 import { onMessage, sendMessage } from "@/messages.ts";
 import { extStorage } from "@/storage.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
+import { chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
 
 const PAGE_CAPTURE_MESSAGE = "PTPP_CAPTURE_NAVIGATION_DOCUMENT";
 let captureQueue = Promise.resolve();
@@ -55,13 +56,47 @@ async function captureNavigationDocument(url: string, timeoutMs = 30_000) {
   }
 }
 
-export async function openOptionsPage(url?: string | { path: string; query?: Record<string, any> }) {
+export async function openOptionsPage(
+  url?: string | { path: string; query?: Record<string, any>; reuseExisting?: boolean },
+) {
+  const reuseExisting = typeof url === "object" && url?.reuseExisting === true;
   if (url && typeof url !== "string") {
     url = url.path + (url.query ? "?" + stringify(url.query) : "");
   }
   url ??= "/";
 
-  await chrome.tabs.create({ url: "/src/entries/options/index.html#" + url });
+  const optionsPage = chrome.runtime.getURL("src/entries/options/index.html");
+  const targetUrl = optionsPage + "#" + url;
+  if (reuseExisting) {
+    try {
+      const optionsContexts = await chrome.runtime.getContexts({
+        contextTypes: [chrome.runtime.ContextType.TAB],
+      });
+      const optionsPath = new URL(optionsPage);
+      const optionsTabIds = new Set(optionsContexts.flatMap((context) => {
+        if (typeof context.tabId !== "number" || !context.documentUrl) return [];
+        try {
+          const documentUrl = new URL(context.documentUrl);
+          return documentUrl.origin === optionsPath.origin && documentUrl.pathname === optionsPath.pathname
+            ? [context.tabId]
+            : [];
+        } catch {
+          return [];
+        }
+      }));
+      const allTabs = (await chrome.tabs.query({})).filter((tab) => typeof tab.id === "number" && optionsTabIds.has(tab.id));
+      const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const target = chooseReusableOptionsPageTab(allTabs, activeTabs[0]?.id);
+      if (target?.id !== undefined) {
+        await chrome.tabs.update(target.id, { url: targetUrl, active: true });
+        if (target.windowId !== undefined) await chrome.windows.update(target.windowId, { focused: true });
+        return;
+      }
+    } catch {
+      // If tab discovery is unavailable, preserve the normal open-new-page behavior.
+    }
+  }
+  await chrome.tabs.create({ url: targetUrl });
 }
 
 onMessage("openOptionsPage", async ({ data: url }) => {

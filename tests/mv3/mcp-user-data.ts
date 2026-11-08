@@ -45,9 +45,12 @@ assert.deepEqual(
     registrationStatus: "incomplete",
     intervalRequirement: "P80W",
     expectedAt: met.expectedAt,
+    trueUploaded: 0,
+    trueDownloaded: 0,
     secret: "omit",
   }),
   { registrationStatus: "incomplete", intervalRequirement: "P80W", expectedAt: met.expectedAt },
+  "AI-facing user projection omits true traffic while retaining time deficit and estimate",
 );
 
 console.log("MCP user-data registration projection tests passed.");
