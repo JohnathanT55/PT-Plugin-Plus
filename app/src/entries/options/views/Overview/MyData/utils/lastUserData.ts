@@ -94,8 +94,13 @@ export async function flushSiteLastUserInfo(sites: TSiteID[]) {
     runtimeStore.userInfo.flushPlan[site] = true;
 
     try {
-      const userInfo = await sendMessage("getSiteUserInfoResult", site);
-      await updatePerSiteData(site, userInfo);
+      const result = await sendMessage("executePtpCommand", {
+        command: "user_data.refresh",
+        input: { siteId: site },
+        source: "ui",
+      }) as { userInfo?: IUserInfo };
+      if (!result?.userInfo) throw new Error("站点没有返回用户数据");
+      await updatePerSiteData(site, result.userInfo);
     } catch (e) {
       // 首先检查是否还在刷新，如果没有，则说明队列已经取消了，此时不报错
       if (runtimeStore.userInfo.flushPlan[site]) {
@@ -115,7 +120,11 @@ export async function cancelFlushSiteLastUserInfo() {
     runtimeStore.userInfo.flushPlan[runtimeStoreKey] = false;
   }
 
-  await sendMessage("cancelUserInfoQueue", undefined);
+  await sendMessage("executePtpCommand", {
+    command: "user_data.cancel_refresh",
+    input: {},
+    source: "ui",
+  });
 
   runtimeStore.showSnakebar(`用户信息刷新队列已取消`, { color: "error" });
 }

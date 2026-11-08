@@ -56,6 +56,18 @@ assert.equal(searchForm.status, "ready");
 assert.equal(searchForm.values["searchEntity.queueConcurrency"], 4);
 assert.ok(searchForm.fields.some((field: any) => field.path === "searchEntity.movieSuggestionCount" && field.schema.maximum === 10));
 
+const downloadForm: any = await call("ptpp.settings.form", { group: "download" });
+assert.equal(downloadForm.status, "ready");
+assert.ok(downloadForm.fields.some((field: any) => field.path === "download.localDownloadMethod" && field.schema.enum.includes("browser")));
+
+const moviesForm: any = await call("ptpp.settings.form", { group: "movies" });
+assert.equal(moviesForm.status, "ready");
+assert.ok(moviesForm.fields.some((field: any) => field.path === "socialSiteInformation.movieEntityCache.maxEntries"));
+
+const userDataForm: any = await call("ptpp.settings.form", { group: "userData" });
+assert.equal(userDataForm.status, "ready");
+assert.ok(userDataForm.fields.some((field: any) => field.path === "myDataTableControl.showNextLevelInTable"));
+
 const invalidForm: any = await call("ptpp.settings.form", { group: "not-a-group" });
 assert.equal(invalidForm.status, "invalid");
 assert.ok(invalidForm.availableGroups.some((item: any) => item.id === "interface"));

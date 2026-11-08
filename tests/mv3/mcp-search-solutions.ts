@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createMcpSearchSolutionCapabilities } from "../../app/src/entries/offscreen/utils/mcpSearchSolutionCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
+import { mcpLocalReferences } from "../../app/src/entries/offscreen/utils/mcpLocalReferences.ts";
 
 let metadata: any = {
   defaultSolutionId: "solution-1",
@@ -44,7 +45,8 @@ assert.equal(JSON.stringify(listed).includes("private.example"), false);
 
 const form: any = await handler("ptpp.search_solutions.form")({ solutionId: "solution-1" });
 assert.equal(form.mode, "edit");
-assert.equal(form.dynamicEntriesExcluded, true);
+assert.equal(form.dynamicEntriesExcluded, false);
+assert.equal(form.localReferenceKind, "search-solutions");
 assert.equal(form.current.isDefault, true);
 assert.equal(form.fields.find((item: any) => item.path === "solutions").writable, false);
 
@@ -85,6 +87,26 @@ const deleteToken = confirmations.approve(deleteProposal.confirmationId)!;
 const deleted: any = await handler("ptpp.search_solutions.delete")(deleteInput, request("ptpp.search_solutions.delete", deleteInput, deleteToken));
 assert.equal(deleted.status, "executed");
 assert.equal(metadata.solutions[copiedId], undefined);
+
+const importRef = mcpLocalReferences.put("search-solutions", [{
+  name: "导入方案", solutions: [{ id: "entry-import", siteId: "audiences", searchEntries: { "entry-import": { requestConfig: { params: { cat: 1 } } } } }],
+}]);
+const importInput = { fileRef: importRef.ref };
+const importProposal: any = await handler("ptpp.search_solutions.import")(importInput, request("ptpp.search_solutions.import", importInput));
+assert.equal(importProposal.status, "confirmation_required");
+const importToken = confirmations.approve(importProposal.confirmationId)!;
+const imported: any = await handler("ptpp.search_solutions.import")(importInput, request("ptpp.search_solutions.import", importInput, importToken));
+assert.equal(imported.status, "executed");
+assert.equal(imported.result.importedCount, 1);
+
+const exportInput = { solutionIds: ["solution-1"] };
+const exportProposal: any = await handler("ptpp.search_solutions.export")(exportInput, request("ptpp.search_solutions.export", exportInput));
+assert.equal(exportProposal.status, "confirmation_required");
+const exportToken = confirmations.approve(exportProposal.confirmationId)!;
+const exported: any = await handler("ptpp.search_solutions.export")(exportInput, request("ptpp.search_solutions.export", exportInput, exportToken));
+assert.equal(exported.status, "executed");
+assert.ok(exported.result.outputRef);
+assert.ok(mcpLocalReferences.get(exported.result.outputRef, "output"));
 assert.ok(calls.some((call) => call.type === "setExtStorage"));
 
 console.log("MCP search-solution capability tests passed: safe listing/forms, confirmed metadata actions, copy/default/delete and request privacy.");

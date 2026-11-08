@@ -15,6 +15,8 @@ const props = withDefaults(
     title: string;
     placement?: "bottom-end" | "top-end";
     dockSide?: ToolbarDockSide;
+    /** Optional caller-owned execution path for pages that share a command. */
+    onTargetSelected?: (target: DownloadMenuTarget) => Promise<SendTorrentSummary>;
   }>(),
   { placement: "bottom-end" },
 );
@@ -140,14 +142,16 @@ async function selectTarget(target: DownloadMenuTarget) {
   closeMenu();
   loading.value = true;
   try {
-    const summary = await sendTorrentToDownloader(props.torrentItems, target.downloaderId, {
-      localDownload: true,
-      addAtPaused: !target.autoStart,
-      savePath: target.savePath,
-      label: target.label,
-      uploadSpeedLimit: 0,
-      advanceAddTorrentOptions: target.downloader.advanceAddTorrentOptions ?? {},
-    });
+    const summary = props.onTargetSelected
+      ? await props.onTargetSelected(target)
+      : await sendTorrentToDownloader(props.torrentItems, target.downloaderId, {
+          localDownload: true,
+          addAtPaused: !target.autoStart,
+          savePath: target.savePath,
+          label: target.label,
+          uploadSpeedLimit: 0,
+          advanceAddTorrentOptions: target.downloader.advanceAddTorrentOptions ?? {},
+        });
     status.value = summary.failedCount === 0 && summary.totalCount > 0 ? "success" : "error";
     emit("done", summary);
   } catch {

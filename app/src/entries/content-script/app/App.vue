@@ -26,7 +26,8 @@ import {
   type ToolbarPlacement,
 } from "@/shared/toolbarPosition.ts";
 
-import { currentView, type IPtdData, pageType, updatePageType } from "./utils.ts";
+import { copyTextToClipboard, currentView, type IPtdData, pageType, parseCurrentContent, updatePageType } from "./utils.ts";
+import { attachContentBridge } from "./mcpContent.ts";
 
 import DownloadTargetMenu from "@/options/components/DownloadTargetMenu.vue";
 
@@ -250,6 +251,18 @@ function resetToolbarPosition() {
   configStore.updateContentScriptToolbarPlacement(placement, position);
 }
 
+const detachContentBridge = attachContentBridge({
+  parse: () => parseCurrentContent(ptdData),
+  context: () => ({ pageType: pageType.value, siteId: ptdData.siteId, socialSite: ptdData.socialSite, toolbar: toolbarPlacement.value }),
+  copy: copyTextToClipboard,
+  toolbar: (input) => {
+    if (input.dockSide) configStore.updateContentScriptDockSide(input.dockSide);
+    if (input.reset) resetToolbarPosition();
+    return toolbarPlacement.value;
+  },
+});
+onBeforeUnmount(detachContentBridge);
+
 const manualDownloadTorrents = ref<ITorrent[]>([]);
 const downloadTargetMenu = ref<InstanceType<typeof DownloadTargetMenu>>();
 
@@ -415,7 +428,7 @@ const dropAction = computed(() => {
 });
 
 function openOptions() {
-  sendMessage("openOptionsPage", "/");
+  sendMessage("executePtpCommand", { command: "browser.open_options", input: {}, source: "ui" });
 }
 </script>
 

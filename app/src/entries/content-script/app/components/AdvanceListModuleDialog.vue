@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
+import { contentSnapshot, selectContentTorrents } from "../mcpContent.ts";
 import { useI18n } from "vue-i18n";
 import { useWindowSize } from "@vueuse/core";
 import { ETorrentStatus, ITorrent } from "@ptd/site";
@@ -44,6 +45,13 @@ const tableHeaders = computed(
 
 const selectedTorrentIds = ref<ITorrent["id"][]>([]);
 const selectedTorrents = computed(() => torrentItems.filter((x) => selectedTorrentIds.value.includes(x.id)));
+watch(selectedTorrents, (items) => selectContentTorrents(items));
+watch(contentSnapshot, (snapshot) => {
+  if (!snapshot || !showDialog.value) return;
+  const keys = new Set(snapshot.selectedItemKeys);
+  const ids = snapshot.items.filter((item) => keys.has(item.itemKey)).map((item) => item.torrent.id);
+  if (JSON.stringify(ids) !== JSON.stringify(selectedTorrentIds.value)) selectedTorrentIds.value = ids;
+});
 const canDefaultSend = computed(
   () =>
     selectedTorrents.value.length > 0 &&
@@ -60,10 +68,9 @@ const selectedTorrentsSize = computed(() =>
 const localDownloadMultiStatus = ref<boolean>(false);
 async function handleLocalDownloadMulti() {
   localDownloadMultiStatus.value = true;
-  for (const torrent of selectedTorrents.value) {
-    await sendMessage("downloadTorrent", { torrent, downloaderId: "local" });
-  }
-  localDownloadMultiStatus.value = false;
+  try {
+    await sendMessage("executePtpCommand", { command: "downloads.submit", input: { items: selectedTorrents.value.map((torrent) => ({ torrent, downloaderId: "local" })) }, source: "ui" });
+  } finally { localDownloadMultiStatus.value = false; }
 }
 
 const linkCopyMultiStatus = ref<boolean>(false);

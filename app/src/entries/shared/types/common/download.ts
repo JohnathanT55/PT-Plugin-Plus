@@ -74,6 +74,36 @@ export interface IDownloadBatchRecord {
   status: "pending" | "completed";
 }
 
+/**
+ * Safe, externally observable projection of a durable download batch.
+ * It intentionally omits queued torrent options, URLs, headers and paths.
+ */
+export interface IDownloadBatchStatus {
+  id: string;
+  createdAt: number;
+  completedAt?: number;
+  intervalSeconds: number;
+  currentIndex: number;
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  status: IDownloadBatchRecord["status"];
+  results: Array<{
+    index: number;
+    downloadId?: TTorrentDownloadKey;
+    downloadStatus: TTorrentDownloadStatus;
+    errorMessage?: string;
+  }>;
+}
+
+export interface IDownloadBatchStatusPage {
+  items: IDownloadBatchStatus[];
+  total: number;
+  offset: number;
+  limit: number;
+  nextOffset?: number;
+}
+
 export interface IDownloadBatchStorageSchema {
   version: 1;
   batches: Record<string, IDownloadBatchRecord>;

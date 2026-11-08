@@ -12,6 +12,8 @@ import {
   IMetadataPiniaStorageSchema,
   type IBackupCleanupSummary,
   type IDownloadBatchRecord,
+  type IDownloadBatchStatus,
+  type IDownloadBatchStatusPage,
   type IDownloadBatchStorageSchema,
   type IDownloadTorrentResult,
   type TBackupFields,
@@ -595,6 +597,45 @@ async function saveDownloadBatchStore(store: IDownloadBatchStorageSchema): Promi
   await extStorage.setItem("downloadBatchResults", store);
 }
 
+function projectDownloadBatchStatus(batch: IDownloadBatchRecord): IDownloadBatchStatus {
+  return {
+    id: batch.id,
+    createdAt: batch.createdAt,
+    ...(batch.completedAt !== undefined ? { completedAt: batch.completedAt } : {}),
+    intervalSeconds: batch.intervalSeconds,
+    currentIndex: batch.currentIndex,
+    totalCount: batch.totalCount,
+    successCount: batch.successCount,
+    failedCount: batch.failedCount,
+    status: batch.status,
+    results: Object.values(batch.results)
+      .sort((a, b) => a.index - b.index)
+      .map((result) => ({
+        index: result.index,
+        ...(result.downloadId !== undefined ? { downloadId: result.downloadId } : {}),
+        downloadStatus: result.downloadStatus,
+        ...(result.errorMessage ? { errorMessage: sanitizeDownloadErrorMessage(result.errorMessage) } : {}),
+      })),
+  };
+}
+
+function projectDownloadBatchPage(store: IDownloadBatchStorageSchema, input?: { offset?: number; limit?: number }): IDownloadBatchStatusPage {
+  const rawOffset = Number(input?.offset);
+  const rawLimit = Number(input?.limit);
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 25;
+  const items = Object.values(store.batches)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map(projectDownloadBatchStatus);
+  return {
+    items: items.slice(offset, offset + limit),
+    total: items.length,
+    offset,
+    limit,
+    ...(offset + limit < items.length ? { nextOffset: offset + limit } : {}),
+  };
+}
+
 function pruneCompletedDownloadBatches(store: IDownloadBatchStorageSchema): void {
   const completed = Object.values(store.batches)
     .filter((batch) => batch.status === "completed")
@@ -859,6 +900,9 @@ onMessage("reDownloadTorrent", async ({ data }) => {
 });
 
 onMessage("queueDownloadBatch", async ({ data }) => {
+  if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+    throw new Error("download batch must contain at least one item");
+  }
   const batchId = crypto.randomUUID();
   const intervalSeconds = Number.isFinite(data.intervalSeconds) ? Math.max(0, data.intervalSeconds) : 0;
   await setupOffscreenDocument();
@@ -899,4 +943,17 @@ onMessage("queueDownloadBatch", async ({ data }) => {
   }
 
   return { batchId, totalCount: data.items.length };
+});
+
+onMessage("getDownloadBatchStatus", async ({ data: batchId }) => {
+  const normalized = typeof batchId === "string" ? batchId.trim().slice(0, 200) : "";
+  if (!normalized) throw new Error("batchId is required");
+  const store = await loadDownloadBatchStore();
+  const batch = store.batches[normalized];
+  return batch ? projectDownloadBatchStatus(batch) : undefined;
+});
+
+onMessage("listDownloadBatchStatus", async ({ data }) => {
+  const store = await loadDownloadBatchStore();
+  return projectDownloadBatchPage(store, data);
 });

@@ -57,7 +57,7 @@ async function beforeSave() {
       server.backupRetryAt &&
       (!autoUpload.enabled || autoUpload.serverId !== server.id)
     ) {
-      await sendMessage("cancelBackupRetry", server.id).catch(() => false);
+      await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId: server.id }, source: "ui" }).catch(() => false);
     }
   }
 }

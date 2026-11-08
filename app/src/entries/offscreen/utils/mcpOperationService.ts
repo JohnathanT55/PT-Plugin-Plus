@@ -75,9 +75,12 @@ export interface McpOperationOptions {
 
 const statuses = new Set<TMcpOperationStatus>(["pending", "running", "done", "failed", "unknown"]);
 const sources = new Set<TMcpOperationSource>(["mcp", "ai", "ui", "scheduler"]);
-const successStates = new Set(["applied", "deleted", "executed", "success", "completed", "updated", "created", "cleared"]);
+// `queued` is a successful acceptance of a durable background task. It is
+// not the task's final business result, but reporting it as a failed
+// operation would make a successfully scheduled download look rejected.
+const successStates = new Set(["applied", "deleted", "executed", "success", "completed", "updated", "created", "cleared", "queued"]);
 const failedStates = new Set(["invalid", "conflict", "not_found", "failed", "error", "cancelled", "canceled", "rejected", "expired"]);
-const incompleteStates = new Set(["confirmation_required", "proposal", "pending", "running", "queued"]);
+const incompleteStates = new Set(["confirmation_required", "proposal", "pending", "running"]);
 const countKeys = ["totalCount", "successCount", "failedCount", "skippedCount"] as const;
 const errors: Record<string, string> = {
   action_failed: "操作未成功，请在对应页面核对业务状态。",

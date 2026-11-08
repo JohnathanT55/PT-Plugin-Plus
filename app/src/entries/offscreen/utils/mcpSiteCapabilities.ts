@@ -13,7 +13,10 @@ import type {
 } from "@/shared/types.ts";
 import { hasSiteDownloadDirectoryBinding, normalizeSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
-import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
+import { validateSiteConfiguration } from "@/shared/configurationValidation.ts";
+import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 
 type JsonObject = Record<string, unknown>;
 type Change = { path: string; value: unknown };
@@ -275,7 +278,7 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   const descriptors: IMcpCapabilityDescriptor[] = [
     { id: "ptpp.site_catalog.list", version: 1, kind: "query", sensitivity: "private", description: "读取已添加站点的安全目录摘要，不返回站点地址、Cookie 或输入凭据。", confirmation: "none", inputSchema: objectSchema({ ...pageSchema, query: { type: "string", maxLength: 120 }, includeOffline: { type: "boolean" } }), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_configs.form", version: 1, kind: "query", sensitivity: "private", description: "读取站点设置表单的字段、当前非敏感值和输入凭据配置状态；不会返回地址或凭据。", confirmation: "none", inputSchema: objectSchema({ siteId: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
-    { id: "ptpp.site_configs.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点设置中的非敏感字段；URL、站点输入项和 Cookie 必须在 PTPP 页面本地编辑。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, patch: sitePatchSchema }, ["siteId", "patch"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
+    { id: "ptpp.site_configs.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点动态设置和搜索入口；地址及认证输入使用页面暂存的 localRef，不回显原值。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, patch: sitePatchSchema, localRef: idSchema, presetUrlIndex: { type: "integer", minimum: 0 }, searchEntries: { type: "object", additionalProperties: { type: "boolean" } } }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_download_profiles.get", version: 1, kind: "query", sensitivity: "private", description: "读取站点下载绑定摘要；返回下载器和标签信息，但不返回本地目录。", confirmation: "none", inputSchema: objectSchema({ siteId: idSchema, ...pageSchema }), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_download_profiles.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点下载绑定中的下载器、标签和自动开始设置；本地目录仍需在 PTPP 页面编辑。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, downloaderId: idSchema, target: profileTargetPatchSchema, defaultDownloaderId: { type: ["string", "null"] } }, ["siteId", "downloaderId", "target"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_download_profiles.delete", version: 1, kind: "action", sensitivity: "private", description: "删除站点的一个下载器绑定或整个站点下载绑定；省略 downloaderId 表示清除该站点全部绑定，必须明确确认。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, downloaderId: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
@@ -283,11 +286,19 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
   const read = async () => structuredClone(await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const save = async (metadata: IMetadataPiniaStorageSchema) => await sendMessage("setExtStorage", { key: "metadata", value: metadata });
-  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>) => {
+  const revisions = new Map<string, string>();
+  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) => {
     const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    if (!token || !confirmations.consume(token, capability, input)) {
+    const approved = token ? confirmations.consume(token, capability, input) : undefined;
+    if (!approved) {
       const pending = confirmations.create(capability, input, summary, diff);
+      if (revision) revisions.set(pending.confirmationId, await revision());
       return { status: "confirmation_required", confirmationId: pending.confirmationId, summary: pending.summary, diff: pending.diff, expiresAt: pending.expiresAt, requiresConfirmation: true };
+    }
+    if (revision) {
+      const expected = revisions.get(approved.confirmationId);
+      revisions.delete(approved.confirmationId);
+      if (expected !== await revision()) return { status: "conflict", capability, error: "站点配置在确认期间发生变化，请重新确认" };
     }
     try {
       return { status: "executed", capability, result: await run() };
@@ -319,14 +330,21 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   handlers.set("ptpp.site_configs.form", async (input) => {
     const siteId = stringValue(input, "siteId");
     const metadata = await read();
-    if (!siteExists(metadata, siteId)) return { status: "not_found", siteId };
     const definition = await loadSiteMetadata(siteId);
     const config = withSiteDefaults(definition, metadata.sites[siteId]);
     return {
       status: "ok",
+      mode: siteExists(metadata, siteId) ? "edit" : "create",
+      createSupported: true,
       siteId,
       current: safeSiteConfig(siteId, definition, config),
-      fields: Object.entries(sitePatchSchema.properties as Record<string, unknown>).map(([path, schema]) => ({ path, writable: true, schema })),
+      fields: [
+        ...Object.entries(sitePatchSchema.properties as Record<string, unknown>).map(([path, schema]) => ({ path, writable: true, schema })),
+        ...(definition.userInputSettingMeta ?? []).map((field) => ({ path: `inputSetting.${field.name}`, label: field.label, required: field.required, writable: false, sensitive: true, writeHint: "使用页面暂存的 localRef", schema: { type: "string" } })),
+      ],
+      localReferenceKind: "site-config",
+      presetUrls: (definition.urls ?? []).map((_, index) => ({ index, selected: config.url === definition.urls[index] })),
+      searchEntries: Object.entries(definition.searchEntry ?? {}).map(([key, entry]) => ({ key, name: entry.name ?? key, enabled: config.merge?.searchEntry?.[key]?.enabled ?? entry.enabled ?? true })),
       sensitiveFields: ["url", "inputSetting", "cookies"],
       semantics: { credentialsExcluded: true, siteAddressExcluded: true, downloadProfileSeparate: true },
     };
@@ -335,30 +353,41 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   handlers.set("ptpp.site_configs.save", async (raw, request) => {
     const value = inputObject(raw);
     const siteId = stringValue(value, "siteId");
-    const changes = validateSitePatch(value.patch);
+    const changes = value.patch === undefined ? [] : validateSitePatch(value.patch);
     const metadata = await read();
-    if (!siteExists(metadata, siteId)) return { status: "not_found", siteId };
     const definition = await loadSiteMetadata(siteId);
-    const current = withSiteDefaults(definition, metadata.sites[siteId]);
-    const next = clone(current) as JsonObject;
+    const localRef = typeof value.localRef === "string" ? value.localRef : undefined;
+    const staged = localRef ? mcpLocalReferences.get<ISiteUserConfig>(localRef, "site-config", siteId) : undefined;
+    if (!siteExists(metadata, siteId) && !localRef && value.presetUrlIndex === undefined) return { status: "not_found", siteId };
+    const current = withSiteDefaults(definition, metadata.sites?.[siteId]);
+    const base = staged ? withSiteDefaults(definition, staged) : current;
+    if (value.presetUrlIndex !== undefined) {
+      if (!Number.isInteger(value.presetUrlIndex) || !definition.urls[Number(value.presetUrlIndex)]) throw new Error("Invalid preset site address index");
+      changes.push({ path: "url", value: definition.urls[Number(value.presetUrlIndex)] });
+    }
+    if (value.searchEntries !== undefined) {
+      const entries = inputObject(value.searchEntries);
+      for (const [key, enabled] of Object.entries(entries)) {
+        if (!Object.hasOwn(definition.searchEntry ?? {}, key) || typeof enabled !== "boolean" || /__proto__|prototype|constructor/.test(key)) throw new Error("Invalid search entry selection");
+        changes.push({ path: `merge.searchEntry.${key}.enabled`, value: enabled });
+      }
+    }
+    const next = clone(base) as JsonObject;
     const diff = changes.flatMap(({ path, value: nextValue }) => {
       const before = getAt(current, path);
       if (JSON.stringify(before) === JSON.stringify(nextValue)) return [];
       setAt(next, path, clone(nextValue));
-      return [{ path, before: typeof before === "string" && path.includes("url") ? "[已配置]" : before, after: nextValue }];
+      return [{ path, before: path === "url" ? "[已配置]" : before, after: path === "url" ? "[选择预设地址]" : nextValue }];
     });
+    if (localRef) diff.push({ path: "localRef", before: "页面本地配置", after: "使用已校验暂存草稿" });
     if (!diff.length) return { status: "no_change", siteId, current: safeSiteConfig(siteId, definition, current) };
-    const executionInput = { siteId, patch: Object.fromEntries(changes.map(({ path, value: nextValue }) => [path, nextValue])) };
-    return await guarded("ptpp.site_configs.save", executionInput, request, "保存站点非敏感设置", diff, async () => {
-      const latest = await read();
-      const latestConfig = latest.sites[siteId] ?? {};
-      const merged = clone(latestConfig) as JsonObject;
-      for (const change of changes) setAt(merged, change.path, clone(change.value));
-      latest.sites[siteId] = merged as ISiteUserConfig;
-      if (changes.some(({ path }) => path === "merge.name")) latest.siteNameMap[siteId] = String(getAt(merged, "merge.name") ?? siteId);
-      await save(latest);
-      return { siteId, changed: diff.map((item) => item.path), current: safeSiteConfig(siteId, definition, merged as ISiteUserConfig) };
-    });
+    const validated = validateSiteConfiguration(next, definition);
+    const executionInput = { siteId, ...(value.patch !== undefined ? { patch: value.patch } : {}), ...(localRef ? { localRef } : {}), ...(value.presetUrlIndex !== undefined ? { presetUrlIndex: value.presetUrlIndex } : {}), ...(value.searchEntries !== undefined ? { searchEntries: value.searchEntries } : {}) };
+    return await guarded("ptpp.site_configs.save", executionInput, request, "保存站点设置", diff, async () => {
+      await executeConfigurationCommand("site_configs.save", { siteId, config: validated }, sendMessage, { getSiteMetadata: loadSiteMetadata });
+      if (localRef) mcpLocalReferences.remove(localRef);
+      return { siteId, changed: diff.map((item) => item.path), current: safeSiteConfig(siteId, definition, validated) };
+    }, async () => confirmationFingerprint((await read()).sites?.[siteId] ?? null));
   });
 
   handlers.set("ptpp.site_download_profiles.get", async (input) => {

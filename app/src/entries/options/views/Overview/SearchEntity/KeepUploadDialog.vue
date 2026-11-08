@@ -348,7 +348,7 @@ async function createKeepUploadTask() {
       })) as IKeepUploadTaskItem[],
     };
 
-    await sendMessage("createKeepUploadTask", task);
+    await sendMessage("executePtpCommand", { command: "reseed.create", input: { task }, source: "ui" });
     runtimeStore.showSnakebar(t("SearchEntity.KeepUploadDialog.createSuccess"), { color: "success" });
     closeDialog();
   } catch (e) {

@@ -3,6 +3,7 @@ import type { IMcpCapabilityDescriptor, TMcpCapabilityName } from "../../shared/
 import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { LocalDownloadMethod } from "../../shared/types/common/download.ts";
 
 type JsonObject = Record<string, unknown>;
 type Change = { path: string; value: unknown };
@@ -13,11 +14,12 @@ interface SettingsOptions {
 }
 
 const GROUPS: Record<string, { label: string; description: string; paths: string[] }> = {
-  interface: { label: "界面与交互", description: "主题、导航栏和表格行为", paths: ["lang", "theme", "isNavBarOpen", "saveTableBehavior", "enableTableMultiSort"] },
+  interface: { label: "界面与交互", description: "主题、导航栏和表格行为", paths: ["lang", "theme", "isNavBarOpen", "ignoreWrongPixelRatio", "showReleaseNoteOnVersionChange", "saveTableBehavior", "enableTableMultiSort"] },
   toolbar: { label: "站点工具栏", description: "站点页面工具栏的停靠位置和交互", paths: ["contentScript"] },
   browser: { label: "浏览器集成", description: "右键菜单和浏览器页面集成", paths: ["contextMenus"] },
-  userData: { label: "用户数据", description: "用户数据刷新、重试和概览显示", paths: ["userInfo"] },
-  search: { label: "搜索", description: "搜索并发、影片资料和筛选行为", paths: ["searchEntity", "mediaServerEntity"] },
+  userData: { label: "用户数据", description: "用户数据刷新、重试和概览显示", paths: ["userInfo", "myDataTableControl", "userDataTimelineControl", "userStatisticControl", "userName"] },
+  search: { label: "搜索", description: "搜索并发、结果展示和筛选行为", paths: ["searchEntity", "mediaServerEntity", "searchEntifyControl"] },
+  movies: { label: "影片资料", description: "影片资料 provider、缓存和评分行为", paths: ["socialSiteInformation"] },
   download: { label: "下载", description: "下载历史、客户端刷新和下载确认", paths: ["download"] },
   backup: { label: "备份与恢复", description: "加密、自动上传、重试和 Cookie 恢复", paths: ["backup", "autoExtendCookies"] },
   signIn: { label: "站点签到", description: "签到计划和暂停状态", paths: ["signIn"] },
@@ -29,15 +31,26 @@ const URL_PATH = /(?:^|\.)(?:url|bridgeUrl|endpoint|address|baseUrl|host)(?:\.|$
 const allowedPaths = new Map<string, { kind: "boolean" | "number" | "string"; min?: number; max?: number; values?: string[] }>();
 const add = (path: string, kind: "boolean" | "number" | "string", options: Omit<Parameters<typeof allowedPaths.set>[1], "kind"> = {}) => allowedPaths.set(path, { kind, ...options });
 
-for (const path of ["isNavBarOpen", "saveTableBehavior", "enableTableMultiSort"]) add(path, "boolean");
+for (const path of ["isNavBarOpen", "ignoreWrongPixelRatio", "showReleaseNoteOnVersionChange", "saveTableBehavior", "enableTableMultiSort"]) add(path, "boolean");
+add("userName", "string");
 for (const path of ["contentScript.enabled", "contentScript.enabledAtSocialSite", "contentScript.allowExceptionSites", "contentScript.applyTheme", "contentScript.defaultOpenSpeedDial", "contentScript.stackedButtons", "contentScript.fadeEnterStyle", "contentScript.doubleConfirmAction", "contentScript.dragLinkOnSpeedDial"]) add(path, "boolean");
 add("contentScript.dockSide", "string", { values: ["left", "right"] }); add("contentScript.edgeOffset", "number", { min: 0, max: 500 }); add("contentScript.verticalRatio", "number", { min: 0, max: 1 }); add("contentScript.socialSiteSearchBy", "string", { values: ["id", "title", "imdb", "chosen"] });
 for (const path of ["contextMenus.enabled", "contextMenus.allowSelectionTextSearch", "contextMenus.allowSocialLinkSearch", "contextMenus.allowLinkDownloadPush"]) add(path, "boolean");
-add("userInfo.queueConcurrency", "number", { min: 1, max: 20 }); add("userInfo.alwaysPickLastUserInfo", "boolean"); add("userInfo.showDeadSiteInOverview", "boolean"); add("userInfo.showPassedSiteInOverview", "boolean"); add("userInfo.autoReflush.enabled", "boolean"); add("userInfo.autoReflush.interval", "number", { min: 1, max: 24 }); add("userInfo.autoReflush.retry.max", "number", { min: 0, max: 10 }); add("userInfo.autoReflush.retry.interval", "number", { min: 1, max: 60 });
+add("userInfo.queueConcurrency", "number", { min: 1, max: 20 }); add("userInfo.alwaysPickLastUserInfo", "boolean"); add("userInfo.showDeadSiteInOverview", "boolean"); add("userInfo.showPassedSiteInOverview", "boolean"); add("userInfo.autoReflush.enabled", "boolean"); add("userInfo.autoReflush.afterTime", "string"); add("userInfo.autoReflush.interval", "number", { min: 1, max: 24 }); add("userInfo.autoReflush.retry.max", "number", { min: 0, max: 10 }); add("userInfo.autoReflush.retry.interval", "number", { min: 1, max: 60 });
+for (const path of ["myDataTableControl.showSiteName", "myDataTableControl.showUnreadMessage", "myDataTableControl.showUserName", "myDataTableControl.normalizeLevelName", "myDataTableControl.showLevelRequirement", "myDataTableControl.onlyShowUserLevelRequirement", "myDataTableControl.showNextLevelInTable", "myDataTableControl.showNextLevelInDialog", "myDataTableControl.showHnR", "myDataTableControl.showSeedingBonus", "myDataTableControl.updateAtFormatAsAlive", "myDataTableControl.showIntervalAsDate", "myDataTableControl.simplifyBonusNumbers", "myDataTableControl.showBonusNeededInterval"]) add(path, "boolean");
+add("myDataTableControl.joinTimeFormat", "string", { values: ["alive", "added", "aliveWeek"] });
+add("userDataTimelineControl.title", "string"); add("userDataTimelineControl.showTop", "boolean"); add("userDataTimelineControl.showTimeline", "boolean"); add("userDataTimelineControl.backgroundColor", "string"); add("userDataTimelineControl.dateFormat", "string", { values: ["time_added", "time_alive"] }); add("userDataTimelineControl.faviconBlue", "number", { min: 0, max: 10 });
+for (const field of ["uploads", "uploaded", "downloaded", "seeding", "seedingSize", "bonus", "bonusPerHour", "ratio"]) add(`userDataTimelineControl.showField.${field}`, "boolean");
+for (const field of ["siteName", "name", "level", "uid"]) add(`userDataTimelineControl.showPerSiteField.${field}`, "boolean");
+for (const field of ["totalSiteBase", "totalSiteSeeding", "perSiteKuploaded", "perSiteKuploadedIncr", "perSiteKdownloaded", "perSiteKdownloadedIncr", "perSiteKseeding", "perSiteKseedingIncr", "perSiteKseedingSize", "perSiteKseedingSizeIncr", "perSiteKbonus", "perSiteKbonusIncr", "perSiteKseedingBonus", "perSiteKseedingBonusIncr"]) add(`userStatisticControl.showChart.${field}`, "boolean");
+add("userStatisticControl.dateRange", "number", { min: 1, max: 3650 }); add("userStatisticControl.hidePerSitePrecentThreshold", "number", { min: 0, max: 100 });
 for (const path of ["searchEntity.allowSingleSiteSearch", "searchEntity.treatTTQueryAsImdbSearch", "searchEntity.saveLastFilter", "searchEntity.forceImdbIdMatchFilter", "searchEntity.autoDetectOfficialGroupFromTitle", "searchEntity.quickSiteFilter", "searchEntity.showHotRecommendations", "searchEntity.movieSuggestionEnabled", "searchEntity.movieInfoCardEnabled"]) add(path, "boolean"); add("searchEntity.queueConcurrency", "number", { min: 1, max: 20 }); add("searchEntity.movieSuggestionCount", "number", { min: 1, max: 10 }); add("searchEntity.movieSuggestionSearchMode", "string", { values: ["id", "title"] });
-for (const path of ["download.saveDownloadHistory", "download.allowDownloaderFilterForSite", "download.ignoreSiteDownloadIntervalWhenLocalDownload", "download.initDownloaderTorrentOnEnter", "download.saveLastDownloader", "download.allowDirectSendToClient", "download.useQuickSendToClient", "download.downloadFailedRetry", "download.enableBackgroundDownload", "download.needConfirmWhenExceedSize"]) add(path, "boolean"); add("download.clientAutoRefreshInterval", "number", { min: 5, max: 3600 }); add("download.downloadFailedFailedRetryCount", "number", { min: 0, max: 20 }); add("download.downloadFailedFailedRetryInterval", "number", { min: 1, max: 120 }); add("download.batchDownloadInterval", "number", { min: 0, max: 3600 }); add("download.exceedSize", "number", { min: 0, max: 1_000_000 }); add("download.exceedSizeUnit", "string", { values: ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"] });
+for (const path of ["searchEntifyControl.showSiteName", "searchEntifyControl.showTorrentTag", "searchEntifyControl.showTorrentSubtitle", "searchEntifyControl.showSocialInformation", "searchEntifyControl.socialInformationSearchOnNewTab", "searchEntifyControl.uploadAtFormatAsAlive", "searchEntifyControl.limitTorrentTitleTdWidth"]) add(path, "boolean"); add("searchEntifyControl.maxTagCountBeforeGroup", "number", { min: 0, max: 100 });
+for (const path of ["mediaServerEntity.autoSearchWhenMount", "mediaServerEntity.autoSearchMoreWhenScroll"]) add(path, "boolean"); add("mediaServerEntity.queueConcurrency", "number", { min: 1, max: 20 }); add("mediaServerEntity.searchLimit", "number", { min: 1, max: 100 });
+for (const path of ["download.saveDownloadHistory", "download.allowDownloaderFilterForSite", "download.ignoreSiteDownloadIntervalWhenLocalDownload", "download.initDownloaderTorrentOnEnter", "download.saveLastDownloader", "download.allowDirectSendToClient", "download.useQuickSendToClient", "download.downloadFailedRetry", "download.enableBackgroundDownload", "download.needConfirmWhenExceedSize"]) add(path, "boolean"); add("download.localDownloadMethod", "string", { values: [...LocalDownloadMethod] }); add("download.clientAutoRefreshInterval", "number", { min: 5, max: 3600 }); add("download.downloadFailedFailedRetryCount", "number", { min: 0, max: 20 }); add("download.downloadFailedFailedRetryInterval", "number", { min: 1, max: 120 }); add("download.batchDownloadInterval", "number", { min: 0, max: 3600 }); add("download.exceedSize", "number", { min: 0, max: 1_000_000 }); add("download.exceedSizeUnit", "string", { values: ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"] });
 for (const path of ["backup.encryptionEnabled", "backup.enabledAutoBackup", "backup.autoUploadUserData.enabled", "autoExtendCookies.enabled"]) add(path, "boolean"); add("backup.retry.max", "number", { min: 0, max: 20 }); add("backup.retry.interval", "number", { min: 1, max: 1440 }); add("autoExtendCookies.triggerThreshold", "number", { min: 0, max: 52 }); add("autoExtendCookies.extensionDuration", "number", { min: 1, max: 60 });
 for (const path of ["signIn.enabled", "signIn.paused"]) add(path, "boolean"); add("signIn.intervalHours", "number", { min: 6, max: 168 });
+add("socialSiteInformation.preferPtGen", "boolean"); add("socialSiteInformation.timeout", "number", { min: 1000, max: 120000 }); add("socialSiteInformation.cacheDay", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.enabled", "boolean"); add("socialSiteInformation.movieEntityCache.metadataDays", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.ratingHours", "number", { min: 0, max: 8760 }); add("socialSiteInformation.movieEntityCache.negativeMinutes", "number", { min: 0, max: 10080 }); add("socialSiteInformation.movieEntityCache.retentionDays", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.maxEntries", "number", { min: 1, max: 10000 });
 add("mcp.enabled", "boolean"); add("mcp.timeoutMs", "number", { min: 1000, max: 60000 });
 add("lang", "string"); add("theme", "string", { values: ["auto", "light", "dark"] });
 
@@ -151,10 +164,10 @@ const settingsPatchSchema = {
   additionalProperties: false,
 };
 
-// This batch intentionally exposes only the three non-sensitive scalar forms.
-// Backup and MCP connection forms remain page-local until their secretRef
-// workflow is implemented.
-const FORM_GROUPS = ["interface", "toolbar", "search"] as const;
+// All non-sensitive scalar settings are discoverable through the same form
+// contract. Credentials, URLs, dynamic site fields and file-backed values
+// remain page-local until their secretRef/fileRef workflow is implemented.
+const FORM_GROUPS = ["interface", "toolbar", "browser", "userData", "search", "movies", "download", "backup", "signIn", "mcp"] as const;
 
 const settingsFormSchema = {
   type: "object",
@@ -162,7 +175,7 @@ const settingsFormSchema = {
     group: {
       type: "string",
       enum: [...FORM_GROUPS],
-      description: "设置表单分组，例如 interface、toolbar 或 search",
+      description: "设置表单分组；敏感凭据、地址和动态文件字段不会返回",
     },
   },
   required: ["group"],

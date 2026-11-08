@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createMcpWriteCapabilities } from "../../app/src/entries/offscreen/utils/mcpWriteCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
+import { projectBackupFile } from "../../app/src/entries/offscreen/utils/mcpBackupProjection.ts";
 
 const history = [{ id: "download-1", title: "fixture" }];
 const tasks = [{ id: "task-1", title: "fixture", size: 10, downloadOptions: { downloaderId: "qb", savePath: "/downloads" }, items: [{ title: "base", size: 10 }, { title: "alternate", size: 20 }] }];
+const sites = [{ id: "site-a", name: "A", url: "https://a.example/", offline: false }, { id: "site-b", name: "B", url: "https://b.example/", offline: false }, { id: "dead", name: "Dead", url: "https://dead.example/", offline: true }];
 const calls: Array<{ type: string; data: unknown }> = [];
 const torrentMessages: Array<{ type: string; data: unknown }> = [];
 const downloaderTorrents = new Set(["torrent-1", "torrent-2", "torrent-fail"]);
@@ -13,13 +15,16 @@ const collection = {
   items: [{ siteId: "site-a", title: "fixture", time: 100, link: "https://example.invalid/torrent/1", groups: [] }],
 };
 const metadata = { snapshots: { snap1: { id: "snap1", name: "old" } }, backupServers: { webdav: { id: "webdav", name: "fixture" } } };
+const backupFiles = [{ path: "fixture-backup-1.zip", filename: "fixture-backup-1.zip", time: 100, size: 128, classification: "automatic", disposition: "candidate" }];
 let collectionCleared = false;
 const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
   calls.push({ type, data });
   if (type === "getDownloadHistory") return history;
   if (type === "getKeepUploadTasks") return tasks;
+  if (type === "getSiteList") return sites;
   if (type === "getPtppCollectionState") return collection;
   if (type === "getExtStorage") return metadata;
+  if (type === "getBackupHistory") return backupFiles;
   if (type === "getClientTorrents") return { success: true, data: [...downloaderTorrents].map((id) => ({ id, name: "fixture" })) };
   if (type === "executePtpCommand") {
     const command = (data as any)?.command;
@@ -31,8 +36,38 @@ const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
     if (command === "snapshots.rename") { metadata.snapshots.snap1.name = String(input.name); return { status: "executed" }; }
     if (command === "download_history.delete") { history.splice(0, 1); return { status: "executed" }; }
     if (command === "reseed.delete") { tasks.splice(0, 1); return { status: "executed" }; }
+    if (command === "sites.open") return { status: "executed", openedCount: input.siteIds?.length ?? 2, requestedCount: input.siteIds?.length ?? 2 };
     if (command === "download_history.clear") { history.splice(0); return { status: "executed" }; }
     if (command === "reseed.clear") { tasks.splice(0); return { status: "executed" }; }
+    if (command === "backups.delete") { backupFiles.splice(0); return { status: "executed" }; }
+    if (command === "backups.cleanup") return { status: "executed", deletedCount: 1, failedCount: 0, skippedCount: 0 };
+    if (command === "backups.cleanup_resume") return { status: "executed", deletedCount: 1, failedCount: 0, skippedCount: 0 };
+    if (command === "reseed.update") {
+      const task = tasks.find((item) => item.id === input.taskId) as any;
+      if (!task) return { status: "not_found", taskId: input.taskId };
+      task.downloadOptions = {
+        ...task.downloadOptions,
+        ...(typeof input.downloaderId === "string" ? { downloaderId: input.downloaderId } : {}),
+        ...(typeof input.savePath === "string" ? { savePath: input.savePath } : {}),
+        addTorrentOptions: {
+          ...(task.downloadOptions.addTorrentOptions ?? {}),
+          ...(typeof input.label === "string" ? { label: input.label } : {}),
+          ...(typeof input.autoStart === "boolean" ? { addAtPaused: !input.autoStart } : {}),
+        },
+      };
+      return { status: "executed", taskId: input.taskId };
+    }
+    if (command === "reseed.set_base") {
+      const task = tasks.find((item) => item.id === input.taskId) as any;
+      const index = Number(input.itemIndex);
+      if (!task || !Number.isInteger(index) || index < 0 || index >= task.items.length) return { status: "not_found" };
+      const [selected] = task.items.splice(index, 1);
+      task.items.unshift(selected);
+      task.title = selected.title;
+      task.size = selected.size;
+      return { status: "executed", taskId: input.taskId, itemIndex: index };
+    }
+    if (command === "reseed.send") return { status: "queued", taskId: input.taskId, mode: input.mode, totalCount: input.mode === "base" ? 1 : 2 };
     if (typeof command === "string" && command.startsWith("downloaders.")) {
       const action = command.slice("downloaders.".length);
       const ids = Array.isArray(input.torrentIds) ? input.torrentIds : [input.torrentId];
@@ -105,6 +140,25 @@ const backupToken = confirmations.approve(backupProposal.confirmationId);
 const backupResult: any = await runBackup(backupInput, request("ptpp.backups.run", backupInput, backupToken));
 assert.equal(backupResult.status, "executed");
 
+const backupFileKey = projectBackupFile(backupFiles[0], 0).fileKey as string;
+const deleteBackup = handler("ptpp.backups.delete");
+const deleteBackupInput = { backupServerId: "webdav", fileKey: backupFileKey };
+const deleteBackupProposal: any = await deleteBackup(deleteBackupInput, request("ptpp.backups.delete", deleteBackupInput));
+assert.equal(deleteBackupProposal.status, "confirmation_required");
+const deleteBackupToken = confirmations.approve(deleteBackupProposal.confirmationId);
+const deleteBackupResult: any = await deleteBackup(deleteBackupInput, request("ptpp.backups.delete", deleteBackupInput, deleteBackupToken));
+assert.equal(deleteBackupResult.status, "executed");
+assert.equal(backupFiles.length, 0);
+backupFiles.push({ path: "fixture-backup-2.zip", filename: "fixture-backup-2.zip", time: 200, size: 256, classification: "automatic", disposition: "candidate" });
+const backupCleanup = handler("ptpp.backups.cleanup");
+const cleanupFileKey = projectBackupFile(backupFiles[0], 0).fileKey as string;
+const cleanupInput = { backupServerId: "webdav", previewToken: "preview-token", fileKeys: [cleanupFileKey] };
+const cleanupProposal: any = await backupCleanup(cleanupInput, request("ptpp.backups.cleanup", cleanupInput));
+assert.equal(cleanupProposal.status, "confirmation_required");
+const cleanupToken = confirmations.approve(cleanupProposal.confirmationId);
+const cleanupResult: any = await backupCleanup(cleanupInput, request("ptpp.backups.cleanup", cleanupInput, cleanupToken));
+assert.equal(cleanupResult.status, "executed");
+
 const collectionItemKey = "item-" + (() => {
   const source = "site-a|fixture|100";
   let hash = 2166136261;
@@ -149,6 +203,24 @@ const baseToken = confirmations.approve(baseProposal.confirmationId);
 const baseResult: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput, baseToken));
 assert.equal(baseResult.status, "executed");
 assert.equal((tasks[0] as any).items[0].title, "alternate");
+
+const sendReseed = handler("ptpp.reseed.send");
+const sendInput = { taskId: "task-1", mode: "base" };
+const sendProposal: any = await sendReseed(sendInput, request("ptpp.reseed.send", sendInput));
+assert.equal(sendProposal.status, "confirmation_required");
+const sendToken = confirmations.approve(sendProposal.confirmationId);
+const sendResult: any = await sendReseed(sendInput, request("ptpp.reseed.send", sendInput, sendToken));
+assert.equal(sendResult.status, "executed");
+assert.ok(calls.some((call) => call.type === "executePtpCommand" && (call.data as any)?.command === "reseed.send"));
+
+const openSites = handler("ptpp.sites.open");
+const openInput = { siteIds: ["site-a"] };
+const openProposal: any = await openSites(openInput, request("ptpp.sites.open", openInput));
+assert.equal(openProposal.status, "confirmation_required");
+const openToken = confirmations.approve(openProposal.confirmationId);
+const openResult: any = await openSites(openInput, request("ptpp.sites.open", openInput, openToken));
+assert.equal(openResult.status, "executed");
+assert.ok(calls.some((call) => call.type === "executePtpCommand" && (call.data as any)?.command === "sites.open"));
 
 // Downloader controls accept the legacy single-task input and the canonical
 // batch form. Every requested task is checked before confirmation; partial

@@ -56,6 +56,13 @@ assert.equal(failed.error?.code, "conflict");
 const nestedFailed = await first.execute({ ...request, confirmationId: "confirmation-nested", summary: "remote action" }, async () => ({ status: "executed", result: { success: false } }));
 assert.equal(nestedFailed.status, "failed", "nested remote failure must not be audited as executed");
 
+const queued = await first.execute({ ...request, confirmationId: "confirmation-queued", summary: "durable download" }, async () => ({
+  status: "executed",
+  result: { status: "queued", batchId: "batch-1" },
+}));
+assert.equal(queued.status, "done", "accepting a durable batch should be a successful operation");
+assert.equal(queued.result?.status, "queued", "the queued state remains visible in the audit result");
+
 const uiRecord = await first.recordCompleted({
   capability: "ptpp.command.collections.clear",
   source: "ui",

@@ -92,7 +92,7 @@ export function createMcpActionCapabilities(sendMessage: TMcpMessage, options: O
       };
     }
 
-    await sendMessage("removeSearchResultSnapshot", snapshotId);
+    await sendMessage("executePtpCommand", { command: "snapshots.delete", input: { snapshotId }, source: "mcp" });
     return { status: "deleted", snapshotId };
   });
 

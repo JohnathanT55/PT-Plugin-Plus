@@ -14,6 +14,7 @@ const configSource = readFileSync("app/src/entries/options/stores/config.ts", "u
 const movieService = readFileSync("app/src/entries/offscreen/utils/movieEntity.ts", "utf8");
 const snapshotStore = readFileSync("app/src/entries/options/stores/metadata.ts", "utf8");
 const runtimeTypes = readFileSync("app/src/entries/shared/types/storages/runtime.ts", "utf8");
+const mcpBridge = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
 
 assert(searchPage.includes("<MovieInfoCard"), "search results render the movie card component");
 assert(
@@ -47,8 +48,9 @@ assert.notEqual(
   "candidate and result-card controls remain independent",
 );
 assert(movieSettings.includes("getMovieEntityCacheStats"), "normal settings expose cache size and count");
-assert(movieSettings.includes("clearMovieEntityCache"), "normal settings expose explicit cache clearing");
-assert(movieSettings.includes("clearSocialInformationCache"), "clearing removes provider fragments as well");
+assert(movieSettings.includes('command: "movies.cache_clear"'), "normal settings route cache clearing through the shared command");
+assert(movieSettings.includes("clearMovieCache"), "normal settings expose explicit cache clearing");
+assert(mcpBridge.includes('sendMessage("clearSocialInformationCache", undefined)'), "shared cache command clears provider fragments as well");
 assert(movieSettings.includes("movieCache.retentionDays"), "normal settings expose hard local retention");
 assert(movieSettings.includes("socialSite!.tmdb.apikey"));
 assert(movieSettings.includes("socialSite!.omdb.apikey"));

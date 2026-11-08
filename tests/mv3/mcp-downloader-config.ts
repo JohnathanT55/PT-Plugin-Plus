@@ -49,6 +49,8 @@ assert.equal(form.credentialsExcluded, true);
 assert.equal(form.current.hasAddress, true);
 assert.equal("address" in form.current, false, "form current values never return address");
 assert.equal(form.fields.find((item: any) => item.path === "address").writable, false);
+assert.ok(Array.isArray(form.types));
+assert.equal(form.localReferenceKind, "downloader-config");
 
 const saveInput = { downloaderId: "qb", patch: { name: "主下载器", sortIndex: 110, feature: { DefaultAutoStart: true } } };
 const saveProposal: any = await handler("ptpp.downloader_configs.save")(saveInput, request("ptpp.downloader_configs.save", saveInput));
@@ -59,6 +61,15 @@ const saved: any = await handler("ptpp.downloader_configs.save")(saveInput, requ
 assert.equal(saved.status, "executed");
 assert.equal(metadata.downloaders.qb.name, "主下载器");
 assert.equal(metadata.downloaders.qb.feature.DefaultAutoStart, true);
+
+const dynamicPatch = { downloaderId: "qb", patch: { timeout: 45_000, suggestTags: ["movie"], advanceAddTorrentOptions: {} } };
+const dynamicProposal: any = await handler("ptpp.downloader_configs.save")(dynamicPatch, request("ptpp.downloader_configs.save", dynamicPatch));
+assert.equal(dynamicProposal.status, "confirmation_required");
+const dynamicToken = confirmations.approve(dynamicProposal.confirmationId)!;
+const dynamicSaved: any = await handler("ptpp.downloader_configs.save")(dynamicPatch, request("ptpp.downloader_configs.save", dynamicPatch, dynamicToken));
+assert.equal(dynamicSaved.status, "executed");
+assert.equal(metadata.downloaders.qb.timeout, 45_000);
+assert.deepEqual(metadata.downloaders.qb.suggestTags, ["movie"]);
 
 const enabledInput = { downloaderId: "tr", enabled: true };
 const enabledProposal: any = await handler("ptpp.downloader_configs.enabled")(enabledInput, request("ptpp.downloader_configs.enabled", enabledInput));

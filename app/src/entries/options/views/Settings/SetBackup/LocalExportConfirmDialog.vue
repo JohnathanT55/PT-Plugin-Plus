@@ -11,7 +11,11 @@ const { t } = useI18n();
 const backupFields = ref<TBackupFields[]>([]);
 
 async function doLocalExport() {
-  await sendMessage("exportBackupData", { backupFields: backupFields.value, backupServerId: "local" });
+  await sendMessage("executePtpCommand", {
+    command: "backups.export",
+    input: { backupFields: backupFields.value, backupServerId: "local" },
+    source: "ui",
+  });
 }
 
 function dialogEnter() {

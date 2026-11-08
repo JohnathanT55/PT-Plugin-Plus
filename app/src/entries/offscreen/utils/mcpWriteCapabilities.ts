@@ -3,7 +3,8 @@ import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilitie
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
-import type { IDownloadTorrentOption, IQueueDownloadBatchRequest, IMetadataPiniaStorageSchema } from "@/shared/types.ts";
+import type { IDownloadTorrentOption, IMetadataPiniaStorageSchema } from "@/shared/types.ts";
+import { projectBackupFile } from "./mcpBackupProjection.ts";
 
 type JsonObject = Record<string, unknown>;
 type Handler = (input: unknown, request?: IMcpToolRequest) => Promise<unknown>;
@@ -154,6 +155,7 @@ interface Options { confirmationStore: McpConfirmationStore }
  */
 export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Options): IMcpBusinessRegistry {
   const definitions: Array<{ id: TMcpCapabilityName; description: string; inputSchema: Record<string, unknown> }> = [
+    { id: "ptpp.sites.open", description: "打开选定站点或全部可用站点页面；必须明确确认。", inputSchema: objectSchema({ siteIds: { type: "array", items: id, maxItems: 100 } }) },
     { id: "ptpp.snapshots.rename", description: "修改搜索快照名称；必须明确确认。", inputSchema: objectSchema({ snapshotId: id, name: { type: "string", minLength: 1, maxLength: 240 } }, ["snapshotId", "name"]) },
     { id: "ptpp.snapshots.clear", description: "清空全部搜索快照；必须明确确认。", inputSchema: objectSchema({}) },
     { id: "ptpp.collections.remove", description: "删除一个或多个收藏项目；必须明确确认。", inputSchema: objectSchema({ itemKeys: ids }, ["itemKeys"]) },
@@ -171,11 +173,15 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     { id: "ptpp.reseed.clear", description: "清空全部辅种任务；必须明确确认。", inputSchema: objectSchema({}) },
     { id: "ptpp.reseed.update", description: "修改辅种任务的下载器、保存目录或标签；必须明确确认。", inputSchema: objectSchema({ taskId: id, downloaderId: id, savePath: { type: "string", maxLength: 500 }, label: { type: "string", maxLength: 200 }, autoStart: { type: "boolean" } }, ["taskId"]) },
     { id: "ptpp.reseed.set_base", description: "切换辅种任务的基准种子并同步任务摘要；必须明确确认。", inputSchema: objectSchema({ taskId: id, itemIndex: { type: "integer", minimum: 0, maximum: 100 } }, ["taskId", "itemIndex"]) },
+    { id: "ptpp.reseed.send", description: "推送辅种任务的基准、其余或全部种子；必须明确确认。", inputSchema: objectSchema({ taskId: id, mode: { type: "string", enum: ["base", "others", "all"] } }, ["taskId", "mode"]) },
     { id: "ptpp.downloaders.pause", description: "暂停下载器中的一个或多个任务；必须明确确认。", inputSchema: downloaderTorrentBatchSchema },
     { id: "ptpp.downloaders.resume", description: "继续下载器中的一个或多个任务；必须明确确认。", inputSchema: downloaderTorrentBatchSchema },
     { id: "ptpp.downloaders.delete", description: "删除下载器中的一个或多个任务，可选择同时删除已下载文件；必须明确确认。", inputSchema: downloaderTorrentDeleteSchema },
     { id: "ptpp.backups.run", description: "启动指定备份服务器的手动备份；必须明确确认。", inputSchema: objectSchema({ backupServerId: id }, ["backupServerId"]) },
     { id: "ptpp.backups.cancel_retry", description: "取消指定备份服务器的待重试任务；必须明确确认。", inputSchema: objectSchema({ backupServerId: id }, ["backupServerId"]) },
+    { id: "ptpp.backups.delete", description: "删除一个已列出的远程备份文件；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, fileKey: id }, ["backupServerId", "fileKey"]) },
+    { id: "ptpp.backups.cleanup", description: "按已生成的备份清理预览删除选定文件；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, previewToken: id, fileKeys: ids, includeLegacyOnce: { type: "boolean" } }, ["backupServerId", "previewToken", "fileKeys"]) },
+    { id: "ptpp.backups.cleanup_resume", description: "继续一个中断的备份清理任务；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, runId: id }, ["backupServerId", "runId"]) },
   ];
   const descriptors: IMcpCapabilityDescriptor[] = definitions.map(({ id: capability, description, inputSchema }) => ({
     id: capability, version: 1, kind: "action", sensitivity: "private", description, confirmation: "required", inputSchema,
@@ -197,6 +203,21 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
       return { status: "failed", capability, error: error instanceof Error ? error.message.slice(0, 240) : "operation failed" };
     }
   };
+
+  handlers.set("ptpp.sites.open", async (raw, request) => {
+    const value = record(raw);
+    const siteIds = Array.isArray(value.siteIds)
+      ? [...new Set(value.siteIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240)))]
+      : [];
+    if (siteIds.length > 100) throw new Error("siteIds must contain at most 100 items");
+    const sites = await sendMessage("getSiteList") as Array<{ id?: unknown; offline?: unknown }>;
+    const available = new Set(sites.filter((site) => site.offline !== true && typeof site.id === "string").map((site) => site.id as string));
+    const targets = siteIds.length ? siteIds.filter((siteId) => available.has(siteId)) : [...available];
+    const input = { ...(siteIds.length ? { siteIds } : {}) };
+    return guarded("ptpp.sites.open", input, request, siteIds.length ? "打开选定站点页面" : "打开全部可用站点页面", [{ path: "siteIds", before: siteIds.length ? siteIds : "全部可用站点", after: targets.length }], async () => {
+      return await sendMessage("executePtpCommand", { command: "sites.open", input, source: "mcp" });
+    });
+  });
 
   handlers.set("ptpp.snapshots.rename", async (raw, request) => {
     const snapshotId = stringValue(raw, "snapshotId"); const name = stringValue(raw, "name", 240);
@@ -315,8 +336,17 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     const expected = pendingRetryPlans.get(approved.confirmationId);
     pendingRetryPlans.delete(approved.confirmationId);
     if (expected && expected !== planFingerprint) return { status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan };
-    const result = await sendMessage("queueDownloadBatch", { items, intervalSeconds } satisfies IQueueDownloadBatchRequest) as { batchId?: string; totalCount?: number } | undefined;
-    return { status: "queued", batchId: result?.batchId, queued: result?.totalCount ?? items.length, targets: plan.targets };
+    const result = await sendMessage("executePtpCommand", {
+      command: "download_history.retry",
+      input: { items, intervalSeconds },
+      source: "mcp",
+    }) as { batchId?: string; totalCount?: number; status?: string; pendingCount?: number } | undefined;
+    return {
+      status: result?.status === "partial_failure" ? "partial" : result?.status === "executed" ? "executed" : "queued",
+      batchId: result?.batchId,
+      queued: result?.totalCount ?? result?.pendingCount ?? items.length,
+      targets: plan.targets,
+    };
   });
   handlers.set("ptpp.reseed.delete", async (raw, request) => { const taskId = stringValue(raw, "taskId"); const tasks = await sendMessage("getKeepUploadTasks") as unknown[]; if (!tasks.some((item) => item && typeof item === "object" && String((item as JsonObject).id) === taskId)) return { status: "not_found", taskId }; return guarded("ptpp.reseed.delete", { taskId }, request, "删除辅种任务", [{ path: "taskId", before: taskId, after: "删除" }], async () => { await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId }, source: "mcp" }); return { taskId }; }); });
   handlers.set("ptpp.reseed.clear", async (raw, request) => guarded("ptpp.reseed.clear", {}, request, "清空辅种任务", [{ path: "tasks", before: "当前任务", after: "空" }], async () => { await sendMessage("executePtpCommand", { command: "reseed.clear", input: {}, source: "mcp" }); return { cleared: true }; }));
@@ -336,7 +366,9 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     }
     if (!Object.keys(patch).length) throw new Error("at least one reseed option is required");
     const input = { taskId, patch };
-    return guarded("ptpp.reseed.update", input, request, "修改辅种任务下载设置", [{ path: "taskId", before: taskId, after: safeSummary(patch) }], async () => { await sendMessage("updateKeepUploadTask", { ...task, downloadOptions: options }); return { taskId, changed: Object.keys(patch) }; });
+    return guarded("ptpp.reseed.update", input, request, "修改辅种任务下载设置", [{ path: "taskId", before: taskId, after: safeSummary(patch) }], async () => {
+      return await sendMessage("executePtpCommand", { command: "reseed.update", input: { taskId, ...patch }, source: "mcp" });
+    });
   });
   handlers.set("ptpp.reseed.set_base", async (raw, request) => {
     const value = record(raw); const taskId = stringValue(value, "taskId"); const itemIndex = Number(value.itemIndex); const tasks = await sendMessage("getKeepUploadTasks") as any[];
@@ -345,7 +377,24 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     if (!task || !Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= items.length) return { status: "not_found", taskId, itemIndex };
     if (itemIndex === 0) return { status: "no_change", taskId, itemIndex };
     const input = { taskId, itemIndex }; const selected = items[itemIndex];
-    return guarded("ptpp.reseed.set_base", input, request, "切换辅种任务基准种子", [{ path: "baseItem", before: 0, after: itemIndex }], async () => { const nextItems = [...items]; nextItems.splice(itemIndex, 1); nextItems.unshift(selected); await sendMessage("updateKeepUploadTask", { ...task, title: selected.title, size: selected.size, items: nextItems }); return { taskId, itemIndex }; });
+    return guarded("ptpp.reseed.set_base", input, request, "切换辅种任务基准种子", [{ path: "baseItem", before: 0, after: itemIndex }], async () => {
+      return await sendMessage("executePtpCommand", { command: "reseed.set_base", input, source: "mcp" });
+    });
+  });
+  handlers.set("ptpp.reseed.send", async (raw, request) => {
+    const value = record(raw);
+    const taskId = stringValue(value, "taskId");
+    const mode = value.mode === "base" || value.mode === "others" || value.mode === "all" ? value.mode : undefined;
+    if (!mode) throw new Error("mode must be base, others, or all");
+    const tasks = await sendMessage("getKeepUploadTasks") as any[];
+    const task = tasks.find((item) => item && typeof item === "object" && String(item.id) === taskId) as JsonObject | undefined;
+    if (!task) return { status: "not_found", taskId };
+    const itemCount = Array.isArray(task.items) ? mode === "base" ? Math.min(1, task.items.length) : mode === "others" ? Math.max(0, task.items.length - 1) : task.items.length : 0;
+    if (!itemCount) return { status: "no_change", taskId, mode, totalCount: 0 };
+    const input = { taskId, mode };
+    return guarded("ptpp.reseed.send", input, request, "推送辅种任务种子", [{ path: "items", before: 0, after: itemCount }, { path: "mode", before: undefined, after: mode }], async () => {
+      return await sendMessage("executePtpCommand", { command: "reseed.send", input, source: "mcp" });
+    });
   });
   for (const action of ["pause", "resume", "delete"] as const) {
     const capability = `ptpp.downloaders.${action}` as TMcpCapabilityName;
@@ -398,6 +447,44 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
   }
   handlers.set("ptpp.backups.run", async (raw, request) => { const backupServerId = stringValue(raw, "backupServerId"); const metadata = await sendMessage("getExtStorage", "metadata") as JsonObject; const servers = metadata?.backupServers && typeof metadata.backupServers === "object" ? metadata.backupServers as JsonObject : {}; if (!Object.hasOwn(servers, backupServerId)) return { status: "not_found", backupServerId }; return guarded("ptpp.backups.run", { backupServerId }, request, "启动手动备份", [{ path: "backupServerId", before: backupServerId, after: "执行手动备份" }], async () => { const result = await sendMessage("runBackup", { backupServerId, trigger: "manual" }); return { backupServerId, queued: result === true }; }); });
   handlers.set("ptpp.backups.cancel_retry", async (raw, request) => { const backupServerId = stringValue(raw, "backupServerId"); const input = { backupServerId }; return guarded("ptpp.backups.cancel_retry", input, request, "取消备份重试", [{ path: "backupServerId", before: backupServerId, after: "取消待重试" }], async () => { const result = await sendMessage("cancelBackupRetry", backupServerId); return { backupServerId, cancelled: result === true }; }); });
+  handlers.set("ptpp.backups.delete", async (raw, request) => {
+    const backupServerId = stringValue(raw, "backupServerId");
+    const fileKey = stringValue(raw, "fileKey");
+    const files = await sendMessage("getBackupHistory", backupServerId) as unknown[];
+    const index = files.findIndex((file, fileIndex) => projectBackupFile(file, fileIndex).fileKey === fileKey);
+    const file = index >= 0 && files[index] && typeof files[index] === "object" ? files[index] as JsonObject : undefined;
+    const path = typeof file?.path === "string" ? file.path : undefined;
+    if (!path) return { status: "not_found", backupServerId, fileKey };
+    const input = { backupServerId, fileKey };
+    return guarded("ptpp.backups.delete", input, request, "删除远程备份文件", [{ path: "fileKey", before: fileKey, after: "删除" }], async () => {
+      const result = await sendMessage("executePtpCommand", { command: "backups.delete", input: { backupServerId, path }, source: "mcp" });
+      return { backupServerId, fileKey, result };
+    });
+  });
+  handlers.set("ptpp.backups.cleanup", async (raw, request) => {
+    const value = record(raw);
+    const backupServerId = stringValue(value, "backupServerId");
+    const previewToken = stringValue(value, "previewToken");
+    const fileKeys = Array.isArray(value.fileKeys) ? [...new Set(value.fileKeys.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240)))] : [];
+    if (!fileKeys.length || fileKeys.length > 100) throw new Error("fileKeys must contain 1-100 items");
+    const files = await sendMessage("getBackupHistory", backupServerId) as unknown[];
+    const paths: string[] = [];
+    for (const fileKey of fileKeys) {
+      const index = files.findIndex((file, fileIndex) => projectBackupFile(file, fileIndex).fileKey === fileKey);
+      const file = index >= 0 && files[index] && typeof files[index] === "object" ? files[index] as JsonObject : undefined;
+      if (typeof file?.path !== "string") return { status: "conflict", fileKey };
+      paths.push(file.path);
+    }
+    const input = { backupServerId, previewToken, fileKeys, includeLegacyOnce: value.includeLegacyOnce === true };
+    return guarded("ptpp.backups.cleanup", input, request, "执行备份清理", [{ path: "fileKeys", before: fileKeys, after: "删除选定备份" }], async () => {
+      return await sendMessage("executePtpCommand", { command: "backups.cleanup", input: { backupServerId, previewToken, paths, includeLegacyOnce: value.includeLegacyOnce === true }, source: "mcp" });
+    });
+  });
+  handlers.set("ptpp.backups.cleanup_resume", async (raw, request) => {
+    const backupServerId = stringValue(raw, "backupServerId");
+    const runId = stringValue(raw, "runId");
+    return guarded("ptpp.backups.cleanup_resume", { backupServerId, runId }, request, "继续备份清理", [{ path: "runId", before: runId, after: "继续执行" }], async () => await sendMessage("executePtpCommand", { command: "backups.cleanup_resume", input: { backupServerId, runId }, source: "mcp" }));
+  });
 
   return { descriptors, handlers };
 }

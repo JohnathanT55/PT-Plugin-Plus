@@ -75,6 +75,8 @@ import {
   IPtppLegacyBackupImportResult,
   IQueueDownloadBatchRequest,
   IQueueDownloadBatchResult,
+  IDownloadBatchStatus,
+  IDownloadBatchStatusPage,
   IClientOperationResult,
   IClientTorrentListResult,
   IClientVersionResult,
@@ -82,15 +84,20 @@ import {
 } from "@/shared/types.ts";
 
 import { isDebug } from "~/helper.ts";
+import type { IMcpReferenceStage, IMcpLocalReference } from "@/shared/mcpLocalReferences.ts";
 
 type TMessageMap = Record<string, (data: any) => any>;
 
 interface ProtocolMap extends TMessageMap {
+  stageMcpLocalReference(data: IMcpReferenceStage): IMcpLocalReference;
+  releaseMcpLocalReference(ref: string): boolean;
   // 1. 与 chrome 相关的功能，需要在 service worker 中注册，主要供 offscreen, options 使用
   ping<T extends any>(data?: T): T extends undefined ? "pong" : T;
   openOptionsPage(url?: string | { path: string; query?: Record<string, any> }): void;
   openSiteTabs(urls: string[]): number;
   captureNavigationDocument(data: { url: string; timeoutMs?: number }): INavigationDocument;
+  listContentTabs(): { items: Record<string, unknown>[] };
+  requestContentPage(data: { tabId: number; input: import("@/shared/contentBridge.ts").ContentRequest }): any;
 
   // 1.1 chrome.downloads
   downloadFile(downloadOptions: chrome.downloads.DownloadOptions): number;
@@ -106,6 +113,8 @@ interface ProtocolMap extends TMessageMap {
   // 1.4 chrome.alarms
   reDownloadTorrent(data: AugmentedRequired<IDownloadTorrentOption, "downloadId" | "leftInterval">): void;
   queueDownloadBatch(data: IQueueDownloadBatchRequest): IQueueDownloadBatchResult;
+  getDownloadBatchStatus(batchId: string): IDownloadBatchStatus | undefined;
+  listDownloadBatchStatus(data?: { offset?: number; limit?: number }): IDownloadBatchStatusPage;
 
   // 1.5 chrome.cookies
   getAllCookies(data: chrome.cookies.GetAllDetails): chrome.cookies.Cookie[];

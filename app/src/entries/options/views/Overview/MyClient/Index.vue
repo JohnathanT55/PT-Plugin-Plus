@@ -56,6 +56,10 @@ function publishMcpState() {
     filters: {
       ...(searchText.value ? { query: searchText.value } : {}),
       ...(selectedDownloaderIds.value.length ? { downloaderIds: selectedDownloaderIds.value.join(",") } : {}),
+      ...(autoRefreshRunning.value ? { autoRefresh: true } : { autoRefresh: false }),
+      ...(loading.value ? { refreshing: true } : { refreshing: false }),
+      ...(operationBusy.value ? { operationBusy: true } : { operationBusy: false }),
+      columns: ((configStore.tableBehavior["MyClient"] as any)?.columns ?? []).join(","),
     },
     sortBy: configStore.tableBehavior["MyClient"]?.sortBy,
     itemsPerPage: configStore.tableBehavior["MyClient"]?.itemsPerPage ?? 25,
@@ -166,7 +170,21 @@ watch(selectedDownloaderIds, () => {
   tableSelected.value = [];
   rescheduleActiveDownloaders();
 });
-watch([tableSelected, searchText, selectedDownloaderIds, () => configStore.tableBehavior["MyClient"]?.sortBy, () => configStore.tableBehavior["MyClient"]?.itemsPerPage], publishMcpState, { deep: true });
+watch(
+  [
+    tableSelected,
+    searchText,
+    selectedDownloaderIds,
+    autoRefreshRunning,
+    loading,
+    operationBusy,
+    () => configStore.tableBehavior["MyClient"]?.sortBy,
+    () => configStore.tableBehavior["MyClient"]?.itemsPerPage,
+    () => configStore.tableBehavior["MyClient"]?.columns,
+  ],
+  publishMcpState,
+  { deep: true },
+);
 
 onMounted(() => {
   publishMcpState();

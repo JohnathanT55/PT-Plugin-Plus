@@ -10,6 +10,10 @@ const sendMessage = async (type: string, data?: unknown): Promise<any> => {
   if (type === "pauseClientTorrent" || type === "resumeClientTorrent") torrentMessages.push({ type, data });
   if (type === "getExtStorage") return storage;
   if (type === "openOptionsPage") return true;
+  if (type === "executePtpCommand" && (data as any)?.command === "snapshots.delete") {
+    delete storage[String((data as any)?.input?.snapshotId)];
+    return { status: "executed" };
+  }
   if (type === "removeSearchResultSnapshot" || type === "removeSearchResultSnapshotData") {
     delete storage[String(data)];
     return undefined;
@@ -60,6 +64,6 @@ assert.equal(storage.snap1 !== undefined, true);
 
 const notFound: any = await handler({ snapshotId: "missing" }, { requestId: "r4", capability: id, input: { snapshotId: "missing" } });
 assert.deepEqual(notFound, { status: "not_found", snapshotId: "missing" });
-assert.ok(calls.some((call) => call.type === "removeSearchResultSnapshot"));
+assert.ok(calls.some((call) => call.type === "executePtpCommand" && (call.data as any)?.command === "snapshots.delete"));
 
 console.log("MCP action tests passed: snapshot deletion is confirmation-bound and replay-safe.");

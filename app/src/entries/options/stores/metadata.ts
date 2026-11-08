@@ -406,7 +406,7 @@ export const useMetadataStore = defineStore("metadata", {
       set(this[schemaKey][id], key, value);
       if (schemaKey === "backupServers" && key === "enabled" && value === false) {
         await this.$save();
-        await sendMessage("cancelBackupRetry", String(id)).catch(() => false);
+        await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId: String(id) }, source: "ui" }).catch(() => false);
         return;
       }
       await this.$save();
@@ -507,16 +507,19 @@ export const useMetadataStore = defineStore("metadata", {
       }
 
       const snapshotId = nanoid();
-      this.snapshots[snapshotId] = {
+      const snapshot = {
         id: snapshotId,
         name,
         createdAt: Date.now(),
         recordCount: searchSnapshotData.searchResult.length,
       };
 
-      // 保存搜索快照数据
-      await sendMessage("saveSearchResultSnapshotData", { snapshotId, data: searchSnapshotData });
-
+      await sendMessage("executePtpCommand", {
+        command: "snapshots.create",
+        input: { snapshotId, name, data: searchSnapshotData },
+        source: "ui",
+      });
+      this.snapshots[snapshotId] = snapshot;
       await this.$save();
     },
 
@@ -625,7 +628,7 @@ export const useMetadataStore = defineStore("metadata", {
     async removeBackupServer(backupServerId: string) {
       delete this.backupServers[backupServerId];
       await this.$save();
-      await sendMessage("cancelBackupRetry", backupServerId).catch(() => false);
+      await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId }, source: "ui" }).catch(() => false);
 
       const configStore = useConfigStore();
       if (configStore.backup.autoUploadUserData.serverId === backupServerId) {

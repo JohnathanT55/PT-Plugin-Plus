@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createMcpSiteCapabilities } from "../../app/src/entries/offscreen/utils/mcpSiteCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
+import { mcpLocalReferences } from "../../app/src/entries/offscreen/utils/mcpLocalReferences.ts";
 
 const metadata: any = {
   sites: {
@@ -86,6 +87,8 @@ assert.equal(form.current.customUrlConfigured, true);
 assert.equal(form.current.inputSettings.find((item: any) => item.name === "passkey").configured, true);
 assert.equal("url" in form.current, false, "form must not expose site URL");
 assert.equal(form.sensitiveFields.includes("inputSetting"), true);
+assert.equal(form.localReferenceKind, "site-config");
+assert.ok(Array.isArray(form.searchEntries));
 
 const siteInput = { siteId: "audiences", patch: { allowSearch: false, sortIndex: 120, "merge.name": "新名称" } };
 const siteProposal: any = await handler("ptpp.site_configs.save")(siteInput, request("ptpp.site_configs.save", siteInput));
@@ -96,6 +99,18 @@ const siteSaved: any = await handler("ptpp.site_configs.save")(siteInput, reques
 assert.equal(siteSaved.status, "executed");
 assert.equal(metadata.sites.audiences.allowSearch, false);
 assert.equal(metadata.siteNameMap.audiences, "新名称");
+
+const stagedSite = mcpLocalReferences.put("site-config", {
+  id: "newsite", url: "https://private.example.test", merge: { name: "暂存站点" }, sortIndex: 101,
+  inputSetting: { username: "bob", passkey: "secret" }, allowSearch: true, allowQueryUserInfo: true,
+}, { targetId: "newsite" });
+const createSiteInput = { siteId: "newsite", localRef: stagedSite.ref };
+const createSiteProposal: any = await handler("ptpp.site_configs.save")(createSiteInput, request("ptpp.site_configs.save", createSiteInput));
+assert.equal(createSiteProposal.status, "confirmation_required");
+const createSiteToken = confirmations.approve(createSiteProposal.confirmationId)!;
+const createdSite: any = await handler("ptpp.site_configs.save")(createSiteInput, request("ptpp.site_configs.save", createSiteInput, createSiteToken));
+assert.equal(createdSite.status, "executed");
+assert.equal(metadata.sites.newsite.merge.name, "暂存站点");
 
 const profile: any = await handler("ptpp.site_download_profiles.get")({ siteId: "audiences" });
 assert.equal(profile.directoryCount ?? profile.bindings[0].directoryCount, 1);

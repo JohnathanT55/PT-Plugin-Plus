@@ -11,6 +11,7 @@ import { type IDownloaderMetadata } from "@/shared/types/storages/metadata.ts";
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 
 import { openOptionsPage } from "./base.ts";
+import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
 
 const contextMenusId = "PT-Depiler-Context-Menus";
 
@@ -144,10 +145,7 @@ async function createSearchMenu(baseMenuId: string, options: ICreateSearchMenuOp
     contexts: ["selection"],
     ...extraCreateMenuProperties,
     onclick: (info) => {
-      openOptionsPage({
-        path: "/search-entity",
-        query: { search: selectionTextFilterFn(info), flush: 1 },
-      });
+      void executeBrowserCommand((type, data) => sendMessage(type as any, data as any), "browser.search", { keyword: selectionTextFilterFn(info), plan: "default" });
     },
   });
 
@@ -172,10 +170,7 @@ async function createSearchMenu(baseMenuId: string, options: ICreateSearchMenuOp
         contexts: ["selection"],
         ...extraCreateMenuProperties,
         onclick: (info) => {
-          openOptionsPage({
-            path: "/search-entity",
-            query: { search: selectionTextFilterFn(info), plan: solution.id, flush: 1 },
-          });
+          void executeBrowserCommand((type, data) => sendMessage(type as any, data as any), "browser.search", { keyword: selectionTextFilterFn(info), plan: solution.id });
         },
       });
     }
@@ -214,10 +209,7 @@ async function createSearchMenu(baseMenuId: string, options: ICreateSearchMenuOp
         contexts: ["selection"],
         ...extraCreateMenuProperties,
         onclick: (info) => {
-          openOptionsPage({
-            path: "/search-entity",
-            query: { search: selectionTextFilterFn(info), plan: `site:${site.id}`, flush: 1 },
-          });
+        void executeBrowserCommand((type, data) => sendMessage(type as any, data as any), "browser.search", { keyword: selectionTextFilterFn(info), plan: `site:${site.id}` });
         },
       });
     }
@@ -231,10 +223,7 @@ async function createSearchMenu(baseMenuId: string, options: ICreateSearchMenuOp
       contexts: ["selection"],
       ...extraCreateMenuProperties,
       onclick: (info) => {
-        openOptionsPage({
-          path: "/search-entity",
-          query: { search: info.selectionText, plan: `site:${thisTabSiteId}`, flush: 1 },
-        });
+        void executeBrowserCommand((type, data) => sendMessage(type as any, data as any), "browser.search", { keyword: info.selectionText ?? "", plan: `site:${thisTabSiteId}` });
       },
     });
   }

@@ -1,23 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { CAddTorrentOptions } from "@ptd/downloader";
 
-import type { IDownloadTorrentOption, IKeepUploadTask, TKeepUploadTaskKey } from "@/shared/types.ts";
+import type { IKeepUploadTask, TKeepUploadTaskKey } from "@/shared/types.ts";
 import { sendMessage } from "@/messages.ts";
 import { formatSize, formatDate } from "@/options/utils.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
+import { useConfigStore } from "@/options/stores/config.ts";
 import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
+import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
 
-import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import NavButton from "@/options/components/NavButton.vue";
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
-import { dispatchDownloadOptions } from "@/options/components/SentToDownloaderDialog/utils.ts";
 
 const { t } = useI18n();
 const runtimeStore = useRuntimeStore();
 const metadataStore = useMetadataStore();
+const configStore = useConfigStore();
 
 const tasks = ref<IKeepUploadTask[]>([]);
 const selectedTasks = ref<TKeepUploadTaskKey[]>([]);
@@ -122,85 +122,42 @@ async function clearAllTasks() {
   }
 }
 
-// 发送种子到下载器
-async function sendTorrentsToDownloader(task: IKeepUploadTask, items: IKeepUploadTask["items"]) {
-  if (items.length === 0) return;
-
-  const downloader = metadataStore.downloaders[task.downloadOptions.downloaderId];
-  if (!downloader) {
-    runtimeStore.showSnakebar("下载器不存在", { color: "error" });
-    return;
+async function sendReseed(task: IKeepUploadTask, mode: "base" | "others" | "all") {
+  const itemCount = mode === "base" ? Math.min(1, task.items.length) : mode === "others" ? Math.max(0, task.items.length - 1) : task.items.length;
+  if (!itemCount) return;
+  if (mode !== "base" && !confirm(t("KeepUploadTask.sendConfirm", { count: itemCount }))) return;
+  const selectedItems = mode === "base" ? task.items.slice(0, 1) : mode === "others" ? task.items.slice(1) : task.items.slice();
+  if (
+    shouldConfirmBatchSize(
+      selectedItems,
+      configStore.download.needConfirmWhenExceedSize,
+      configStore.download.exceedSize,
+      configStore.download.exceedSizeUnit,
+    )
+  ) {
+    const totalSize = formatSize(batchTorrentSizeBytes(selectedItems));
+    if (!confirm(`所选种子总体积约为 ${totalSize}，已超过 ${configStore.download.exceedSize} ${configStore.download.exceedSizeUnit}。是否继续推送？`)) return;
   }
 
   try {
-    const downloadOptions: IDownloadTorrentOption[] = [];
-    for (const item of items) {
-      const now = new Date();
-      const replacements: Record<string, string> = {
-        "torrent.title": item.title,
-        "torrent.subTitle": item.subTitle ?? "",
-        "torrent.category": String(item.category ?? ""),
-        "torrent.site": item.site,
-        "torrent.siteName": await metadataStore.getSiteName(item.site),
-        "date:YYYY": formatDate(now, "yyyy"),
-        "date:MM": formatDate(now, "MM"),
-        "date:DD": formatDate(now, "dd"),
-      };
-      const addTorrentOptions: CAddTorrentOptions = {
-        localDownload: true,
-        // 与普通下载保持一致：是否暂停由下载器的“自动开始”设置决定。
-        addAtPaused: !(downloader.feature?.DefaultAutoStart ?? true),
-        savePath: task.downloadOptions.savePath || "",
-        ...task.downloadOptions.addTorrentOptions,
-      };
-
-      for (const key of ["savePath", "label"] as const) {
-        if (!addTorrentOptions[key]) continue;
-        for (const [templateKey, value] of Object.entries(replacements)) {
-          addTorrentOptions[key] = addTorrentOptions[key]!.replaceAll(`$${templateKey}$`, value);
-        }
-      }
-
-      downloadOptions.push({
-        torrent: {
-          site: item.site,
-          title: item.title,
-          subTitle: item.subTitle,
-          link: item.url,
-          // item.link 是详情页；下载链接为空时，后台需要它来动态解析真实下载地址。
-          url: item.link,
-          size: item.size,
-        },
-        downloaderId: task.downloadOptions.downloaderId,
-        addTorrentOptions,
-      });
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.send",
+      input: { taskId: task.id, mode },
+      source: "ui",
+    }) as { status?: string; totalCount?: number; failedCount?: number };
+    if (result?.status !== "executed" && result?.status !== "queued") {
+      throw new Error(result?.status || "send failed");
     }
-    const result = await dispatchDownloadOptions(downloadOptions);
-    if (result.failedCount > 0) throw new Error(`${result.failedCount}/${result.totalCount}`);
+    if (result.failedCount) {
+      runtimeStore.showSnakebar(t("KeepUploadTask.sendSingleErrorWithReason", { reason: `${result.failedCount}/${result.totalCount ?? itemCount}` }), { color: "warning" });
+      return;
+    }
     runtimeStore.showSnakebar(t("KeepUploadTask.sendSingleSuccess"), { color: "success" });
   } catch (e) {
     const rawReason = e instanceof Error ? e.message : String(e);
     const reason = rawReason.trim() === "Fails." ? t("KeepUploadTask.qBittorrentLegacyFails") : rawReason;
     runtimeStore.showSnakebar(t("KeepUploadTask.sendSingleErrorWithReason", { reason }), { color: "error" });
   }
-}
-
-function applyResolvedDownloadTarget(task: IKeepUploadTask) {
-  const target = resolveSiteDownloadTarget(metadataStore, task.items[0]?.site);
-  if (target.requiresSelection || !target.downloaderId || !target.downloader) return false;
-
-  task.downloadOptions = {
-    ...task.downloadOptions,
-    downloaderId: target.downloaderId,
-    savePath: target.savePath || undefined,
-    clientName: target.downloader.name,
-    addTorrentOptions: {
-      ...task.downloadOptions.addTorrentOptions,
-      addAtPaused: !target.autoStart,
-      label: target.label || undefined,
-    },
-  };
-  return true;
 }
 
 function openSavePathEditor(task: IKeepUploadTask) {
@@ -221,20 +178,20 @@ async function saveTaskDownloadOptions() {
   const downloader = metadataStore.downloaders[editDownloaderId.value];
   if (!task || !downloader) return;
 
-  task.downloadOptions = {
-    ...task.downloadOptions,
-    downloaderId: editDownloaderId.value,
-    savePath: editSavePath.value || undefined,
-    clientName: downloader.name,
-    addTorrentOptions: {
-      ...task.downloadOptions.addTorrentOptions,
-      addAtPaused: !(downloader.feature?.DefaultAutoStart ?? true),
-      label: editLabel.value || undefined,
-    },
-  };
-
   try {
-    await sendMessage("updateKeepUploadTask", task);
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.update",
+      input: {
+        taskId: task.id,
+        downloaderId: editDownloaderId.value,
+        savePath: editSavePath.value,
+        label: editLabel.value,
+        autoStart: downloader.feature?.DefaultAutoStart ?? true,
+      },
+      source: "ui",
+    }) as { status?: string };
+    if (result?.status !== "executed") throw new Error(result?.status || "update failed");
+    await loadTasks();
     tableKey.value++;
     runtimeStore.showSnakebar(t("KeepUploadTask.updateSuccess"), { color: "success" });
     closeSavePathEditor();
@@ -248,16 +205,15 @@ async function setAsBaseTorrent(task: IKeepUploadTask, itemIndex: number) {
     return;
   }
 
-  // 将选中的种子移动到第一位，并让任务摘要及下载目标跟随新的基准种子。
-  const item = task.items.splice(itemIndex, 1)[0];
-  task.items.unshift(item);
-  task.title = item.title;
-  task.size = item.size;
-  applyResolvedDownloadTarget(task);
-
   // 更新任务存储
   try {
-    await sendMessage("updateKeepUploadTask", task);
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.set_base",
+      input: { taskId: task.id, itemIndex },
+      source: "ui",
+    }) as { status?: string };
+    if (result?.status !== "executed") throw new Error(result?.status || "set base failed");
+    await loadTasks();
     // 强制刷新表格
     tableKey.value++;
     runtimeStore.showSnakebar(t("KeepUploadTask.setBaseSuccess"), { color: "success" });
@@ -269,23 +225,17 @@ async function setAsBaseTorrent(task: IKeepUploadTask, itemIndex: number) {
 
 // 发送基准种子到下载器
 function sendBaseTorrent(task: IKeepUploadTask) {
-  const items = task.items.slice(0, 1);
-  sendTorrentsToDownloader(task, items);
+  void sendReseed(task, "base");
 }
 
 // 发送其他种子到下载器
 function sendOtherTorrents(task: IKeepUploadTask) {
-  if (task.items.length <= 1) return;
-  if (!confirm(t("KeepUploadTask.sendConfirm", { count: task.items.length - 1 }))) return;
-  const items = task.items.slice(1);
-  sendTorrentsToDownloader(task, items);
+  void sendReseed(task, "others");
 }
 
 // 发送所有种子到下载器
 function sendAllTorrents(task: IKeepUploadTask) {
-  if (!confirm(t("KeepUploadTask.sendConfirm", { count: task.items.length }))) return;
-  const items = task.items.slice(0);
-  sendTorrentsToDownloader(task, items);
+  void sendReseed(task, "all");
 }
 
 // 复制下载链接

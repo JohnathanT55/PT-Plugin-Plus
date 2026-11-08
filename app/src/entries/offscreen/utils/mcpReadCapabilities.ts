@@ -191,6 +191,33 @@ function projectTorrentList(input: unknown, downloaderId: string) {
   return { ...paginate(items, undefined), sourceStatus: text(raw.success === true ? "ok" : "error"), error: text(raw.error, 240) };
 }
 
+function projectDownloadBatchStatus(input: unknown) {
+  const value = input && typeof input === "object" && !Array.isArray(input) ? input as JsonObject : {};
+  const results = Array.isArray(value.results)
+    ? value.results.slice(0, 1_000).map((entry) => {
+        const result = entry && typeof entry === "object" && !Array.isArray(entry) ? entry as JsonObject : {};
+        return {
+          ...(typeof result.index === "number" && Number.isSafeInteger(result.index) && result.index >= 0 ? { index: result.index } : {}),
+          ...(typeof result.downloadId === "number" && Number.isSafeInteger(result.downloadId) && result.downloadId >= 0 ? { downloadId: result.downloadId } : {}),
+          ...(typeof result.downloadStatus === "string" ? { downloadStatus: result.downloadStatus.slice(0, 40) } : {}),
+          ...(text(result.errorMessage, 240) ? { errorMessage: text(result.errorMessage, 240) } : {}),
+        };
+      })
+    : [];
+  return {
+    ...(typeof value.id === "string" ? { id: value.id.slice(0, 200) } : {}),
+    ...(typeof value.createdAt === "number" && Number.isFinite(value.createdAt) ? { createdAt: value.createdAt } : {}),
+    ...(typeof value.completedAt === "number" && Number.isFinite(value.completedAt) ? { completedAt: value.completedAt } : {}),
+    ...(typeof value.intervalSeconds === "number" && Number.isFinite(value.intervalSeconds) ? { intervalSeconds: value.intervalSeconds } : {}),
+    ...(typeof value.currentIndex === "number" && Number.isSafeInteger(value.currentIndex) ? { currentIndex: value.currentIndex } : {}),
+    ...(typeof value.totalCount === "number" && Number.isSafeInteger(value.totalCount) ? { totalCount: value.totalCount } : {}),
+    ...(typeof value.successCount === "number" && Number.isSafeInteger(value.successCount) ? { successCount: value.successCount } : {}),
+    ...(typeof value.failedCount === "number" && Number.isSafeInteger(value.failedCount) ? { failedCount: value.failedCount } : {}),
+    ...(typeof value.status === "string" ? { status: value.status.slice(0, 40) } : {}),
+    results,
+  };
+}
+
 function projectSnapshot(input: unknown, id: string) {
   const value = input && typeof input === "object" ? input as JsonObject : {};
   // Persisted ISearchData stores the torrent list under `searchResult`.
@@ -219,6 +246,7 @@ export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusines
     ["ptpp.download_history.list", "读取下载历史摘要并按文字、站点、下载器、状态、大小或时间过滤，不返回下载链接、请求头或保存路径。", downloadHistoryListSchema],
     ["ptpp.reseed.list", "读取辅种任务摘要并按文字、站点或下载器过滤，不返回磁链、下载链接或保存路径。", reseedListSchema],
     ["ptpp.downloaders.torrents", "读取指定下载器的任务摘要，不返回地址、凭据或完整保存路径。", objectSchema({ downloaderId: { type: "string", minLength: 1 }, ...pagination }, ["downloaderId"])],
+    ["ptpp.downloads.status", "读取批量下载任务的排队进度和逐项结果，不返回种子链接或保存路径。", objectSchema({ batchId: { type: "string", minLength: 1, maxLength: 200 }, ...pagination })],
     ["ptpp.snapshots.list", "读取搜索快照的摘要和有限结果，不返回详情链接。", objectSchema(pagination)],
     ["ptpp.snapshots.get", "读取单个搜索快照的有限结果，不返回详情链接。", objectSchema({ snapshotId: { type: "string", minLength: 1 } }, ["snapshotId"])],
   ] as const).map(([id, description, inputSchema]) => ({
@@ -309,6 +337,27 @@ export function createMcpReadCapabilities(sendMessage: TMcpMessage): IMcpBusines
     const result = await sendMessage("getClientTorrents", downloaderId);
     const projected = projectTorrentList(result, downloaderId);
     return { ...paginate(projected.items, input), sourceStatus: projected.sourceStatus, error: projected.error };
+  });
+  handlers.set("ptpp.downloads.status", async (input) => {
+    const value = input && typeof input === "object" && !Array.isArray(input) ? input as JsonObject : {};
+    if (value.batchId !== undefined && (typeof value.batchId !== "string" || !value.batchId.trim())) throw new Error("batchId must be a non-empty string");
+    if (typeof value.batchId === "string") {
+      const batchId = value.batchId.trim().slice(0, 200);
+      const status = await sendMessage("getDownloadBatchStatus", batchId);
+      return status ? { status: projectDownloadBatchStatus(status) } : { status: "not_found", batchId };
+    }
+    const page = await sendMessage("listDownloadBatchStatus", {
+      offset: Number.isFinite(Number(value.offset)) ? Number(value.offset) : undefined,
+      limit: Number.isFinite(Number(value.limit)) ? Number(value.limit) : undefined,
+    });
+    const projected = page && typeof page === "object" && !Array.isArray(page) ? page as JsonObject : {};
+    return {
+      items: Array.isArray(projected.items) ? projected.items.slice(0, 100).map(projectDownloadBatchStatus) : [],
+      total: typeof projected.total === "number" ? projected.total : 0,
+      offset: typeof projected.offset === "number" ? projected.offset : 0,
+      limit: typeof projected.limit === "number" ? projected.limit : 25,
+      ...(typeof projected.nextOffset === "number" ? { nextOffset: projected.nextOffset } : {}),
+    };
   });
   handlers.set("ptpp.snapshots.list", async (input) => {
     const storage = await sendMessage("getExtStorage", "searchResultSnapshot") as Record<string, unknown> | undefined;

@@ -42,9 +42,15 @@ const tableSelected = ref<string[]>([]);
 
 function deleteSiteUserInfo(date: string[]) {
   if (confirm(t("MyData.HistoryDataView.deleteConfirm"))) {
-    sendMessage("removeSiteUserInfo", {
-      siteId: siteId!,
-      date: date.filter((d) => d != currentDate), // 不允许移除当天的数据
+    const deletableDates = date.filter((d) => d != currentDate); // 不允许移除当天的数据
+    if (!deletableDates.length) return;
+    sendMessage("executePtpCommand", {
+      command: "user_data.history_delete",
+      input: {
+        siteId: siteId!,
+        dates: deletableDates,
+      },
+      source: "ui",
     }).then(() => {
       loadSiteHistoryData(siteId!).then((data) => {
         siteHistoryData.value = data;

@@ -1,13 +1,19 @@
 import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } from "@/shared/mcpBridge.ts";
 import type { IMetadataPiniaStorageSchema, IDownloaderMetadata } from "@/shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
-import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
+import type { TorrentClientMetaData } from "@ptd/downloader";
+import { validateDownloaderConfiguration } from "@/shared/configurationValidation.ts";
+import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 
 type JsonObject = Record<string, unknown>;
 
 interface Options {
   confirmationStore: McpConfirmationStore;
+  getDownloaderMetadata?: (type: string) => Promise<TorrentClientMetaData>;
+  listDownloaderTypes?: () => Promise<string[]>;
 }
 
 const idSchema = { type: "string", minLength: 1, maxLength: 160 };
@@ -24,6 +30,10 @@ const patchSchema = {
     name: { type: "string", minLength: 1, maxLength: 160 },
     sortIndex: { type: "number", minimum: -10_000, maximum: 10_000 },
     autoFlushStatus: { type: "number", minimum: 0, maximum: 86_400 },
+    timeout: { type: "integer", minimum: 0, maximum: 600_000 },
+    enabled: { type: "boolean" },
+    suggestTags: { type: "array", items: { type: "string", maxLength: 120 }, maxItems: 500 },
+    advanceAddTorrentOptions: { type: "object", description: "Fields must match the downloader's dynamic form schema" },
     feature: {
       type: "object",
       properties: { CustomPath: { type: "boolean" }, DefaultAutoStart: { type: "boolean" } },
@@ -83,10 +93,32 @@ function safeDownloaderSummary(config: IDownloaderMetadata, defaultId?: string) 
   };
 }
 
-function patchDownloader(config: IDownloaderMetadata, rawPatch: unknown): { patch: JsonObject; next: IDownloaderMetadata } {
+function patchDownloader(config: IDownloaderMetadata, rawPatch: unknown, definition: TorrentClientMetaData): { patch: JsonObject; next: IDownloaderMetadata } {
   const value = record(rawPatch);
+  for (const key of Object.keys(value)) if (!Object.hasOwn(patchSchema.properties, key)) throw new Error("Unsupported downloader field");
   const patch: JsonObject = {};
   const next = structuredClone(config);
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== "boolean") throw new Error("enabled must be boolean");
+    next.enabled = value.enabled; patch.enabled = value.enabled;
+  }
+  if (value.timeout !== undefined) {
+    if (!Number.isInteger(value.timeout) || Number(value.timeout) < 0 || Number(value.timeout) > 600_000) throw new Error("timeout is invalid");
+    next.timeout = Number(value.timeout); patch.timeout = next.timeout;
+  }
+  if (value.suggestTags !== undefined) {
+    if (!Array.isArray(value.suggestTags) || value.suggestTags.length > 500 || value.suggestTags.some((tag) => typeof tag !== "string" || tag.length > 120 || redactMcpText(tag, 120) !== tag)) throw new Error("suggestTags is invalid");
+    next.suggestTags = [...new Set(value.suggestTags as string[])]; patch.suggestTags = next.suggestTags;
+  }
+  if (value.advanceAddTorrentOptions !== undefined) {
+    const dynamic = record(value.advanceAddTorrentOptions);
+    for (const [key, setting] of Object.entries(dynamic)) {
+      const field = definition.advanceAddTorrentOptions?.find((item) => item.key === key);
+      if (!field || typeof setting !== field.type || (typeof setting === "string" && (setting.length > 1_024 || redactMcpText(setting, 1_024) !== setting))) throw new Error("Invalid advanced downloader setting; use a localRef for private values");
+    }
+    next.advanceAddTorrentOptions = { ...next.advanceAddTorrentOptions, ...dynamic };
+    patch.advanceAddTorrentOptions = dynamic;
+  }
   if (typeof value.name === "string") {
     const name = value.name.trim().slice(0, 160);
     if (!name) throw new Error("name must not be empty");
@@ -102,6 +134,7 @@ function patchDownloader(config: IDownloaderMetadata, rawPatch: unknown): { patc
   }
   if (value.feature !== undefined) {
     const feature = record(value.feature);
+    if (Object.keys(feature).some((key) => !["CustomPath", "DefaultAutoStart"].includes(key))) throw new Error("Unknown downloader feature");
     const nextFeature = { ...(next.feature ?? {}) } as Record<string, boolean>;
     const safeFeature: JsonObject = {};
     for (const key of ["CustomPath", "DefaultAutoStart"] as const) {
@@ -129,11 +162,16 @@ function profileCount(metadata: IMetadataPiniaStorageSchema, downloaderId: strin
 }
 
 export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, options: Options): IMcpBusinessRegistry {
+  const loadMetadata = options.getDownloaderMetadata ?? (async (type: string) => {
+    try { return await (await import("@ptd/downloader")).getDownloaderMetaData(type); }
+    catch { return { feature: { CustomPath: { allowed: true }, DefaultAutoStart: { allowed: true } } } as TorrentClientMetaData; }
+  });
+  const listTypes = options.listDownloaderTypes ?? (async () => { try { return (await import("@ptd/downloader")).entityList; } catch { return []; } });
   const definitions: Array<{ id: TMcpCapabilityName; kind: "query" | "action"; description: string; inputSchema: Record<string, unknown>; confirmation: "none" | "required" }> = [
     { id: "ptpp.downloader_configs.list", kind: "query", description: "读取下载服务器安全摘要；地址、用户名、密码和本地路径只返回是否配置或数量。", inputSchema: listSchema, confirmation: "none" },
-    { id: "ptpp.downloader_configs.form", kind: "query", description: "读取下载服务器表单字段和非敏感当前值；敏感字段只返回配置状态。", inputSchema: objectSchema({ downloaderId: idSchema }), confirmation: "none" },
+    { id: "ptpp.downloader_configs.form", kind: "query", description: "读取下载器类型及动态表单；敏感字段通过 PTPP 页面暂存 localRef 修改，不回显原值。", inputSchema: objectSchema({ downloaderId: idSchema, type: idSchema }), confirmation: "none" },
     { id: "ptpp.downloader_configs.test", kind: "query", description: "测试指定下载服务器连接并返回脱敏状态。", inputSchema: objectSchema({ downloaderId: idSchema }, ["downloaderId"]), confirmation: "none" },
-    { id: "ptpp.downloader_configs.save", kind: "action", description: "保存指定下载服务器的非敏感字段；地址、用户名、密码和高级路径仍需在 PTPP 页面中编辑。", inputSchema: objectSchema({ downloaderId: idSchema, patch: patchSchema }, ["downloaderId", "patch"]), confirmation: "required" },
+    { id: "ptpp.downloader_configs.save", kind: "action", description: "保存动态下载器字段，或使用页面已校验暂存的 localRef 创建/修改完整下载器；必须确认。", inputSchema: objectSchema({ downloaderId: idSchema, patch: patchSchema, localRef: idSchema }, ["downloaderId"]), confirmation: "required" },
     { id: "ptpp.downloader_configs.enabled", kind: "action", description: "启用或停用指定下载服务器；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema, enabled: { type: "boolean" } }, ["downloaderId", "enabled"]), confirmation: "required" },
     { id: "ptpp.downloader_configs.delete", kind: "action", description: "删除下载服务器并清理默认下载器和站点下载绑定；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema }, ["downloaderId"]), confirmation: "required" },
     { id: "ptpp.download_defaults.save", kind: "action", description: "设置默认下载服务器；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema }, ["downloaderId"]), confirmation: "required" },
@@ -142,12 +180,19 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
   const read = async () => structuredClone(await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const save = async (metadata: IMetadataPiniaStorageSchema) => { await sendMessage("setExtStorage", { key: "metadata", value: metadata }); };
-  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>) => {
+  const revisions = new Map<string, string>();
+  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) => {
     const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
     const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
     if (!approved) {
       const pending = options.confirmationStore.create(capability, input, summary, diff);
+      if (revision) revisions.set(pending.confirmationId, await revision());
       return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
+    }
+    if (revision) {
+      const expected = revisions.get(approved.confirmationId);
+      revisions.delete(approved.confirmationId);
+      if (expected !== await revision()) return { status: "conflict", capability, error: "下载器在确认期间发生变化，请重新确认" };
     }
     try {
       const result = await run();
@@ -162,9 +207,15 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
   });
   handlers.set("ptpp.downloader_configs.form", async (input) => {
     const metadata = await read(); const value = record(input); const downloaderId = typeof value.downloaderId === "string" ? value.downloaderId.trim() : ""; const config = downloaderId ? downloaderMap(metadata)[downloaderId] : undefined;
+    if (downloaderId && !config) return { status: "not_found", downloaderId };
+    const type = config?.type ?? (typeof value.type === "string" ? value.type : undefined);
+    const definition = type ? await loadMetadata(type) : undefined;
     return {
       mode: config ? "edit" : "create",
       downloaderId: config?.id,
+      types: await listTypes(),
+      localReferenceKind: "downloader-config",
+      createSupported: true,
       fields: [
         { path: "type", writable: !config, sensitive: false, schema: { type: "string", minLength: 1, maxLength: 80 } },
         { path: "name", writable: true, sensitive: false, schema: { type: "string", minLength: 1, maxLength: 160 } },
@@ -174,9 +225,13 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
         { path: "enabled", writable: true, sensitive: false, schema: { type: "boolean" } },
         { path: "sortIndex", writable: true, sensitive: false, schema: { type: "number", minimum: -10_000, maximum: 10_000 } },
         { path: "autoFlushStatus", writable: true, sensitive: false, schema: { type: "number", minimum: 0, maximum: 86_400 } },
+        { path: "timeout", writable: true, sensitive: false, schema: patchSchema.properties.timeout },
+        { path: "suggestTags", writable: true, sensitive: false, schema: patchSchema.properties.suggestTags },
+        { path: "suggestFolders", writable: false, sensitive: true, writeHint: "使用页面暂存的 localRef", schema: { type: "array" } },
         { path: "feature.CustomPath", writable: true, sensitive: false, schema: { type: "boolean" } },
         { path: "feature.DefaultAutoStart", writable: true, sensitive: false, schema: { type: "boolean" } },
         { path: "excludedSites", writable: true, sensitive: false, schema: { type: "array", maxItems: 500 } },
+        ...(definition?.advanceAddTorrentOptions ?? []).map((field) => ({ path: `advanceAddTorrentOptions.${field.key}`, label: field.name, writable: true, required: field.required === true, schema: { type: field.type }, current: config?.advanceAddTorrentOptions?.[field.key] === undefined ? field.defaultValue : typeof config.advanceAddTorrentOptions[field.key] === "string" ? redactMcpText(config.advanceAddTorrentOptions[field.key], 240) : config.advanceAddTorrentOptions[field.key] })),
       ],
       current: config ? safeDownloaderSummary(config, metadata.defaultDownloader?.id) : undefined,
       credentialsExcluded: true,
@@ -186,7 +241,24 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
     const metadata = await read(); const downloaderId = requiredId(input); if (!downloaderMap(metadata)[downloaderId]) return { status: "not_found", downloaderId }; const result = await sendMessage("getDownloaderStatus", downloaderId); const item = record(result); return { downloaderId, status: item.success === true ? "ok" : "error", action: typeof item.action === "string" ? item.action : "status", error: typeof item.error === "string" ? redactMcpText(item.error, 240) : undefined };
   });
   handlers.set("ptpp.downloader_configs.save", async (raw, request) => {
-    const value = record(raw); const downloaderId = requiredId(value); const metadata = await read(); const current = downloaderMap(metadata)[downloaderId]; if (!current) return { status: "not_found", downloaderId }; const { patch, next } = patchDownloader(current, value.patch); const input = { downloaderId, patch }; return guarded("ptpp.downloader_configs.save", input, request, "保存下载服务器非敏感设置", Object.entries(patch).map(([path, after]) => ({ path, before: "当前值", after })), async () => { const nextMetadata = structuredClone(metadata); nextMetadata.downloaders[downloaderId] = next; await save(nextMetadata); return { downloaderId, changed: Object.keys(patch) }; });
+    const value = record(raw);
+    const downloaderId = requiredId(value);
+    const metadata = await read();
+    const current = downloaderMap(metadata)[downloaderId];
+    const localRef = typeof value.localRef === "string" ? value.localRef : undefined;
+    if (!current && !localRef) return { status: "not_found", downloaderId };
+    const staged = localRef ? mcpLocalReferences.get<IDownloaderMetadata>(localRef, "downloader-config", downloaderId) : undefined;
+    const base = staged ?? current;
+    if (!base || base.id !== downloaderId || (current && current.type !== base.type)) throw new Error("Local reference does not match downloader");
+    const definition = await loadMetadata(base.type);
+    const change = value.patch === undefined ? { patch: {}, next: base } : patchDownloader(base, value.patch, definition);
+    const next = validateDownloaderConfiguration(change.next, definition);
+    const input = { downloaderId, ...(localRef ? { localRef } : {}), ...(value.patch !== undefined ? { patch: change.patch } : {}) };
+    return guarded("ptpp.downloader_configs.save", input, request, current ? "保存下载服务器设置" : "创建下载服务器", [{ path: "downloader", before: current ? "已配置" : undefined, after: { name: redactMcpText(next.name, 160), type: next.type, fields: Object.keys(change.patch), privateDraft: Boolean(localRef) } }], async () => {
+      const result = await executeConfigurationCommand("downloader_configs.save", { config: next }, sendMessage, { getDownloaderMetadata: loadMetadata });
+      if (localRef) mcpLocalReferences.remove(localRef);
+      return result;
+    }, async () => confirmationFingerprint((await read()).downloaders?.[downloaderId] ?? null));
   });
   handlers.set("ptpp.downloader_configs.enabled", async (raw, request) => {
     const value = record(raw); const downloaderId = requiredId(value); if (typeof value.enabled !== "boolean") throw new Error("enabled is required"); const enabled = value.enabled as boolean; const metadata = await read(); const current = downloaderMap(metadata)[downloaderId]; if (!current) return { status: "not_found", downloaderId }; const input = { downloaderId, enabled }; return guarded("ptpp.downloader_configs.enabled", input, request, enabled ? "启用下载服务器" : "停用下载服务器", [{ path: "enabled", before: current.enabled === true, after: enabled }], async () => { const nextMetadata = structuredClone(metadata); nextMetadata.downloaders[downloaderId] = { ...current, enabled }; await save(nextMetadata); return { downloaderId, enabled }; });

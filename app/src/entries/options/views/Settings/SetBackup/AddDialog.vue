@@ -5,7 +5,7 @@ import { computedAsync } from "@vueuse/core";
 import { nanoid } from "nanoid";
 
 import { BackupFields, IBackupServerMetadata } from "@/shared/types.ts";
-import { useMetadataStore } from "@/options/stores/metadata.ts";
+import { sendMessage } from "@/messages.ts";
 import {
   entityList,
   getBackupServerDefaultConfig,
@@ -22,8 +22,6 @@ import Editor from "./Editor.vue";
 const showDialog = defineModel<boolean>();
 
 const { t } = useI18n();
-const metadataStore = useMetadataStore();
-
 const currentStep = ref<0 | 1>(0);
 const selectedBackupServerType = ref<IBackupServerMetadata["type"] | null>(null);
 const storedBackupServerConfig = ref<IBackupServerMetadata>({} as IBackupServerMetadata);
@@ -56,7 +54,11 @@ async function saveStoredBackupServerConfig() {
   storedBackupServerConfig.value.retentionPolicy = normalizeBackupRetentionPolicy(
     storedBackupServerConfig.value.retentionPolicy,
   );
-  await metadataStore.addBackupServer(storedBackupServerConfig.value as IBackupServerMetadata);
+  await sendMessage("executePtpCommand", {
+    command: "backup_servers.save",
+    input: { backupServerId: storedBackupServerConfig.value.id, server: storedBackupServerConfig.value },
+    source: "ui",
+  });
   showDialog.value = false;
 }
 

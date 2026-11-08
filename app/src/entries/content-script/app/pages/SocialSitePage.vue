@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { inject, shallowRef, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { ISocialSitePageInformation, socialPageParserMatchesMap } from "@ptd/social";
+import { ISocialSitePageInformation } from "@ptd/social";
+import { parseContentPage } from "../mcpContent.ts";
 
 import { useConfigStore } from "@/options/stores/config.ts";
 import { doKeywordSearch, type IPtdData } from "../utils.ts";
@@ -24,11 +25,9 @@ function buildSearchKeywordById(parseResult: ISocialSitePageInformation) {
 async function handleSearch() {
   // 解析页面
   try {
-    const parserMatches = socialPageParserMatchesMap[ptdData.socialSite!];
-    for (const [pattern, parser] of parserMatches) {
-      if (new RegExp(pattern, "i").test(window.location.href)) {
-        const parseResult = await parser(document.cloneNode(true) as Document);
-        if (parseResult) {
+    const { movies } = await parseContentPage();
+    const parseResult = movies.length > 1 ? movies : movies[0];
+    if (parseResult) {
           const shouldShowChosenDialog =
             Array.isArray(parseResult) || (configStore.contentScript?.socialSiteSearchBy ?? "chosen") === "chosen";
           if (shouldShowChosenDialog) {
@@ -53,10 +52,8 @@ async function handleSearch() {
             // 其他情况默认按 主标题 搜索
             return doKeywordSearch(parseResult.titles[0] ?? "");
           }
-        } else {
-          runtimeStore.showSnakebar(t("contentScript.parseResultEmpty"), { color: "error" });
-        }
-      }
+    } else {
+      runtimeStore.showSnakebar(t("contentScript.parseResultEmpty"), { color: "error" });
     }
   } catch (e) {
     console.error("页面解析失败", e);

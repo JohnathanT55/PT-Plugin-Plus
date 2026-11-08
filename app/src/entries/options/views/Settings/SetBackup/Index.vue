@@ -59,8 +59,12 @@ async function doBackup(backupServerId: TBackupServerKey | symbol) {
 
   if (typeof backupServerId == "string") {
     try {
-      const backupStatus = await sendMessage("runBackup", { backupServerId, trigger: "manual" });
-      if (backupStatus) {
+      const backupResult = await sendMessage("executePtpCommand", {
+        command: "backups.run",
+        input: { backupServerId },
+        source: "ui",
+      }) as { status?: string };
+      if (backupResult?.status === "queued") {
         runtimeStore.showSnakebar(t("SetBackup.snackbar.success"), { color: "success" });
       } else {
         runtimeStore.showSnakebar(t("SetBackup.snackbar.failure"), { color: "error" });
@@ -96,7 +100,13 @@ function deleteBackupServer(ids: TBackupServerKey[]) {
 }
 
 async function confirmDeleteBackupServer(id: TBackupServerKey) {
-  return await metadataStore.removeBackupServer(id);
+  const result = await sendMessage("executePtpCommand", {
+    command: "backup_servers.delete",
+    input: { backupServerId: id },
+    source: "ui",
+  }) as { status?: string };
+  if (result?.status !== "executed") throw new Error("backup server deletion failed");
+  return;
 }
 </script>
 
@@ -217,7 +227,7 @@ async function confirmDeleteBackupServer(id: TBackupServerKey) {
           class="table-switch-btn"
           color="success"
           hide-details
-          @update:model-value="(v) => metadataStore.simplePatch('backupServers', item.id, 'enabled', v as boolean)"
+          @update:model-value="(v) => sendMessage('executePtpCommand', { command: 'backup_servers.save', input: { backupServerId: item.id, patch: { enabled: v } }, source: 'ui' })"
         />
       </template>
       <template #item.action="{ item }">
@@ -250,7 +260,7 @@ async function confirmDeleteBackupServer(id: TBackupServerKey) {
             color="error"
             icon="mdi-delete"
             size="small"
-            @click="deleteBackupServer([item.id])"
+            @click="() => { void deleteBackupServer([item.id]); }"
           />
         </v-btn-group>
       </template>

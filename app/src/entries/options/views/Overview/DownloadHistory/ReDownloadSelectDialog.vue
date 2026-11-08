@@ -4,12 +4,20 @@ import { useI18n } from "vue-i18n";
 import type { CAddTorrentOptions } from "@ptd/downloader";
 
 import { useResetableRef } from "@/options/directives/useResetableRef.ts";
-import type { ITorrentDownloadMetadata } from "@/shared/types.ts";
-import { dispatchDownloadOptions } from "@/options/components/SentToDownloaderDialog/utils.ts";
+import type { IDownloadTorrentOption, ITorrentDownloadMetadata } from "@/shared/types.ts";
+import { sendMessage } from "@/messages.ts";
+import { useRuntimeStore } from "@/options/stores/runtime.ts";
+import { useConfigStore } from "@/options/stores/config.ts";
+import type { DownloadMenuTarget } from "@/shared/downloadTarget.ts";
+import type { SendTorrentSummary } from "@/options/components/SentToDownloaderDialog/utils.ts";
+import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
+import { formatSize } from "@/options/utils.ts";
 
 import DownloadTargetMenu from "@/options/components/DownloadTargetMenu.vue";
 
 const { t } = useI18n();
+const runtimeStore = useRuntimeStore();
+const configStore = useConfigStore();
 
 const showDialog = defineModel<boolean>();
 const emit = defineEmits<{
@@ -47,20 +55,85 @@ function submitDownloadFinish(reDownloadType: TReDownloadType) {
   showDialog.value = false;
 }
 
-function reDownload(reDownloadType: TReDownloadType) {
-  isReDownloading.value[reDownloadType] = true;
-  // 对 old 和 local 直接调用下载方法；downloader 使用下方 PTPP 锚定菜单。
-  dispatchDownloadOptions(
+function commandResultSummary(result: unknown, totalCount: number): SendTorrentSummary {
+  const value = result && typeof result === "object" ? result as Record<string, unknown> : {};
+  const status = typeof value.status === "string" ? value.status : "failed";
+  if (status === "queued") {
+    const pendingCount = typeof value.pendingCount === "number" ? value.pendingCount : totalCount;
+    return { totalCount, successCount: 0, pendingCount, failedCount: 0 };
+  }
+  const successCount = typeof value.successCount === "number" ? value.successCount : status === "executed" ? totalCount : 0;
+  const pendingCount = typeof value.pendingCount === "number" ? value.pendingCount : 0;
+  const failedCount = typeof value.failedCount === "number" ? value.failedCount : Math.max(0, totalCount - successCount - pendingCount);
+  return { totalCount, successCount, pendingCount, failedCount };
+}
+
+async function executeRetryCommand(items: IDownloadTorrentOption[]): Promise<SendTorrentSummary> {
+  if (
+    shouldConfirmBatchSize(
+      items.map((item) => item.torrent),
+      configStore.download.needConfirmWhenExceedSize,
+      configStore.download.exceedSize,
+      configStore.download.exceedSizeUnit,
+    )
+  ) {
+    const totalSize = formatSize(batchTorrentSizeBytes(items.map((item) => item.torrent)));
+    if (!window.confirm(`所选种子总体积约为 ${totalSize}，已超过 ${configStore.download.exceedSize} ${configStore.download.exceedSizeUnit}。是否继续推送？`)) {
+      runtimeStore.showSnakebar("已取消批量推送", { color: "info" });
+      return { totalCount: 0, successCount: 0, pendingCount: 0, failedCount: 0 };
+    }
+  }
+  const result = await sendMessage("executePtpCommand", {
+    command: "download_history.retry",
+    input: { items },
+    source: "ui",
+  });
+  const summary = commandResultSummary(result, items.length);
+  runtimeStore.showSnakebar(
+    summary.pendingCount > 0
+      ? `已创建包含 ${summary.pendingCount} 项的后台下载任务`
+      : summary.failedCount > 0
+        ? `重新下载完成：成功 ${summary.successCount}，失败 ${summary.failedCount}`
+        : `已重新下载 ${summary.successCount} 项`,
+    { color: summary.failedCount > 0 ? "warning" : "success" },
+  );
+  return summary;
+}
+
+function buildRetryItems(reDownloadType: TReDownloadType): IDownloadTorrentOption[] {
+  return torrentItems.map((history) => ({
+    torrent: history.torrent,
+    downloaderId: reDownloadType === "local" ? "local" : history.downloaderId,
+    ...(reDownloadType !== "local" && history.downloaderId !== "local"
+      ? { addTorrentOptions: (history.addTorrentOptions ?? {}) as CAddTorrentOptions }
+      : {}),
+  }));
+}
+
+async function reDownloadToTarget(target: DownloadMenuTarget): Promise<SendTorrentSummary> {
+  return await executeRetryCommand(
     torrentItems.map((history) => ({
       torrent: history.torrent,
-      downloaderId: reDownloadType === "local" ? "local" : history.downloaderId,
-      ...(reDownloadType !== "local" && history.downloaderId !== "local"
-        ? { addTorrentOptions: (history.addTorrentOptions ?? {}) as CAddTorrentOptions }
-        : {}),
+      downloaderId: target.downloaderId,
+      addTorrentOptions: {
+        localDownload: true,
+        addAtPaused: !target.autoStart,
+        savePath: target.savePath,
+        label: target.label,
+        uploadSpeedLimit: 0,
+        advanceAddTorrentOptions: target.downloader.advanceAddTorrentOptions ?? {},
+      },
     })),
-  ).finally(() => {
+  );
+}
+
+async function reDownload(reDownloadType: TReDownloadType) {
+  isReDownloading.value[reDownloadType] = true;
+  try {
+    await executeRetryCommand(buildRetryItems(reDownloadType));
+  } finally {
     submitDownloadFinish(reDownloadType);
-  });
+  }
 }
 
 function dialogEnter() {
@@ -98,6 +171,7 @@ function dialogEnter() {
               class="w-100"
               :title="value.title"
               :torrent-items="downloadTorrents"
+              :on-target-selected="reDownloadToTarget"
               @done="() => submitDownloadFinish('downloader')"
             >
               <template #activator="{ disabled, loading, openMenu, status }">

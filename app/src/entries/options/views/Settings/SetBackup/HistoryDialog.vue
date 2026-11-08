@@ -98,8 +98,12 @@ async function deleteBackupHistory(paths: string[]) {
 
 async function confirmDeleteBackupHistory(toDeleteId: string) {
   const toDeleteName = backupHistory.value.find((item) => item.path === toDeleteId)?.filename ?? toDeleteId;
-  const deleteStatus = await sendMessage("deleteBackupHistory", { path: toDeleteId, backupServerId });
-  if (!deleteStatus) {
+  const deleteResult = await sendMessage("executePtpCommand", {
+    command: "backups.delete",
+    input: { path: toDeleteId, backupServerId },
+    source: "ui",
+  }) as { status?: string };
+  if (deleteResult?.status !== "executed") {
     runtimeStore.showSnakebar(t("SetBackup.HistoryDialog.deleteFailure", { name: toDeleteName }), { color: "error" });
   } else {
     runtimeStore.showSnakebar(t("SetBackup.HistoryDialog.deleteSuccess", { name: toDeleteName }), { color: "success" });

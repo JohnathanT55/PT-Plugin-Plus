@@ -28,6 +28,9 @@ const sendMessage = async (type: string, data?: any): Promise<any> => {
   ] };
   if (type === "getDownloadHistory") return history;
   if (type === "queueDownloadBatch") return { batchId: "batch-1", totalCount: data.items.length };
+  if (type === "executePtpCommand" && data?.command === "download_history.retry") {
+    return { status: "queued", batchId: "batch-retry", totalCount: data.input.items.length, pendingCount: data.input.items.length };
+  }
   throw new Error(`Unexpected message ${type}`);
 };
 const readSite = async (id: string): Promise<any> => ({ id, name: id, searchEntry: { native: { enabled: true } } });
@@ -80,7 +83,8 @@ assert.equal(retryProposal.status, "confirmation_required");
 const retryToken = confirmations.approve(retryProposal.confirmationId)!;
 const retried: any = await retry(retryInput, { requestId: "4", capability: "ptpp.download_history.retry", input: retryInput, confirmationToken: retryToken });
 assert.equal(retried.status, "queued");
-assert.equal(calls.filter((call) => call.type === "queueDownloadBatch").length, 2);
+assert.equal(calls.filter((call) => call.type === "queueDownloadBatch").length, 1);
+assert.equal(calls.filter((call) => call.type === "executePtpCommand" && call.data?.command === "download_history.retry").length, 1);
 const missingRetry: any = await retry({ downloadIds: ["missing"] }, { requestId: "7", capability: "ptpp.download_history.retry", input: { downloadIds: ["missing"] } });
 assert.equal(missingRetry.status, "partial");
 

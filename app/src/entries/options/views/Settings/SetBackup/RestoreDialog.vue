@@ -9,6 +9,7 @@ import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { sendMessage } from "@/messages.ts";
 import { BackupFields, type TBackupFields, type IRestoreOptions } from "@/shared/types.ts";
 import { parsePtppBackup, type IParsedPtppBackup } from "@/shared/ptppBackup.ts";
+import type { IMcpLocalReference } from "@/shared/mcpLocalReferences.ts";
 
 const showDialog = defineModel<boolean>();
 const { t } = useI18n();
@@ -26,6 +27,12 @@ const isDecryptKeyValid = ref<boolean>(true);
 
 const restoreData = shallowRef<IBackupData>();
 const legacyBackup = shallowRef<IParsedPtppBackup>();
+/**
+ * A local restore file stays in the options page for the normal UI flow, and
+ * is also staged behind an opaque, short-lived reference for MCP.  The backup
+ * body never leaves the extension and the descriptor contains no file data.
+ */
+const localRestoreReference = shallowRef<IMcpLocalReference>();
 const restoreOptions = ref<IRestoreOptions>({
   fields: [],
   expandCookieMinutes: 0,
@@ -65,13 +72,32 @@ const hasLoadedBackup = computed(() => Boolean(restoreData.value || legacyBackup
  */
 
 const backupFile = shallowRef<File>();
+async function clearLocalRestoreReference() {
+  if (!localRestoreReference.value) return;
+  await sendMessage("releaseMcpLocalReference", localRestoreReference.value.ref).catch(() => undefined);
+  localRestoreReference.value = undefined;
+}
+
+async function stageLocalRestoreReference(kind: "backup" | "legacy-backup", value: unknown) {
+  await clearLocalRestoreReference();
+  try {
+    localRestoreReference.value = await sendMessage("stageMcpLocalReference", { kind, value });
+  } catch (error) {
+    // Staging is an MCP convenience; it must not prevent the regular restore
+    // dialog from continuing when the bridge is temporarily unavailable.
+    console.warn("Unable to stage local backup for MCP", error);
+  }
+}
+
 async function loadLocalBackupFile() {
   if (!backupFile.value) return;
   restoreData.value = undefined;
   legacyBackup.value = undefined;
+  await clearLocalRestoreReference();
   try {
     restoreData.value = await jsZipBlobToBackupData(backupFile.value, decryptKey.value);
     isDecryptKeyValid.value = true;
+    await stageLocalRestoreReference("backup", restoreData.value);
     buildBackupOptions();
     return;
   } catch {
@@ -81,6 +107,7 @@ async function loadLocalBackupFile() {
   try {
     legacyBackup.value = await parsePtppBackup(backupFile.value, decryptKey.value);
     isDecryptKeyValid.value = true;
+    await stageLocalRestoreReference("legacy-backup", legacyBackup.value);
     buildLegacyBackupOptions(legacyBackup.value);
   } catch (err) {
     console.error(err);
@@ -208,7 +235,11 @@ function doRestore() {
     return;
   }
 
-  sendMessage("restoreBackupData", { restoreData: restoreData.value!, restoreOptions: restoreOptions.value })
+  sendMessage("executePtpCommand", {
+    command: "backups.restore",
+    input: { restoreData: restoreData.value!, restoreOptions: restoreOptions.value },
+    source: "ui",
+  })
     .then(() => {
       runtimeStore.showSnakebar(t("SetBackup.RestoreDialog.success"), { color: "success" });
       showDialog.value = false;
@@ -259,6 +290,7 @@ function resetDialog() {
 
   restoreData.value = undefined;
   legacyBackup.value = undefined;
+  void clearLocalRestoreReference();
   if (restoreMetadata.type === "file") {
     backupFile.value = undefined;
   } else if (restoreMetadata.type == "remote") {

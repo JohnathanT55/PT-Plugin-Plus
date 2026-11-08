@@ -57,17 +57,21 @@ async function executeCleanup() {
   isExecuting.value = true;
   error.value = "";
   try {
-    const result = await sendMessage("executeBackupCleanup", {
-      backupServerId,
-      previewToken: preview.value.token,
-      paths: selected.value,
-      includeLegacyOnce: includeLegacyOnce.value,
-    });
+    const result = await sendMessage("executePtpCommand", {
+      command: "backups.cleanup",
+      input: {
+        backupServerId,
+        previewToken: preview.value.token,
+        paths: selected.value,
+        includeLegacyOnce: includeLegacyOnce.value,
+      },
+      source: "ui",
+    }) as { status?: string; deletedCount?: number; failedCount?: number; skippedCount?: number };
     runtimeStore.showSnakebar(
       t("SetBackup.HistoryDialog.cleanup.result", {
-        deleted: result.deletedCount,
-        failed: result.failedCount,
-        skipped: result.skippedCount,
+        deleted: result.deletedCount ?? 0,
+        failed: result.failedCount ?? 0,
+        skipped: result.skippedCount ?? 0,
       }),
       { color: result.failedCount ? "warning" : "success" },
     );

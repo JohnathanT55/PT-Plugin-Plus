@@ -162,10 +162,14 @@ async function addSelectedToCollection(groupId?: string) {
 
   try {
     if (collectionTorrentItems.value.length === 1 && collectionTorrentItems.value[0]?.url && !groupId) {
-      const result = await sendMessage("togglePtppCollection", {
-        torrent: collectionTorrentItems.value[0],
-        detailUrl: collectionTorrentItems.value[0].url,
-      });
+      const result = await sendMessage("executePtpCommand", {
+        command: "collections.toggle",
+        input: {
+          torrent: collectionTorrentItems.value[0],
+          detailUrl: collectionTorrentItems.value[0].url,
+        },
+        source: "ui",
+      }) as { collected: boolean };
       singleFavoriteState.value = result.collected;
       notifyCollectionChanged();
       runtimeStore.showSnakebar(
@@ -182,7 +186,11 @@ async function addSelectedToCollection(groupId?: string) {
       const existing = await sendMessage("getPtppCollectionItem", torrent.url);
       if (existing) continue;
 
-      const result = await sendMessage("togglePtppCollection", { torrent, detailUrl: torrent.url, groupId });
+      const result = await sendMessage("executePtpCommand", {
+        command: "collections.toggle",
+        input: { torrent, detailUrl: torrent.url, groupId },
+        source: "ui",
+      }) as { collected: boolean };
       if (result.collected) addedCount += 1;
     }
 

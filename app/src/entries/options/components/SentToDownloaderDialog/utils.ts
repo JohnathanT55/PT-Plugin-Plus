@@ -7,7 +7,7 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { sendMessage } from "@/messages.ts";
 import { preflightBatch } from "@/shared/batchPreflight.ts";
-import { batchTorrentSizeBytes, executeSerialBatch, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
+import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
 
 export interface TorrentDownloadAssignment {
   torrent: ITorrent;
@@ -50,38 +50,33 @@ export async function dispatchDownloadOptions(items: IDownloadTorrentOption[]): 
   }
 
   if (configStore.download.enableBackgroundDownload) {
-    await sendMessage("queueDownloadBatch", {
-      items,
-      intervalSeconds: configStore.download.batchDownloadInterval,
+    await sendMessage("executePtpCommand", {
+      command: "downloads.submit",
+      input: { items, intervalSeconds: configStore.download.batchDownloadInterval },
+      source: "ui",
     });
     runtimeStore.showSnakebar(`已创建包含 ${items.length} 项的后台下载任务`, { color: "success" });
     return { totalCount: items.length, successCount: 0, pendingCount: items.length, failedCount: 0 };
   }
 
-  const status = await executeSerialBatch(
-    items,
-    async (item) => {
-      try {
-        return await sendMessage("downloadTorrent", item);
-      } catch (error) {
-        runtimeStore.showSnakebar(`[${item.torrent.title}] 下载失败！错误信息： ${error}`, { color: "error" });
-        return undefined;
-      }
-    },
-    Math.max(0, Number(configStore.download.batchDownloadInterval ?? 0)) * 1000,
-  );
-
-  const failedCount = status.filter((item) => !item || item.downloadStatus === "failed").length;
-  const pendingCount = status.filter((item) => item?.downloadStatus === "pending").length;
+  const result = await sendMessage("executePtpCommand", {
+    command: "downloads.submit",
+    input: { items, intervalSeconds: configStore.download.batchDownloadInterval },
+    source: "ui",
+  }) as { totalCount?: number; successCount?: number; pendingCount?: number; failedCount?: number };
+  const totalCount = Number(result?.totalCount ?? items.length);
+  const failedCount = Number(result?.failedCount ?? 0);
+  const pendingCount = Number(result?.pendingCount ?? 0);
+  const successCount = Number(result?.successCount ?? Math.max(0, totalCount - failedCount));
   runtimeStore.showSnakebar(
-    `成功发送 ${status.length - failedCount} 个任务到下载器` +
+    `成功发送 ${successCount} 个任务到下载器` +
       (pendingCount > 0 ? `（${pendingCount}在下载队列中）` : "") +
       (failedCount > 0 ? `，有 ${failedCount} 个任务发送失败` : ""),
     { color: failedCount > 0 ? "warning" : "success" },
   );
   return {
-    totalCount: status.length,
-    successCount: status.length - failedCount,
+    totalCount,
+    successCount,
     pendingCount,
     failedCount,
   };

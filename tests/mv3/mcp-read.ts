@@ -19,6 +19,11 @@ const sendMessage = async (type: string, data?: unknown): Promise<any> => {
     { id: "task2", title: "Other Film", size: 900, time: 40, downloadOptions: { downloaderId: "tr", savePath: "C:\\private" }, items: [{ site: "other", title: "Other Film", size: 900, url: "magnet:?xt=private2" }] },
   ];
   if (type === "getClientTorrents") return { success: true, action: "list", downloaderId: data, data: [{ id: "hash1", name: "K-On", hash: "abc", status: "seeding", progress: 1, size: 100, savePath: "C:\\private" }] };
+  if (type === "getDownloadBatchStatus") return data === "batch-1" ? {
+    id: "batch-1", createdAt: 100, intervalSeconds: 2, currentIndex: 1, totalCount: 2,
+    successCount: 1, failedCount: 0, status: "pending", results: [{ index: 0, downloadId: 42, downloadStatus: "completed", errorMessage: "request failed at https://private.example/api" }],
+  } : undefined;
+  if (type === "listDownloadBatchStatus") return { items: [{ id: "batch-1" }], total: 1, offset: 0, limit: 25 };
   if (type === "getExtStorage") return { snap1: { searchResult: [{ site: "audiences", title: "K-On", link: "https://private.example/detail/1", size: 100, seeders: 2 }] } };
   if (type === "getSearchResultSnapshotData") return { searchResult: [{ site: "audiences", title: "K-On", link: "https://private.example/detail/1", size: 100, seeders: 2 }] };
   throw new Error(`unexpected ${type}`);
@@ -30,9 +35,17 @@ assert.deepEqual(registry.descriptors.map((item) => item.id), [
   "ptpp.download_history.list",
   "ptpp.reseed.list",
   "ptpp.downloaders.torrents",
+  "ptpp.downloads.status",
   "ptpp.snapshots.list",
   "ptpp.snapshots.get",
 ]);
+
+const batchStatus: any = await registry.handlers.get("ptpp.downloads.status")!({ batchId: "batch-1" });
+assert.equal(batchStatus.status.id, "batch-1");
+assert.equal(batchStatus.status.results[0].downloadStatus, "completed");
+assert(!JSON.stringify(batchStatus).includes("private.example"), "batch status must not expose URLs");
+const batchList: any = await registry.handlers.get("ptpp.downloads.status")!({ limit: 10 });
+assert.equal(batchList.total, 1);
 
 const collection = await registry.handlers.get("ptpp.collections.list")!({ offset: 0, limit: 1 });
 assert.equal(collection.items[0].title, "K-On");

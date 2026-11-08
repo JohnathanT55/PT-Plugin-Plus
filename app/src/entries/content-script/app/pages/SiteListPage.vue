@@ -9,7 +9,8 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import { sendTorrentAssignments } from "@/options/components/SentToDownloaderDialog/utils.ts";
 
-import { copyTextToClipboard, doKeywordSearch, siteInstance, wrapperConfirmFn, type IPtdData } from "../utils.ts";
+import { copyTextToClipboard, doKeywordSearch, wrapperConfirmFn, type IPtdData } from "../utils.ts";
+import { parseContentPage } from "../mcpContent.ts";
 
 import AdvanceListModuleDialog from "../components/AdvanceListModuleDialog.vue";
 import SpeedDialBtn from "../components/SpeedDialBtn.vue";
@@ -27,7 +28,7 @@ const resolvedDefaultTarget = computed(() => resolveSiteDownloadTarget(metadataS
 
 async function parseListPage(showNoTorrentError = true) {
   // 使用克隆的文档，避免污染原始文档
-  const parsedResult = await siteInstance.value?.transformListPage(document.cloneNode(true) as Document);
+  const parsedResult = await parseContentPage();
 
   let errorMessage = "";
   if ((parsedResult?.torrents ?? []).length === 0) {
@@ -50,9 +51,7 @@ function handleLocalDownloadMulti() {
   localDownloadMultiStatus.value = true;
   parseListPage()
     .then(({ torrents }) => {
-      for (const torrent of torrents) {
-        sendMessage("downloadTorrent", { torrent, downloaderId: "local" });
-      }
+      return sendMessage("executePtpCommand", { command: "downloads.submit", input: { items: torrents.map((torrent) => ({ torrent, downloaderId: "local" })) }, source: "ui" });
     })
     .finally(() => {
       localDownloadMultiStatus.value = false;
@@ -146,7 +145,7 @@ function handleAdvanceListModule() {
 async function handleSearch() {
   let keywords = (await parseListPage()).keywords;
 
-  doKeywordSearch(keywords);
+  doKeywordSearch(keywords ?? "");
 }
 </script>
 

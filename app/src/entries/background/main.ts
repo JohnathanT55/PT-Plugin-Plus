@@ -1,4 +1,4 @@
-import { onMessage } from "@/messages.ts";
+import { onMessage, sendMessage } from "@/messages.ts";
 import { initializePtppRuntimeMigration } from "@/integration/ptppMigration.ts";
 import { fixAllStoredUserInfo } from "./utils/fixer.ts";
 
@@ -11,6 +11,7 @@ import "./utils/omnibox.ts";
 import "./utils/alarms.ts";
 import "./utils/webRequest.ts";
 import "./utils/legacyBackup.ts";
+import "./utils/contentBridge.ts";
 
 initializePtppRuntimeMigration()
   .then((report) => {
@@ -27,7 +28,7 @@ initializePtppRuntimeMigration()
 
 // 监听 点击图标 事件
 chrome.action.onClicked.addListener(async () => {
-  await chrome.runtime.openOptionsPage();
+  await sendMessage("executePtpCommand", { command: "browser.open_options", input: {}, source: "ui" });
 });
 
 chrome.runtime.onInstalled.addListener(() => {

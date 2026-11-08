@@ -222,11 +222,12 @@ async function multiFlush() {
 
 async function multiOpen() {
   const openSiteIds = resolveOpenSiteIds(tableSelected.value, tableData.value);
-  const urls = (await Promise.all(openSiteIds.map(async (siteId) => await metadataStore.getSiteUrl(siteId)))).filter(
-    (url) => /^https?:\/\//i.test(url),
-  );
-  const openedCount = await sendMessage("openSiteTabs", urls);
-  if (openedCount === 0) {
+  const result = await sendMessage("executePtpCommand", {
+    command: "sites.open",
+    input: { siteIds: openSiteIds },
+    source: "ui",
+  }) as { openedCount?: number };
+  if ((result?.openedCount ?? 0) === 0) {
     runtimeStore.showSnakebar(t("MyData.index.noOpenableSite"), { color: "warning" });
   }
 }

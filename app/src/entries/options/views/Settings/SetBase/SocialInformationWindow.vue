@@ -29,10 +29,7 @@ async function refreshCacheStats() {
 async function clearMovieCache() {
   clearing.value = true;
   try {
-    await Promise.all([
-      sendMessage("clearMovieEntityCache", undefined),
-      sendMessage("clearSocialInformationCache", undefined),
-    ]);
+    await sendMessage("executePtpCommand", { command: "movies.cache_clear", input: {}, source: "ui" });
     await refreshCacheStats();
     showClearDialog.value = false;
   } finally {

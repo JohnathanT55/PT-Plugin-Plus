@@ -1,0 +1,44 @@
+import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } from "@/shared/mcpBridge.ts";
+import { mcpReferenceKinds, type IMcpLocalOutput, type TMcpReferenceKind } from "@/shared/mcpLocalReferences.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
+import type { McpConfirmationStore } from "./mcpConfirmation.ts";
+import type { TMcpMessage, IMcpBusinessRegistry } from "./mcpBusinessCapabilities.ts";
+
+export function createMcpFileCapabilities(sendMessage: TMcpMessage, confirmations: McpConfirmationStore): IMcpBusinessRegistry {
+  const schema = (properties: object, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+  const ref = { type: "string", minLength: 1, maxLength: 240 };
+  const descriptors: IMcpCapabilityDescriptor[] = [
+    { id: "ptpp.files.list", version: 1, kind: "query", sensitivity: "private", confirmation: "none", description: "列出用户在扩展表单或文件导入页主动暂存的引用；只含类型、目标和过期时间，不返回文件正文或秘密。", inputSchema: schema({ kind: { enum: mcpReferenceKinds } }), outputSchema: { type: "object" }, maxResultBytes: 16384 },
+    { id: "ptpp.files.release", version: 1, kind: "action", sensitivity: "private", confirmation: "none", description: "释放一个临时引用，不修改配置或删除原始文件。", inputSchema: schema({ ref }, ["ref"]), outputSchema: { type: "object" }, maxResultBytes: 4096 },
+    { id: "ptpp.files.export", version: 1, kind: "action", sensitivity: "private", confirmation: "required", description: "把已准备的输出引用保存为本地文件；需要确认，文件正文不经过 MCP。", inputSchema: schema({ outputRef: ref }, ["outputRef"]), outputSchema: { type: "object" }, maxResultBytes: 4096 },
+  ];
+  const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
+  const input = (raw: unknown) => raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  handlers.set("ptpp.files.list", async (raw) => {
+    const { kind } = input(raw);
+    if (kind !== undefined && !mcpReferenceKinds.includes(kind as TMcpReferenceKind)) throw new Error("Unsupported reference kind");
+    return { items: mcpLocalReferences.list(kind as TMcpReferenceKind | undefined), expiresOnRestart: true };
+  });
+  handlers.set("ptpp.files.release", async (raw) => {
+    const { ref } = input(raw);
+    if (typeof ref !== "string") throw new Error("ref is required");
+    return { status: mcpLocalReferences.remove(ref) ? "executed" : "not_found" };
+  });
+  handlers.set("ptpp.files.export", async (raw, request) => {
+    const { outputRef } = input(raw);
+    if (typeof outputRef !== "string") throw new Error("outputRef is required");
+    const output = mcpLocalReferences.get<IMcpLocalOutput>(outputRef, "output");
+    if (typeof output.text !== "string" || !["application/json", "text/csv", "text/plain"].includes(output.mimeType) || !/^[\w.-]{1,160}$/.test(output.filename)) throw new Error("Invalid local output");
+    const bound = { outputRef };
+    if (!request?.confirmationToken || !confirmations.consume(request.confirmationToken, "ptpp.files.export", bound)) {
+      const proposal = confirmations.create("ptpp.files.export", bound, "保存导出文件到本机", [{ path: "outputRef", after: outputRef }]);
+      return { ...proposal, status: "confirmation_required" };
+    }
+    const url = URL.createObjectURL(new Blob([output.text], { type: output.mimeType }));
+    try {
+      const downloadId = await sendMessage("downloadFile", { url, filename: output.filename, saveAs: false });
+      return { status: "queued", downloadId, outputRef, fileCreated: false };
+    } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+  });
+  return { descriptors, handlers };
+}

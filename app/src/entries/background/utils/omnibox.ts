@@ -2,7 +2,8 @@ import { stringify } from "urlencode";
 
 import { extStorage } from "@/storage.ts";
 import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
-import { openOptionsPage } from "@/background/utils/base.ts";
+import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
+import { sendMessage } from "@/messages.ts";
 
 const splitString = " → ";
 
@@ -73,5 +74,5 @@ chrome.omnibox?.onInputEntered.addListener(async (text) => {
   }
 
   // 按关键字进行搜索
-  openOptionsPage({ path: "/search-entity", query: { search: key, plan: solutionId, flush: 1 } });
+  await executeBrowserCommand((type, data) => sendMessage(type as any, data as any), "browser.search", { keyword: key, plan: solutionId });
 });

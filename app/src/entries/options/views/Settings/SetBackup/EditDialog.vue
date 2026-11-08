@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import type { IBackupServerMetadata, TBackupServerKey } from "@/shared/types.ts";
+import { sendMessage } from "@/messages.ts";
 
 import Editor from "./Editor.vue";
 import { CURRENT_BACKUP_FIELDS_VERSION } from "@foundation/backup/policy";
@@ -27,7 +28,7 @@ watch(
   { immediate: true },
 );
 
-function editClientConfig() {
+async function editClientConfig() {
   const existingInterval = metadataStore.backupServers[props.clientId]?.backupInterval;
   if (clientConfig.value && clientConfig.value.backupInterval !== existingInterval) {
     const interval = clientConfig.value.backupInterval;
@@ -44,7 +45,11 @@ function editClientConfig() {
     clientConfig.value.backupFieldsVersion = CURRENT_BACKUP_FIELDS_VERSION;
     clientConfig.value.retentionPolicy = normalizeBackupRetentionPolicy(clientConfig.value.retentionPolicy);
   }
-  metadataStore.addBackupServer(clientConfig.value as IBackupServerMetadata);
+  await sendMessage("executePtpCommand", {
+    command: "backup_servers.save",
+    input: { backupServerId: props.clientId, server: clientConfig.value },
+    source: "ui",
+  });
   showDialog.value = false;
 }
 </script>

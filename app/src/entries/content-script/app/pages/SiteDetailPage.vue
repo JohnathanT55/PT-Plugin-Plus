@@ -9,7 +9,8 @@ import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import { formatSize } from "@/options/utils.ts";
 import { sendTorrentAssignments } from "@/options/components/SentToDownloaderDialog/utils.ts";
 
-import { copyTextToClipboard, doKeywordSearch, siteInstance, type IPtdData } from "../utils.ts";
+import { copyTextToClipboard, doKeywordSearch, type IPtdData } from "../utils.ts";
+import { parseContentPage } from "../mcpContent.ts";
 
 import SpeedDialBtn from "../components/SpeedDialBtn.vue";
 import DownloadTargetMenu from "../components/DownloadTargetMenu.vue";
@@ -32,7 +33,7 @@ const collectionStatus = ref<"idle" | "success" | "error">("idle");
 const downloadTargetMenu = ref<InstanceType<typeof DownloadTargetMenu>>();
 
 async function parseDetailPage() {
-  const parsedResult = await siteInstance.value?.transformDetailPage(document);
+  const parsedResult = (await parseContentPage()).torrents[0];
 
   if (typeof parsedResult?.link === "undefined") {
     runtimeStore.showSnakebar(t("contentScript.cannotParseDetailLink"), { color: "error" });
@@ -129,10 +130,11 @@ async function handleCollection() {
   collectionLoading.value = true;
   try {
     const torrent = await parseDetailPage();
-    const result = await sendMessage("togglePtppCollection", {
-      torrent,
-      detailUrl: torrent.url || location.href,
-    });
+    const result = await sendMessage("executePtpCommand", {
+      command: "collections.toggle",
+      input: { torrent, detailUrl: torrent.url || location.href },
+      source: "ui",
+    }) as { collected: boolean };
     isCollected.value = result.collected;
     collectionStatus.value = "success";
     runtimeStore.showSnakebar(

@@ -29,6 +29,7 @@ import {
 import { extendCookieExpiration, latestRecordsFromHistory, mergeRestoredRecords } from "@foundation/backup/restore";
 import { BackupFields } from "@/shared/types.ts";
 import { sanitizeDownloadErrorMessage } from "@/shared/downloadError.ts";
+import { availableBackupFields, type IBackupRestoreProgress } from "@/shared/backupRestore.ts";
 import {
   createBackupCleanupPreview,
   createBackupFilename,
@@ -261,28 +262,41 @@ onMessage("exportBackupData", async ({ data: { backupServerId, backupFields, tri
 export async function restoreBackupData(
   restoreData: IBackupData, // 已经解密了的数据
   restoreOptions: IRestoreOptions = {},
+  onProgress?: (progress: IBackupRestoreProgress) => void,
 ): Promise<boolean> {
   const { fields = [], expandCookieMinutes = -1, keepExistUserInfo = true } = restoreOptions;
 
-  const restoreDataExistFields = Object.keys(restoreData.manifest?.files ?? {});
+  const restoreDataExistFields = availableBackupFields(restoreData);
   const restoreFields = intersection(fields, restoreDataExistFields);
+  if (!restoreFields.length || restoreFields.length !== new Set(fields).size) throw new Error("Select valid backup fields before restoring");
+  const completedFields: TBackupFields[] = [];
+  const progress = (phase: IBackupRestoreProgress["phase"], field?: TBackupFields) => {
+    if (phase === "field-completed" && field) completedFields.push(field);
+    onProgress?.({ phase, field, completedFields: [...completedFields], totalFields: restoreFields.length });
+  };
+  progress("started");
 
   // 恢复下载历史
   if (restoreFields.includes("downloadHistory")) {
+    progress("field-started", "downloadHistory");
     const db = await ptdIndexDb;
     await db.clear("download_history");
     for (const downloadHistoryElement of restoreData.downloadHistory) {
       await db.put("download_history", downloadHistoryElement);
     }
+    progress("field-completed", "downloadHistory");
   }
 
   if (restoreFields.includes("collection") && restoreData.collection) {
+    progress("field-started", "collection");
     await sendMessage("replacePtppCollectionState", restoreData.collection);
+    progress("field-completed", "collection");
   }
 
   // 恢复直接从 chrome.storage.local 读取的字段
   for (const field of storageKey.toReversed()) {
     if (restoreFields.includes(field as TBackupFields)) {
+      progress("field-started", field as TBackupFields);
       let fieldData = restoreData[field] as IExtensionStorageSchema[typeof field];
       if (fieldData) {
         if (field === "config") {
@@ -336,11 +350,13 @@ export async function restoreBackupData(
           await sendMessage("setExtStorage", { key: "metadata", value: metadataData });
         }
       }
+      progress("field-completed", field as TBackupFields);
     }
   }
 
   // 恢复已添加站点的Cookie
   if (restoreFields.includes("cookies")) {
+    progress("field-started", "cookies");
     const now = new Date().getTime() / 1000;
 
     for (const cookieData of Object.values(restoreData.cookies!)) {
@@ -351,8 +367,9 @@ export async function restoreBackupData(
         await sendMessage("setCookie", cookie as unknown as chrome.cookies.SetDetails);
       }
     }
+    progress("field-completed", "cookies");
   }
-
+  progress("completed");
   return true;
 }
 

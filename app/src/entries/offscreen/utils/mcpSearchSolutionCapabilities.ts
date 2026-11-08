@@ -3,6 +3,9 @@ import type { IMetadataPiniaStorageSchema, ISearchSolutionMetadata } from "@/sha
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
+import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
+import { parseSearchSolutionImport, serializeSearchSolutions, validateSearchSolution } from "@/shared/searchSolutionConfig.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -159,12 +162,14 @@ function patchSolution(current: ISearchSolutionMetadata, rawPatch: unknown): { p
 export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, options: Options): IMcpBusinessRegistry {
   const definitions: Array<{ id: TMcpCapabilityName; kind: "query" | "action"; description: string; inputSchema: Record<string, unknown>; confirmation: "none" | "required" }> = [
     { id: "ptpp.search_solutions.list", kind: "query", description: "分页读取搜索方案安全摘要；站点请求条目和自定义 URL 只返回数量与站点 ID。", inputSchema: objectSchema({ query: { type: "string", maxLength: 160 }, enabled: { type: "boolean" }, ...pageSchema() }), confirmation: "none" },
-    { id: "ptpp.search_solutions.form", kind: "query", description: "读取搜索方案表单的非敏感字段和当前摘要；动态站点分类与自定义请求仍需在 PTPP 页面编辑。", inputSchema: objectSchema({ solutionId: idSchema }), confirmation: "none" },
-    { id: "ptpp.search_solutions.save", kind: "action", description: "保存搜索方案名称、排序和启用状态；动态站点条目不跨 MCP 修改，必须明确确认。", inputSchema: objectSchema({ solutionId: idSchema, patch: patchSchema }, ["solutionId", "patch"]), confirmation: "required" },
+    { id: "ptpp.search_solutions.form", kind: "query", description: "读取搜索方案的动态站点分类、选项和当前选择；请求地址与认证字段不返回。", inputSchema: objectSchema({ solutionId: idSchema, siteId: idSchema }), confirmation: "none" },
+    { id: "ptpp.search_solutions.save", kind: "action", description: "保存搜索方案基本字段或页面已校验的动态方案 localRef；必须明确确认。", inputSchema: objectSchema({ solutionId: idSchema, patch: patchSchema, localRef: idSchema }, ["solutionId"]), confirmation: "required" },
     { id: "ptpp.search_solutions.enabled", kind: "action", description: "启用或停用搜索方案；必须明确确认。", inputSchema: objectSchema({ solutionId: idSchema, enabled: { type: "boolean" } }, ["solutionId", "enabled"]), confirmation: "required" },
     { id: "ptpp.search_solutions.default", kind: "action", description: "设置或清除默认搜索方案；传入 null 恢复自动方案，必须明确确认。", inputSchema: objectSchema({ solutionId: { type: ["string", "null"] } }, ["solutionId"]), confirmation: "required" },
     { id: "ptpp.search_solutions.copy", kind: "action", description: "复制已有搜索方案并指定新名称；站点请求条目只在扩展内部复制，必须明确确认。", inputSchema: objectSchema({ solutionId: idSchema, name: { type: "string", minLength: 1, maxLength: 160 } }, ["solutionId", "name"]), confirmation: "required" },
     { id: "ptpp.search_solutions.delete", kind: "action", description: "删除搜索方案并在必要时恢复自动默认方案；必须明确确认。", inputSchema: objectSchema({ solutionId: idSchema }, ["solutionId"]), confirmation: "required" },
+    { id: "ptpp.search_solutions.import", kind: "action", description: "从受控 search-solutions fileRef 导入方案；导入内容只允许 JSON 请求配置，不执行脚本或适配器。", inputSchema: objectSchema({ fileRef: idSchema }, ["fileRef"]), confirmation: "required" },
+    { id: "ptpp.search_solutions.export", kind: "action", description: "导出选定搜索方案到短期 outputRef，不返回正文；必须明确确认。", inputSchema: objectSchema({ solutionIds: { type: "array", items: idSchema, maxItems: 100 } }), confirmation: "required" },
   ];
   const descriptors: IMcpCapabilityDescriptor[] = definitions.map((item) => ({
     id: item.id,
@@ -238,6 +243,8 @@ export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, op
     assertKeys(value, ["solutionId"], "form input");
     const solutionId = typeof value.solutionId === "string" ? value.solutionId.trim() : "";
     const solution = solutionId ? await getSolution(metadata, solutionId) : undefined;
+    const requestedSiteId = typeof value.siteId === "string" ? value.siteId.trim() : "";
+    const dynamicEntries = solution?.solutions ?? (requestedSiteId ? [{ id: "new", siteId: requestedSiteId, searchEntries: {} }] : []);
     return {
       mode: solution ? "edit" : "create",
       solutionId: solution?.id,
@@ -248,35 +255,83 @@ export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, op
         { path: "solutions", writable: false, writeHint: "在 PTPP 页面根据站点分类编辑", schema: { type: "array" } },
       ],
       current: solution ? safeSolutionSummary(solution, metadata.defaultSolutionId) : undefined,
-      dynamicEntriesExcluded: true,
+      dynamicEntriesExcluded: false,
       defaultSolutionId: metadata.defaultSolutionId,
-      createSupported: false,
+      createSupported: true,
+      localReferenceKind: "search-solutions",
+      dynamicCategories: await Promise.all(dynamicEntries.slice(0, 100).map(async (entry) => {
+        try {
+          const site = await (await import("@ptd/site")).getDefinedSiteMetadata(entry.siteId);
+          const categories = (site.category ?? []).map((category) => ({ key: category.key, name: category.name, notes: category.notes, multiple: Boolean(category.cross), options: category.options.slice(0, 500), selected: entry.selectedCategories?.[category.key] }));
+          return { siteId: entry.siteId, entryId: entry.id, name: entry.name, categories };
+        } catch { return { siteId: entry.siteId, entryId: entry.id, categories: [] }; }
+      })),
     };
   });
 
   handlers.set("ptpp.search_solutions.save", async (raw, request) => {
     const value = object(raw);
-    assertKeys(value, ["solutionId", "patch"], "save input");
-    const solutionId = id(value);
+    assertKeys(value, ["solutionId", "patch", "localRef"], "save input");
+    const localRef = typeof value.localRef === "string" ? value.localRef : undefined;
+    const staged = localRef ? mcpLocalReferences.get<ISearchSolutionMetadata>(localRef, "search-solutions") : undefined;
+    const solutionId = typeof value.solutionId === "string" && value.solutionId.trim() ? value.solutionId.trim().slice(0, 160) : staged?.id;
+    if (!solutionId) throw new Error("solutionId or localRef is required");
     const metadata = await read();
     const current = await getSolution(metadata, solutionId);
-    if (!current) return { status: "not_found", solutionId };
+    if (!current && !staged) return { status: "not_found", solutionId };
+    if (staged && staged.id !== solutionId) throw new Error("Local reference solution ID does not match");
     const rawPatch = object(value.patch);
     assertKeys(rawPatch, ["name", "sort", "enabled"], "patch");
-    const { patch, next } = patchSolution(current, value.patch);
-    const input = { solutionId, patch };
-    const expected = revision(current);
+    const { patch, next } = value.patch === undefined ? { patch: {}, next: current ?? staged! } : patchSolution(current ?? staged!, value.patch);
+    const full = staged ? validateSearchSolution(staged) : next;
+    const input = { solutionId, ...(Object.keys(patch).length ? { patch } : {}), ...(localRef ? { localRef } : {}) };
+    const expected = revision(current ?? null);
     return await guarded("ptpp.search_solutions.save", input, request, "保存搜索方案基本设置", Object.entries(patch).map(([path, after]) => ({ path, before: "当前值", after })), expected, async () => {
       const latest = await read();
-      return revision(await getSolution(latest, solutionId));
+      return revision(await getSolution(latest, solutionId) ?? null);
     }, async () => {
+      if (localRef) {
+        const result = await executeConfigurationCommand("search_solutions.save", { solution: { ...full, id: solutionId } }, sendMessage);
+        mcpLocalReferences.remove(localRef);
+        return { solutionId, changed: Object.keys(full), result };
+      }
       const latest = await read();
       const latestCurrent = await getSolution(latest, solutionId);
-      if (!latestCurrent) return { status: "conflict", solutionId };
+      if (!latestCurrent && !localRef) return { status: "conflict", solutionId };
       const latestNext = { ...latestCurrent, ...patch } as ISearchSolutionMetadata;
       latest.solutions[solutionId] = latestNext;
       await save(latest);
       return { solutionId, changed: Object.keys(patch), solution: safeSolutionSummary(latestNext, latest.defaultSolutionId) };
+    });
+  });
+
+  handlers.set("ptpp.search_solutions.import", async (raw, request) => {
+    const value = object(raw);
+    assertKeys(value, ["fileRef"], "import input");
+    const fileRef = typeof value.fileRef === "string" ? value.fileRef : "";
+    const solutions = mcpLocalReferences.get<unknown>(fileRef, "search-solutions");
+    const parsed = parseSearchSolutionImport(solutions);
+    const input = { fileRef };
+    const currentRevision = confirmationFingerprint((await read()).solutions ?? {});
+    const proposal = await guarded("ptpp.search_solutions.import", input, request, "导入搜索方案", [{ path: "fileRef", before: "受控本地文件", after: `${parsed.length} 个方案` }], currentRevision, async () => confirmationFingerprint((await read()).solutions ?? {}), async () => {
+      const result = await executeConfigurationCommand("search_solutions.import", { solutions: parsed }, sendMessage);
+      mcpLocalReferences.remove(fileRef);
+      return result;
+    });
+    return proposal;
+  });
+
+  handlers.set("ptpp.search_solutions.export", async (raw, request) => {
+    const value = object(raw);
+    assertKeys(value, ["solutionIds"], "export input");
+    const metadata = await read();
+    const solutionIds = Array.isArray(value.solutionIds) && value.solutionIds.length ? value.solutionIds : Object.keys(metadata.solutions ?? {});
+    if (!Array.isArray(solutionIds) || solutionIds.length > 100 || solutionIds.some((id) => typeof id !== "string" || !metadata.solutions?.[id])) throw new Error("Invalid export selection");
+    const input = { solutionIds };
+    const currentRevision = confirmationFingerprint((await read()).solutions ?? {});
+    return await guarded("ptpp.search_solutions.export", input, request, "导出搜索方案", [{ path: "solutionIds", before: undefined, after: `${solutionIds.length} 个方案` }], currentRevision, async () => confirmationFingerprint((await read()).solutions ?? {}), async () => {
+      const output = mcpLocalReferences.put("output", { text: serializeSearchSolutions(solutionIds.map((id) => metadata.solutions[id] as ISearchSolutionMetadata)), mimeType: "application/json", filename: "ptpp-search-solutions.json" });
+      return { outputRef: output.ref, expiresAt: output.expiresAt, solutionCount: solutionIds.length };
     });
   });
 

@@ -1,6 +1,7 @@
 import { computed, shallowRef, ref, toValue } from "vue";
 import { uniq } from "es-toolkit";
-import type { TSupportSocialSite } from "@ptd/social";
+import { socialPageParserMatchesMap, type TSupportSocialSite } from "@ptd/social";
+import type { ContentParseResult } from "@/shared/contentBridge.ts";
 import { getSite as createSiteInstance } from "@ptd/site";
 import type BittorrentSite from "@ptd/site/schemas/AbstractBittorrentSite.ts";
 
@@ -71,6 +72,27 @@ export async function updatePageType(ptdData: IPtdData = {}) {
   }
 }
 
+/** One parser entry for the visible toolbar and the extension's MCP tab bridge. */
+export async function parseCurrentContent(ptdData: IPtdData): Promise<ContentParseResult> {
+  await updatePageType(ptdData);
+  const result: ContentParseResult = { pageType: pageType.value, siteId: ptdData.siteId, socialSite: ptdData.socialSite, torrents: [], movies: [] };
+  if (pageType.value === "detail") {
+    const torrent = await siteInstance.value?.transformDetailPage(document.cloneNode(true) as Document);
+    if (torrent?.link) { result.torrents = [torrent]; result.keywords = torrent.title; }
+  } else if (pageType.value === "list") {
+    const parsed = await siteInstance.value?.transformListPage(document.cloneNode(true) as Document);
+    result.torrents = parsed?.torrents ?? []; result.keywords = parsed?.keywords;
+  } else if (pageType.value === "social" && ptdData.socialSite) {
+    for (const [pattern, parser] of socialPageParserMatchesMap[ptdData.socialSite]) {
+      if (!new RegExp(pattern, "i").test(location.href)) continue;
+      const parsed = await parser(document.cloneNode(true) as Document);
+      if (parsed) result.movies = Array.isArray(parsed) ? parsed : [parsed];
+      break;
+    }
+  }
+  return result;
+}
+
 export function wrapperConfirmFn(fn: () => any, message = "确定要执行此操作吗？") {
   const configStore = useConfigStore();
   const confirmStatus = configStore.contentScript.doubleConfirmAction ? confirm(message) : true;
@@ -86,9 +108,10 @@ export function doKeywordSearch(keywords: string, plan = "default") {
   }
 
   if (keywords) {
-    sendMessage("openOptionsPage", {
-      path: "/search-entity",
-      query: { search: toValue(keywords), plan, flush: 1 },
+    sendMessage("executePtpCommand", {
+      command: "browser.search",
+      input: { keyword: toValue(keywords), plan },
+      source: "ui",
     }).catch();
   } else {
     const runtimeStore = useRuntimeStore();
