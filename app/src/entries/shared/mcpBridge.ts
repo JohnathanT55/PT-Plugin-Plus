@@ -53,6 +53,11 @@ export type TMcpCapabilityName =
   | "ptpp.sites.open"
   | "ptpp.user_data.get"
   | "ptpp.user_data.refresh"
+  | "ptpp.user_data.refresh_batch"
+  | "ptpp.user_data.refresh_status"
+  | "ptpp.user_data.cancel_refresh"
+  | "ptpp.user_data.timeline"
+  | "ptpp.user_data.statistic"
   | "ptpp.user_data.history"
   | "ptpp.user_data.export"
   | "ptpp.user_data.history_delete"
@@ -226,7 +231,6 @@ export type TMcpCommandName =
   | "backup_servers.test"
   | "backup_servers.delete";
 
-
 export type TMcpCommandSource = "ui" | "mcp" | "ai" | "scheduler";
 
 export interface IMcpCommandRequest {
@@ -236,7 +240,9 @@ export interface IMcpCommandRequest {
 }
 
 /** Stable, non-reversible fingerprint used to bind reseed confirmations to the exact task members. */
-export function getReseedItemsSignature(items: readonly { site?: unknown; url?: unknown; link?: unknown; title?: unknown; size?: unknown }[]): string {
+export function getReseedItemsSignature(
+  items: readonly { site?: unknown; url?: unknown; link?: unknown; title?: unknown; size?: unknown }[],
+): string {
   const payload = JSON.stringify(items.map((item) => [item.site, item.url, item.link, item.title, item.size]));
   let hash = 2166136261;
   for (let index = 0; index < payload.length; index += 1) {

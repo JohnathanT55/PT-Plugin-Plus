@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { projectRegistrationProgress, projectLevelStats } from "../../app/src/entries/shared/mcpRedaction.ts";
+import {
+  projectHistoryRows,
+  summarizeHistoryRows,
+  parseHistoryDate,
+} from "../../app/src/entries/offscreen/utils/mcpUserDataAnalytics.ts";
 
 const week = 7 * 24 * 60 * 60 * 1_000;
 const now = Date.now();
@@ -51,6 +57,85 @@ assert.deepEqual(
   }),
   { registrationStatus: "incomplete", intervalRequirement: "P80W", expectedAt: met.expectedAt },
   "AI-facing user projection omits true traffic while retaining time deficit and estimate",
+);
+
+const historyRows = projectHistoryRows(
+  {
+    fixture: {
+      "2026-01-02": { uploaded: 20, trueUploaded: 999, levelName: "User", token: "private" },
+      latest: { uploaded: 1000 },
+      "2026-02-30": { uploaded: 999 },
+    },
+    other: { "2026-01-01": { uploaded: 5 } },
+  },
+  { siteIds: ["fixture", "fixture", "other"], from: "2026-01-01", to: "2026-01-31" },
+);
+assert.deepEqual(
+  historyRows.map((row) => [row.siteId, row.date]),
+  [
+    ["other", "2026-01-01"],
+    ["fixture", "2026-01-02"],
+  ],
+);
+assert.equal("trueUploaded" in historyRows[1].statistics, false, "historical chart projection excludes true traffic");
+assert.equal("token" in historyRows[1].statistics, false, "historical chart projection excludes arbitrary fields");
+assert.throws(() => parseHistoryDate("2026-02-30", "from"), /calendar date/);
+assert.throws(() => projectHistoryRows({}, { from: "2026-02-01", to: "2026-01-01" }), /from must not exceed to/);
+assert.throws(() => projectHistoryRows({}, { siteIds: "fixture" }), /siteIds must be an array/);
+assert.throws(() => projectHistoryRows({}, { siteIds: [123] }), /non-empty strings/);
+assert.throws(() => projectHistoryRows({}, { siteIds: [" "] }), /non-empty strings/);
+assert.throws(
+  () => projectHistoryRows({}, { siteIds: Array.from({ length: 51 }, (_, index) => `site-${index}`) }),
+  /at most 50/,
+);
+assert.deepEqual(
+  projectHistoryRows({ fixture: { "2026-01-01": {} } }, { siteIds: [] }),
+  [],
+  "explicit empty site filter stays empty",
+);
+assert.deepEqual(summarizeHistoryRows(historyRows).bySite.fixture, {
+  count: 1,
+  firstDate: "2026-01-02",
+  lastDate: "2026-01-02",
+  latestStatistics: { uploaded: 20, level: "User" },
+});
+const summary = summarizeHistoryRows(
+  projectHistoryRows(
+    {
+      fixture: {
+        "2026-01-01": { uploaded: 10, downloaded: 2, ratio: 5 },
+        "2026-01-02": { uploaded: 30, downloaded: 3, ratio: 10 },
+      },
+      other: { "2026-01-02": { uploaded: 20, downloaded: 5, ratio: 4 } },
+    },
+    {},
+  ),
+);
+assert.equal(summary.totals.uploaded, 50, "statistics use each site's latest snapshot, not cumulative row sums");
+assert.equal(summary.totals.downloaded, 8);
+assert.equal(summary.totals.ratio, 50 / 8, "aggregate ratio is derived from aggregate traffic");
+assert.equal(summary.bySite.fixture.delta?.uploaded, 20, "per-site range delta remains available");
+assert.equal(summary.totals.averageSeedingTime, undefined, "average metrics are not added across sites");
+const incompleteTraffic = summarizeHistoryRows(
+  projectHistoryRows(
+    {
+      fixture: { "2026-01-01": { uploaded: 10, downloaded: 2 } },
+      other: { "2026-01-01": { uploaded: 20 } },
+    },
+    {},
+  ),
+);
+assert.equal(incompleteTraffic.totals.ratio, undefined, "partial traffic cannot produce a misleading aggregate ratio");
+
+const businessSource = readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8");
+assert.match(businessSource, /ptpp\.user_data\.refresh_batch/, "batch refresh capability is registered");
+assert.match(businessSource, /ptpp\.user_data\.timeline/, "timeline capability is registered");
+assert.match(businessSource, /ptpp\.user_data\.statistic/, "statistic capability is registered");
+assert.match(businessSource, /projectHistoryRows/, "history charts use the lightweight scalar projection");
+assert.match(
+  readFileSync("app/src/entries/offscreen/utils/mcpUserDataAnalytics.ts", "utf8"),
+  /mcpHistoryMetricFields/,
+  "history charts use explicit safe metrics",
 );
 
 console.log("MCP user-data registration projection tests passed.");

@@ -3,14 +3,21 @@ import { ref } from "vue";
 import { sendMessage } from "@/messages.ts";
 import type { IAiAssistRequest } from "@/shared/aiAssistant.ts";
 import type { IMcpPageState, TMcpPageName } from "@/shared/mcpBridge.ts";
+import { createMcpPageContextLifecycle } from "./mcpPageContextLifecycle.ts";
 
-const pageInstanceIds = new Map<string, string>();
-
-function instanceIdFor(key: string): string {
-  let value = pageInstanceIds.get(key);
+const pageContextLifecycle = createMcpPageContextLifecycle((message: Parameters<typeof sendMessage>[1]) =>
+  sendMessage("setMcpPageContext", message),
+  (message) => {
+    const value = message as { page?: unknown; instanceId?: unknown };
+    return `${String(value.page ?? "")}::${String(value.instanceId ?? "")}`;
+  },
+);
+const pageStateInstanceIds = new Map<string, string>();
+function pageStateInstanceId(page: string): string {
+  let value = pageStateInstanceIds.get(page);
   if (!value) {
     value = crypto.randomUUID();
-    pageInstanceIds.set(key, value);
+    pageStateInstanceIds.set(page, value);
   }
   return value;
 }
@@ -23,45 +30,56 @@ export interface IAiPageContext {
 export const activeAiPageKey = ref("");
 export const activeAiPageContext = ref<IAiPageContext>({});
 
-export function setAiPageContext(key: string, value: IAiPageContext) {
-  activeAiPageKey.value = key;
+const activeAiPageSessions = new Map<string, string>();
+
+export function createAiPageContextSession(key: string) {
+  const sessionId = crypto.randomUUID();
   const page = key === "SearchEntity" ? "search" : key === "MyData" ? "my-data" : undefined;
-  const pageInstanceId = page ? instanceIdFor(key) : undefined;
-  activeAiPageContext.value = page
-    ? {
-        ...value,
-        context: {
-          ...value.context,
-          page,
-          pageInstanceId,
-        },
+  const instanceId = page ? sessionId : undefined;
+  return {
+    set(value: IAiPageContext) {
+      activeAiPageKey.value = key;
+      activeAiPageContext.value = page
+        ? { ...value, context: { ...value.context, page, pageInstanceId: instanceId } }
+        : value;
+      if (page) {
+        activeAiPageSessions.set(key, sessionId);
+        void pageContextLifecycle.set({ page, instanceId, context: activeAiPageContext.value.context });
       }
-    : value;
-  if (key === "SearchEntity" || key === "MyData") {
-    void sendMessage("setMcpPageContext", {
-      page: page!,
-      instanceId: pageInstanceId,
-      context: activeAiPageContext.value.context,
-    }).catch(() => undefined);
+    },
+    clear() {
+      if (activeAiPageSessions.get(key) === sessionId) {
+        activeAiPageSessions.delete(key);
+        if (activeAiPageKey.value === key) {
+          activeAiPageKey.value = "";
+          activeAiPageContext.value = {};
+        }
+      }
+      if (page) void pageContextLifecycle.clear({ page, instanceId });
+    },
+  };
+}
+
+export function setAiPageContext(key: string, value: IAiPageContext) {
+  let session = legacySessions.get(key);
+  if (!session) {
+    session = createAiPageContextSession(key);
+    legacySessions.set(key, session);
   }
+  session.set(value);
 }
 
 export function clearAiPageContext(key: string) {
-  if (activeAiPageKey.value !== key) return;
-  activeAiPageKey.value = "";
-  activeAiPageContext.value = {};
-  if (key === "SearchEntity" || key === "MyData") {
-    void sendMessage("setMcpPageContext", {
-      page: key === "SearchEntity" ? "search" : "my-data",
-      instanceId: instanceIdFor(key),
-    }).catch(() => undefined);
-  }
+  legacySessions.get(key)?.clear();
+  legacySessions.delete(key);
 }
 
+const legacySessions = new Map<string, ReturnType<typeof createAiPageContextSession>>();
+
 export function setMcpPageState(page: TMcpPageName, state: IMcpPageState) {
-  void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page), state }).catch(() => undefined);
+  void pageContextLifecycle.set({ page, instanceId: pageStateInstanceId(page), state });
 }
 
 export function clearMcpPageState(page: TMcpPageName) {
-  void sendMessage("setMcpPageContext", { page, instanceId: instanceIdFor(page) }).catch(() => undefined);
+  void pageContextLifecycle.clear({ page, instanceId: pageStateInstanceId(page) });
 }

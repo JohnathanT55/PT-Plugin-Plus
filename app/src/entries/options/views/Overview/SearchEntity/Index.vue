@@ -25,7 +25,7 @@ import SearchStatusDialog from "./SearchStatusDialog.vue";
 import SaveSnapshotDialog from "./SaveSnapshotDialog.vue";
 import AdvanceFilterGenerateDialog from "./AdvanceFilterGenerateDialog.vue";
 import MovieInfoCard from "./MovieInfoCard.vue";
-import { clearAiPageContext, setAiPageContext } from "@/options/utils/aiContext.ts";
+import { createAiPageContextSession } from "@/options/utils/aiContext.ts";
 import { persistCurrentTabSearchRuntimeSession } from "@/shared/searchRuntimeSession.ts";
 
 // 主要助手方法
@@ -96,8 +96,14 @@ const tableHeader = computed(() => {
   ) as DataTableHeader[];
 });
 
-const { tableFilterRef, tableWaitFilterRef, tableFilterFn, buildAdvanceItemPropsFn, buildFilterDictFn, clearTableFilterFn } =
-  tableCustomFilter;
+const {
+  tableFilterRef,
+  tableWaitFilterRef,
+  tableFilterFn,
+  buildAdvanceItemPropsFn,
+  buildFilterDictFn,
+  clearTableFilterFn,
+} = tableCustomFilter;
 
 // 使用 shallowRef 优化：种子对象数组不需要深度响应式，提升性能
 const tableSelectedRaw = shallowRef<ISearchResultTorrent[]>([]);
@@ -130,10 +136,11 @@ const aiTorrentResults = computed(() => {
 });
 
 const aiContextKey = "SearchEntity";
+const aiContextSession = createAiPageContextSession(aiContextKey);
 watch(
   [() => runtimeStore.search.searchKey, selectedTorrentTitles, aiTorrentResults, () => configStore.lang],
   () => {
-    setAiPageContext(aiContextKey, {
+    aiContextSession.set({
       context: {
         searchKey: runtimeStore.search.searchKey,
         torrentTitles: selectedTorrentTitles.value,
@@ -149,7 +156,7 @@ watch(
   },
   { deep: true, immediate: true },
 );
-onBeforeUnmount(() => clearAiPageContext(aiContextKey));
+onBeforeUnmount(() => aiContextSession.clear());
 onBeforeUnmount(() => {
   presentationGeneration++;
   if (presentationTimer) clearTimeout(presentationTimer);
@@ -187,7 +194,7 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
   beginSearchRun();
   clearTableFilterFn();
   const searchResult = payload.searchResult.map((raw, index) => {
-    const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+    const item = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
     const site = typeof item.site === "string" ? item.site : "unknown";
     const id = typeof item.id === "string" || typeof item.id === "number" ? item.id : `${index}`;
     const solutionId = typeof item.solutionId === "string" ? item.solutionId : payload.solutionId;

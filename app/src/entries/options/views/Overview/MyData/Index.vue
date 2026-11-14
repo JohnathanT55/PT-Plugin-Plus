@@ -15,7 +15,7 @@ import { formatDate, formatSize, formatTimeAgo } from "@/options/utils.ts";
 import { sendMessage } from "@/messages.ts";
 import type { IAiSiteSummaryContext } from "@/shared/aiAssistant.ts";
 import { normalizeJoinTime, projectRegistrationProgress } from "@/shared/mcpRedaction.ts";
-import { clearAiPageContext, setAiPageContext } from "@/options/utils/aiContext.ts";
+import { createAiPageContextSession } from "@/options/utils/aiContext.ts";
 
 import SiteName from "@/options/components/SiteName.vue";
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
@@ -35,6 +35,7 @@ const configStore = useConfigStore();
 const runtimeStore = useRuntimeStore();
 const metadataStore = useMetadataStore();
 const tableSelected = ref<TSiteID[]>([]);
+const aiContextSession = createAiPageContextSession("MyData");
 
 type TExtendDataTableHeader = DataTableHeader & { props?: any };
 
@@ -129,7 +130,9 @@ async function refreshAiSiteSummaries() {
       return {
         site: item.site,
         level: item.levelName,
-        ...(joinTimestamp ? { joinedAt: new Date(joinTimestamp).toISOString(), joinedAtStatus: "available" as const } : { joinedAtStatus: "unavailable" as const }),
+        ...(joinTimestamp
+          ? { joinedAt: new Date(joinTimestamp).toISOString(), joinedAtStatus: "available" as const }
+          : { joinedAtStatus: "unavailable" as const }),
         ratio: item.ratio,
         uploaded: item.uploaded,
         downloaded: item.downloaded,
@@ -159,7 +162,7 @@ async function refreshAiSiteSummaries() {
         : selectedItems.length === 1
           ? t("aiAssistant.suggestions.siteSelected", { sites })
           : t("aiAssistant.suggestions.siteSelectedMany", { count: selectedItems.length, sites });
-    setAiPageContext("MyData", {
+    aiContextSession.set({
       context: {
         siteSummary: summaries,
         selection: {
@@ -183,7 +186,7 @@ watch(
 onBeforeUnmount(() => {
   aiContextAlive = false;
   ++aiSummaryGeneration;
-  clearAiPageContext("MyData");
+  aiContextSession.clear();
 });
 
 async function initPtppTable() {
@@ -229,11 +232,11 @@ async function multiFlush() {
 
 async function multiOpen() {
   const openSiteIds = resolveOpenSiteIds(tableSelected.value, tableData.value);
-  const result = await sendMessage("executePtpCommand", {
+  const result = (await sendMessage("executePtpCommand", {
     command: "sites.open",
     input: { siteIds: openSiteIds },
     source: "ui",
-  }) as { openedCount?: number };
+  })) as { openedCount?: number };
   if ((result?.openedCount ?? 0) === 0) {
     runtimeStore.showSnakebar(t("MyData.index.noOpenableSite"), { color: "warning" });
   }
