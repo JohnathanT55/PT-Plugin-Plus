@@ -230,6 +230,10 @@ assert(aiDialog.includes("MarkdownContent"), "AI responses use the Markdown rend
 assert(aiDialog.includes("useSuggestion(suggestion)"), "AI suggestions fill an editable draft before sending");
 assert(aiDialog.includes("useAiSession()"), "AI conversation restores its short-lived local session");
 assert(aiDialog.includes("session.expireIfNeeded()"), "AI conversation checks idle expiry before opening and sending");
+assert(aiDialog.includes("pendingRefreshTimer"), "AI panel tracks its pending-confirmation refresh timer");
+assert(aiDialog.includes("setInterval(() =>") && aiDialog.includes("clearInterval(pendingRefreshTimer)"), "pending confirmations refresh while the panel is open and stop when it closes");
+assert(aiDialog.includes("pendingRefreshInFlight"), "pending-confirmation refreshes are serialized");
+assert(aiDialog.includes("{ immediate: true }"), "an already-open AI panel hydrates pending confirmations on mount");
 const aiAskSource = aiDialog.match(/async function ask\(\)[\s\S]*?onBeforeUnmount/)?.[0] ?? "";
 assert(
   aiAskSource.includes("actionFeedback.value = undefined"),

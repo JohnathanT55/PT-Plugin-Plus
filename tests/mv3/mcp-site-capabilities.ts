@@ -74,7 +74,7 @@ const request = (capability: string, input: unknown, token?: string) => ({
   ...(token ? { confirmationToken: token } : {}),
 });
 
-assert.equal(registry.descriptors.length, 6);
+assert.equal(registry.descriptors.length, 7);
 assert.equal(registry.descriptors.find((item) => item.id === "ptpp.site_configs.save")?.confirmation, "required");
 
 const catalog: any = await handler("ptpp.site_catalog.list")({});
@@ -142,5 +142,13 @@ const deleted: any = await handler("ptpp.site_download_profiles.delete")(deleteI
 assert.equal(deleted.status, "executed");
 assert.equal(metadata.siteDownloadProfiles.audiences, undefined);
 assert.ok(calls.some((call) => call.type === "setExtStorage"));
+
+const siteDeleteInput = { siteId: "newsite" };
+const siteDeleteProposal: any = await handler("ptpp.site_configs.delete")(siteDeleteInput, request("ptpp.site_configs.delete", siteDeleteInput));
+assert.equal(siteDeleteProposal.status, "confirmation_required");
+const siteDeleteToken = confirmations.approve(siteDeleteProposal.confirmationId)!;
+const siteDeleted: any = await handler("ptpp.site_configs.delete")(siteDeleteInput, request("ptpp.site_configs.delete", siteDeleteInput, siteDeleteToken));
+assert.equal(siteDeleted.status, "executed");
+assert.equal(metadata.sites.newsite, undefined);
 
 console.log("MCP site capability tests passed: safe catalog/form, confirmed site settings and download profile actions.");

@@ -7,6 +7,7 @@ import { useConfigStore } from "@/options/stores/config.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { formatDate } from "@/options/utils.ts";
 import { sendMessage } from "@/messages.ts";
+import { prepareUserDataSettingsSave } from "@/shared/settingsSave.ts";
 import { useI18n } from "vue-i18n";
 import SettingsSection from "./SettingsSection.vue";
 
@@ -37,19 +38,9 @@ async function save() {
 }
 
 async function beforeSave() {
-  const autoUpload = configStore.backup.autoUploadUserData;
-  if (autoUpload.enabled && !metadataStore.backupServers[autoUpload.serverId]) {
-    autoUpload.serverId = backupServerItems.value[0]?.value ?? "";
-    if (!autoUpload.serverId) autoUpload.enabled = false;
-  }
-  for (const server of metadataStore.getBackupServers) {
-    if (
-      server.lastBackupTrigger === "userDataRefresh" &&
-      server.backupRetryAt &&
-      (!autoUpload.enabled || autoUpload.serverId !== server.id)
-    ) {
-      await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId: server.id }, source: "ui" }).catch(() => false);
-    }
+  const serverIds = prepareUserDataSettingsSave(configStore.$state as any, metadataStore.backupServers as any);
+  for (const backupServerId of serverIds) {
+    await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId }, source: "ui" }).catch(() => false);
   }
 }
 

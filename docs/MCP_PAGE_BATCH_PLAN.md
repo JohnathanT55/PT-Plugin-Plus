@@ -19,13 +19,13 @@
 
 | 批次 | 页面/操作范围 | 主要交付 | 状态 |
 | --- | --- | --- | --- |
-| B0 | `ui.*`、`forms.*`、`operations.*`、`audit.*`、`files.*` | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | **固定内部路由目录、受限页面打开、概览/设置/关于等根路由状态发布，以及 pending 查询/取消和终态审计错误收口已接入**；`outputRef` → `files.export` 已可经确认保存，完整表单/选择同步、`files.stage` 和审计导出仍待补 |
-| B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 批量打开站点已由 UI 与 MCP 复用 `sites.open` command；UI 单站刷新/取消和历史删除已复用共享 command；历史分页/详情、确认删除、脱敏导出预览及 JSON/CSV 短期 `outputRef` 已接入，正文不返回 MCP；JSON 的 `files.export` 确认落盘已通过真实回归，CSV 格式由自动测试覆盖；MCP 批量刷新、统一进度、目标冲突、页面同步及图表仍待补 |
-| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。内容页、稳定搜索结果引用、完整目标冲突和真实下载回归仍待补 |
+| B0 | `ui.*`、`forms.*`、`operations.*`、文件引用 | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 固定内部路由、页面状态、pending 查询/取消和终态审计已接入；`outputRef` → `files.export` 已可经确认保存。完整表单/选择同步和更多页面本地文件引用仍待补；审计对外使用受限的 `operations.list/get/pending/cancel`，不新增原始日志导出或任意本机文件读取工具 |
+| B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 批量打开、历史详情及确认删除、JSON/CSV 本地导出引用已接入；JSON 确认落盘已实测。异步 `refresh_batch/refresh_status/cancel_refresh` 已真实验证去重、进度、单活动任务、取消排队项与数据更新；`timeline/statistic` 已按历史分页独立核对。状态列视觉同步、历史目标冲突、图表配置/图片导出仍待补 |
+| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。真实搜索已验证稳定结果引用、结果呈现与页面上下文；内容页、批量选择同步、完整目标冲突和真实下载回归仍待补 |
 | B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及内容页写操作仍待补 |
-| B4 | 下载服务器、站点设置、下载目录、搜索方案 | 动态表单描述/草稿/校验/保存、连接测试、引用清理、导入导出 | 动态下载器、站点、搜索方案表单及 import/export 已接入；敏感字段仍通过页面本地输入或受控引用处理；真实写入和页面同步验收尚未执行 |
+| B4 | 下载服务器、站点设置、下载目录、搜索方案 | 动态表单描述/草稿/校验/保存、连接测试、引用清理、导入导出 | 动态 schema、草稿/校验、确认保存、连接测试、启停/默认目标、删除关联清理、搜索方案复制/默认/启停/删除及 import/export 已接入；UI 与 MCP 共用配置 command/service；敏感字段仍通过页面本地输入或受控 `localRef`。自动回归与真实 Chrome 可恢复配置读回、页面同步验收已完成 |
 | B5 | 备份服务器、备份执行、恢复、清理 | 预览、确认、保留/覆盖、部分失败、清理候选与保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度及部分失败状态已接入；真实恢复写入、远端清理和页面同步验收尚未执行 |
-| B6 | 常规设置与 AI/MCP 设置 | 非敏感设置读写、条件字段、计划任务副作用、设置确认 | 常规设置的非敏感标量分组已统一到 `settings.form`/`settings.propose_patch`/`settings.apply_patch`（包含下载本地方法、用户数据显示、影片缓存参数等）；动态字段、敏感值、即时副作用和真实页面验收仍待补 |
+| B6 | 常规设置与 AI/MCP 设置 | 非敏感设置读写、条件字段、计划任务副作用、设置确认 | 非敏感设置分组、动态数组、条件字段、确认提案、并发冲突和 MCP/AI 凭据隔离已统一到 `settings.form`/`settings.propose_patch`/`settings.apply_patch`；工具栏、右键菜单、自动上传目标回退等即时副作用已接入。自动回归与真实 Chrome 临时修改、读回、恢复及页面状态核对已完成 |
 | B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索和工具栏位置已接入；`browser.push_link` 已具备独立 HTTP(S) 输入、站点默认目标解析和引用冲突保护，链接仅在扩展本地消费。自动测试覆盖确认/隐私/非法协议；内容页真实写操作和完整内容页实机闭环仍待完成 |
 | B8 | 全量回归 | 多 profile、重启/断线、确认过期、并发冲突、真实 Chrome 页面同步 | 每批完成后局部验收，最后集中回归 |
 
@@ -33,7 +33,7 @@
 
 ### B0：公共基础
 
-`ui.routes/ui.open`、`ui.page_state`、`ui.selection/ui.table`、`forms.describe/forms.draft/forms.validate`、`operations.prepare/confirm/status`、`audit.list/get/export`、`files.stage/export`、`ai.session`。
+`ui.routes/ui.open`、`ui.page_state`、`ui.selection/ui.table`、`forms.describe/forms.draft/forms.validate`、`operations.prepare/confirm/status`、`operations.list/get/pending/cancel`、本地暂存引用/`files.export`、`ai.session`。页面本地暂存文件不等于开放任意路径读取；审计不返回内部日志原文。脱敏操作记录的分页详情与受控本地导出仍保留为后续目标，不因收口公开接口而取消。
 
 当前 B0 第一小批为页面上下文基础：`setMcpPageContext` 支持稳定 `instanceId` 与受限 route/selection/filter/sort/page/form 草稿状态；`ptpp.page_context` 可按实例读取并兼容旧的页面级调用。**`ptpp.ui.routes` 提供固定内部路由目录，`ptpp.ui.open` 只允许打开目录内页面；Options 根路由会发布并在离开时清理 `route/visible` 状态。`ptpp.operations.pending` 和 `ptpp.operations.cancel` 让确认提案可恢复、可取消，`recordCompleted` 只持久化终态与固定脱敏错误。** 非敏感设置表单和本地写操作已逐步收口到共享 command；它不开放 DOM、任意 storage 或凭据，具体表格仍需逐页发布稳定选择 ID。
 
@@ -41,7 +41,7 @@
 
 ### B1：我的数据、历史和图表
 
-`user_data.get`、`user_data.refresh/user_data.cancel_refresh`、`sites.open`、`user_data.history/user_data.history_delete`、`user_data.export`、`user_data.display`、`charts.timeline`、`charts.statistic`。
+`user_data.get`、`user_data.refresh`、`user_data.refresh_batch/refresh_status/cancel_refresh`、`user_data.timeline/statistic`、`sites.open`、`user_data.history/user_data.history_delete`、`user_data.export`、`user_data.display`、`charts.timeline`、`charts.statistic`。历史指标读取不等同于图表配置和图片导出。
 
 验收重点：刷新队列和页面状态同步；选中站点与全部站点语义明确；等级门槛、注册时长和缺口字段不因脱敏丢失；图表导出只包含用户选择的数据。
 
@@ -63,9 +63,9 @@
 
 `downloader_configs.list/form/save`、`downloader_configs.test/enabled/delete`、`download_defaults.save`、`downloader_targets.suggest/save`、`downloader_sites.save`、`site_catalog.list`、`site_configs.form/save`、`site_configs.flags/site_configs.search_entries/site_configs.delete`、`sites.detect/sites.import`、`sites.favicon_refresh/sites.rebuild_maps`、`site_download_profiles.get/save/delete`、`search_solutions.list/form/save`、`search_solutions.copy/enabled/default/delete`、`search_solutions.import/export`。
 
-当前批次已覆盖下载器、站点和搜索方案的动态字段描述、草稿、校验、确认保存、复制/启停/默认切换、受控 fileRef 导入及 outputRef 导出；动态路径、凭据和 Cookie 仍由页面本地处理。真实写入未执行，避免改动真实下载器、站点或搜索方案配置。
+当前批次已覆盖下载器、站点和搜索方案的动态字段描述、草稿、校验、确认保存、复制/启停/默认切换、删除关联清理、受控 fileRef 导入及 outputRef 导出；UI 与 MCP 共用同一配置 command/service，动态路径、凭据和 Cookie 仍由页面本地处理。自动回归与真实 Chrome 的表单读取、确认提案/取消、业务读回、前台确认后的写入/恢复和远程连接检查已完成。
 
-验收重点：动态字段 schema 与 UI 一致；条件字段不会丢失；地址、账号、密码、Cookie、本地路径通过页面本地输入或受控引用处理；删除配置会清理默认项和站点绑定；连接测试不隐式保存；真实 Chrome 只读表单描述已通过。
+验收重点：动态字段 schema 与 UI 一致；条件字段不会丢失；地址、账号、密码、Cookie、本地路径通过页面本地输入或受控引用处理；删除配置会清理默认项和站点绑定；连接测试不隐式保存；真实 Chrome 已完成非破坏性提案/取消、前台确认写入/恢复、读回和连接检查；不可逆远端删除不在本批次执行。
 
 ### B5：备份与恢复
 
@@ -77,7 +77,7 @@
 
 `settings.interface`、`settings.toolbar`、`settings.browser`、`settings.user_data`、`settings.search`、`settings.movies`、`settings.mcp`、`settings.download`、`settings.backup`。
 
-验收重点：保存设置与页面立即生效；计划任务副作用明确；敏感值不进入 MCP 返回或审计；关闭 MCP 后普通设置和 PTPP 启动不受影响。
+验收重点：保存设置与页面立即生效；计划任务副作用明确；敏感值不进入 MCP 返回或审计；关闭 MCP 后普通设置和 PTPP 启动不受影响。共享 helper、条件校验、外部 Pinia 同步和失败写入恢复已通过自动回归；真实 Chrome 已完成设置表单/副作用读取、临时提案取消、前台确认后的实际写入/恢复、pending 清零、审计状态核对与页面状态同步。
 
 ### B7：浏览器和内容页
 

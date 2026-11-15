@@ -81,8 +81,13 @@ function removeSolution(removeSolution: ISearchSolution) {
   );
 }
 
-function saveSolutionState() {
-  metadataStore.addSearchSolution(solution.value);
+async function saveSolutionState() {
+  try {
+    await metadataStore.addSearchSolution(solution.value);
+  } catch (error) {
+    runtimeStore.showSnakebar(error instanceof Error ? error.message : "保存搜索方案失败", { color: "error" });
+    return;
+  }
   showDialog.value = false;
 }
 

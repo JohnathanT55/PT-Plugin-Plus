@@ -188,6 +188,43 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
 }
 
 {
+  // Two assistant-triggered searches may overlap.  Their one-time
+  // presentations must remain bound to their own job, even when the second
+  // search is presented before the first token is consumed.
+  const requests = new Map<string, ReturnType<typeof deferred<any>>>();
+  const h = createHarness({}, async (input) => {
+    const request = requests.get(String(input.keyword));
+    if (!request) throw new Error(`missing fixture request for ${String(input.keyword)}`);
+    return await request.promise;
+  });
+  const firstRequest = deferred<any>();
+  const secondRequest = deferred<any>();
+  requests.set("First", firstRequest);
+  requests.set("Second", secondRequest);
+  const first = await h.call("ptpp.search.start", { keyword: "First" });
+  const second = await h.call("ptpp.search.start", { keyword: "Second" });
+  const firstPresentation = await h.call("ptpp.search.present", { jobId: first.jobId });
+  const secondPresentation = await h.call("ptpp.search.present", { jobId: second.jobId });
+  assert.equal(firstPresentation.status, "staged");
+  assert.equal(secondPresentation.status, "staged");
+  assert.notEqual(firstPresentation.presentationId, secondPresentation.presentationId, "overlapping searches receive distinct presentation tokens");
+  firstRequest.resolve({ status: EResultParseStatus.success, data: [fixture(11, "First result", 1)] });
+  secondRequest.resolve({ status: EResultParseStatus.success, data: [fixture(12, "Second result", 2)] });
+  for (let i = 0; i < 150; i++) {
+    const firstStatus = await h.call("ptpp.search.status", { jobId: first.jobId });
+    const secondStatus = await h.call("ptpp.search.status", { jobId: second.jobId });
+    if (firstStatus.status !== "running" && secondStatus.status !== "running") break;
+    await sleep(2);
+  }
+  const firstPayload = await h.registry.consumePresentation!(firstPresentation.presentationId);
+  const secondPayload = await h.registry.consumePresentation!(secondPresentation.presentationId);
+  assert.equal((firstPayload as any).searchResult[0].title, "First result", "first presentation remains bound to first job");
+  assert.equal((secondPayload as any).searchResult[0].title, "Second result", "second presentation remains bound to second job");
+  assert.deepEqual(await h.registry.consumePresentation!(firstPresentation.presentationId), { status: "expired" }, "first token remains one-time after overlapping presentation");
+  assert.deepEqual(await h.registry.consumePresentation!(secondPresentation.presentationId), { status: "expired" }, "second token remains one-time after overlapping presentation");
+}
+
+{
   const pending = deferred<any>();
   const h = createHarness({ requestTimeoutMs: 5 }, () => pending.promise);
   const started = await h.call("ptpp.search.start", { keyword: "Film" });

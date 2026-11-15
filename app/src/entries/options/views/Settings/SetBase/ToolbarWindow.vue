@@ -5,6 +5,7 @@ import { isEmpty } from "es-toolkit/compat";
 import { toolbarDockSides } from "@/shared/types.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
+import { prepareToolbarSettingsSave } from "@/shared/settingsSave.ts";
 
 import SettingsSection from "./SettingsSection.vue";
 
@@ -29,7 +30,7 @@ function beforeSave() {
   ) {
     initContentScriptExceptionSites();
   }
-  configStore.updateContentScriptDockSide(configStore.contentScript.dockSide);
+  prepareToolbarSettingsSave(configStore.$state as any);
 }
 
 defineExpose({ beforeSave });

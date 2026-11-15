@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import vm from "node:vm";
 
 const bridge = fs.readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
 const shared = fs.readFileSync("app/src/entries/shared/mcpBridge.ts", "utf8");
@@ -10,6 +11,17 @@ assert.match(shared, /"ptpp\.ui\.open"/);
 assert.match(shared, /"ptpp\.operations\.pending"/);
 assert.match(shared, /"ptpp\.operations\.cancel"/);
 assert.match(bridge, /const ROUTE_CATALOG = \[/);
+const catalogSource = bridge.match(/const ROUTE_CATALOG = (\[[\s\S]*?\]) as const;/)?.[1];
+assert.ok(catalogSource, "MCP must declare its fixed standalone route catalog");
+const routes = vm.runInNewContext(`(${catalogSource})`) as Array<{ id: string; path: string }>;
+assert.equal(routes.length, 16);
+assert.equal(new Set(routes.map((route) => route.id)).size, routes.length);
+assert.ok(routes.every((route) => route.path.startsWith("/") && !route.path.startsWith("//")));
+assert.ok(
+  !routes.some((route) => route.id === "link-push" || route.path === "/link-push"),
+  "payload-dependent link push must not close an existing options tab through ui.open",
+);
+assert.match(bridge, /if \(!target\) throw safeError\("route is not a supported PTPP page"\)/);
 assert.match(bridge, /registerCapability\("ptpp\.ui\.open"/);
 assert.match(bridge, /registerCapability\("ptpp\.operations\.pending"/);
 assert.match(bridge, /registerCapability\("ptpp\.operations\.cancel"/);

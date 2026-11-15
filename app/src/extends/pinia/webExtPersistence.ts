@@ -4,6 +4,11 @@
 import type { Ref } from "vue";
 import { ref, unref } from "vue";
 import { MutationType, PiniaPluginContext } from "pinia";
+import { mergeStorageSnapshots, replaceStateSnapshot } from "./storageMerge.ts";
+
+function clonePersisted<T>(value: T): T {
+  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+}
 
 export async function persistent<T>(key: string, newValue: T, storage: chrome.storage.AreaName = "local") {
   await chrome.storage[storage].set({ [key]: JSON.parse(JSON.stringify(newValue)) });
@@ -95,6 +100,11 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
     return {};
   }
 
+  // Pinia exposes a built-in dispose method. Capture it before returning the
+  // persistence plugin's cleanup hook so the custom hook cannot recurse into
+  // itself when Pinia installs it on the store.
+  const originalDispose = store.$dispose.bind(store);
+
   const {
     key = store.$id,
     storageArea = "local",
@@ -106,6 +116,7 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
   } = typeof persistWebExt !== "boolean" ? persistWebExt : {};
 
   const $ready = ref(false);
+  let persistedSnapshot: unknown;
 
   beforeRestore?.(context);
   let restorePromise = restore(key, {
@@ -115,6 +126,7 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
     onError: onRestoreError,
   }).then((value) => {
     store.$patch(value as unknown as typeof store.$state);
+    persistedSnapshot = clonePersisted(value);
     $ready.value = true;
     afterRestore?.(context);
   });
@@ -129,19 +141,40 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
 
   function onChanged(changes: Record<string, chrome.storage.StorageChange>, areaName: string) {
     if (areaName === storageArea && Object.hasOwn(changes, key)) {
-      store.$patch(changes[key].newValue as Parameters<typeof store.$patch>[0]);
+      const remoteValue = changes[key].newValue;
+      const baseline = persistedSnapshot ?? clonePersisted(store.$state);
+      const merged = mergeStorageSnapshots(baseline, clonePersisted(store.$state), remoteValue);
+      if (merged.value && typeof merged.value === "object" && !Array.isArray(merged.value)) {
+        replaceStateSnapshot(store.$state as unknown as Record<string, unknown>, merged.value as Record<string, unknown>);
+      } else if (merged.value === undefined) {
+        replaceStateSnapshot(store.$state as unknown as Record<string, unknown>, {});
+      } else {
+        store.$patch(merged.value as Parameters<typeof store.$patch>[0]);
+      }
+      persistedSnapshot = clonePersisted(merged.baseline);
+      if (merged.conflicts.length) {
+        console.warn(`Storage changes conflicted with local edits for ${key}:`, merged.conflicts);
+      }
     }
   }
 
   chrome.storage.onChanged.addListener(onChanged);
 
   const $save = async (newState = store.$state) => {
-    try {
-      chrome.storage.onChanged.removeListener(onChanged);
-      // HACK: we might want to find a better way of deeply unwrapping a reactive object.
-      await persistent(key, newState, storageArea);
-      chrome.storage.onChanged.addListener(onChanged);
-    } catch (_error) {}
+    const localValue = clonePersisted(newState);
+    const stored = await chrome.storage[storageArea].get(key);
+    const remoteValue = stored[key];
+    const baseline = persistedSnapshot ?? clonePersisted(store.$state);
+    const merged = mergeStorageSnapshots(baseline, localValue, remoteValue);
+    if (merged.conflicts.length) {
+      throw new Error(`Storage conflict for ${key}: ${merged.conflicts.join(", ")}`);
+    }
+    const value = merged.value;
+    await persistent(key, value, storageArea);
+    persistedSnapshot = clonePersisted(value);
+    // Do not replace state here: the user may have edited the form while the
+    // storage write was in flight. The next save rebases those edits on the
+    // acknowledged snapshot instead of discarding them.
   };
 
   if (autoSaveType && Array.isArray(autoSaveType)) {
@@ -155,7 +188,7 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
 
   const $dispose = () => {
     chrome.storage.onChanged.removeListener(onChanged);
-    store.$dispose();
+    originalDispose();
   };
 
   return { $dispose, $save, $ready, $onReady };

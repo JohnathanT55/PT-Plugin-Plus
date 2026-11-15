@@ -461,6 +461,21 @@ if (chrome.contextMenus) {
     if (tab.active && changeInfo.url) void scheduleContextMenuRefresh(tab);
   });
 
+  // Settings are saved from the options page (or the MCP bridge) through
+  // chrome.storage. Refresh immediately so toggling browser integration does
+  // not wait for a later tab activation/navigation.
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" || !changes.config) return;
+    const oldConfig = changes.config.oldValue as { contextMenus?: Record<string, unknown> } | undefined;
+    const newConfig = changes.config.newValue as { contextMenus?: Record<string, unknown> } | undefined;
+    const before = JSON.stringify(oldConfig?.contextMenus ?? {});
+    const after = JSON.stringify(newConfig?.contextMenus ?? {});
+    if (before === after) return;
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }, ([tab]) => {
+      if (tab) void scheduleContextMenuRefresh(tab);
+    });
+  });
+
   chrome.tabs
     .query({ active: true, lastFocusedWindow: true })
     .then(([tab]) => tab && scheduleContextMenuRefresh(tab))

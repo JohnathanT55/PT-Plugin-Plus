@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { ref, useTemplateRef, computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { cloneDeep, omit } from "es-toolkit";
 import { saveAs } from "file-saver";
-import { nanoid } from "nanoid";
 import type { DataTableHeader } from "vuetify";
 
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { formatDate } from "@/options/utils.ts";
-import type { ISearchSolutionMetadata, TSolutionKey } from "@/shared/types.ts";
+import type { TSolutionKey } from "@/shared/types.ts";
 
 import EditDialog from "./EditDialog.vue";
 import SolutionLabel from "./SolutionLabel.vue";
@@ -52,8 +50,6 @@ function editSearchSolution(toEditSolutionId: TSolutionKey) {
   showEditDialog.value = true;
 }
 
-type IExportedSearchSolution = Omit<ISearchSolutionMetadata, "id" | "enabled" | "createdAt" | "isDefault" | "sort">;
-
 const importFileInputRef = useTemplateRef<HTMLInputElement>("importFile");
 function importSearchSolution(e: Event) {
   if (e.target instanceof HTMLInputElement && e.target.files && e.target.files.length > 0) {
@@ -61,21 +57,10 @@ function importSearchSolution(e: Event) {
       const r = new FileReader();
       r.onload = (e: any) => {
         try {
-          const result = JSON.parse(e.target.result) as IExportedSearchSolution[];
-          for (const solution of result) {
-            let importSolution = solution as ISearchSolutionMetadata;
-
-            if (importSolution.solutions && importSolution.solutions.length > 0) {
-              // 补全导出时移除的字段
-              importSolution.id = nanoid();
-              importSolution.enabled = false;
-              importSolution.createdAt = +new Date();
-              importSolution.isDefault = false;
-              importSolution.sort = 1;
-
-              metadataStore.addSearchSolution(importSolution);
-            }
-          }
+          const result = JSON.parse(e.target.result);
+          void metadataStore.importSearchSolutions(result).catch(() => {
+            runtimeStore.showSnakebar("导入搜索方案失败，请检查文件内容", { color: "error" });
+          });
         } catch (error) {
           runtimeStore.showSnakebar("Invalid JSON format when import search solution", { color: "error" });
         }
@@ -88,19 +73,14 @@ function importSearchSolution(e: Event) {
   }
 }
 
-function exportSearchSolutions(solutionIds: TSolutionKey[]) {
-  const exportedSolutions: IExportedSearchSolution[] = [];
-  for (const solutionId of solutionIds) {
-    exportedSolutions.push(
-      omit(metadataStore.solutions[solutionId], ["id", "enabled", "createdAt", "isDefault", "sort"]),
-    );
-  }
-
-  if (exportedSolutions.length > 0) {
-    const exportedSolutionBlob = new Blob([JSON.stringify(exportedSolutions)], { type: "application/json" });
-    saveAs(exportedSolutionBlob, `search-solutions-export-${formatDate(new Date(), "yyyyMMdd'T'HHmm")}.json`); // FIXME filename
-  } else {
+async function exportSearchSolutions(solutionIds: TSolutionKey[]) {
+  if (!solutionIds.length) {
     runtimeStore.showSnakebar("No solutions to export", { color: "error" });
+    return;
+  }
+  const result = await metadataStore.exportSearchSolutions(solutionIds) as { text?: string };
+  if (result?.text) {
+    saveAs(new Blob([result.text], { type: "application/json" }), `search-solutions-export-${formatDate(new Date(), "yyyyMMdd'T'HHmm")}.json`);
   }
 }
 
@@ -114,24 +94,12 @@ async function confirmDeleteSearchSolution(solutionId: TSolutionKey) {
   return await metadataStore.removeSearchSolution(solutionId);
 }
 
-function simplePatchSearchSolution(solutionId: TSolutionKey, value: boolean) {
-  metadataStore.solutions[solutionId].enabled = value;
-  metadataStore.$save();
+async function simplePatchSearchSolution(solutionId: TSolutionKey, value: boolean) {
+  await metadataStore.setSearchSolutionEnabled(solutionId, value);
 }
 
-function setDefaultSearchSolution(toDefault: boolean, solutionId: TSolutionKey) {
-  console.log(toDefault, solutionId);
-  if (toDefault) {
-    metadataStore.defaultSolutionId = solutionId;
-    for (const solutionKey of Object.keys(metadataStore.solutions)) {
-      metadataStore.solutions[solutionKey].isDefault = solutionKey === solutionId;
-    }
-  } else {
-    metadataStore.defaultSolutionId = "default";
-    metadataStore.solutions[solutionId].isDefault = false;
-  }
-
-  metadataStore.$save();
+async function setDefaultSearchSolution(toDefault: boolean, solutionId: TSolutionKey) {
+  await metadataStore.setDefaultSearchSolution(toDefault ? solutionId : null);
 }
 
 const isAllSolutionDefault = computed(() => metadataStore.defaultSolutionId === "default");
@@ -140,28 +108,12 @@ async function copySearchSolution(solutionId: TSolutionKey) {
   const toCopy = await metadataStore.getSearchSolution(solutionId);
   if (!toCopy) return;
 
-  const copied = cloneDeep(toCopy);
-  // 重置部分字段
-  copied.id = nanoid();
-  copied.createdAt = Date.now();
-  copied.isDefault = false;
-  for (const solution1 of copied.solutions) {
-    const oldId = solution1.id;
-    if (oldId !== "default") {
-      const newId = nanoid();
-      solution1.id = newId;
-      solution1.searchEntries[newId] = solution1.searchEntries[oldId];
-      delete solution1.searchEntries[oldId];
-    }
-  }
-
   const newSearchSolutionName = prompt(
     t("SetSearchSolution.newSolutionNamePrompt"),
-    `Copy of ${copied.name ?? copied.id}`,
+    `Copy of ${toCopy.name ?? toCopy.id}`,
   );
   if (newSearchSolutionName) {
-    copied.name = newSearchSolutionName;
-    await metadataStore.addSearchSolution(copied);
+    await metadataStore.copySearchSolution(solutionId, newSearchSolutionName);
   }
 }
 </script>

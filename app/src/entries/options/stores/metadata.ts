@@ -14,6 +14,7 @@ import {
 
 import {
   BackupFields,
+  IDefaultDownloaderConfig,
   IBackupServerMetadata,
   IDownloaderMetadata,
   IMediaServerMetadata,
@@ -36,7 +37,6 @@ import {
 import { sendMessage } from "@/messages.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
-import { hasSiteDownloadDirectoryBinding, normalizeSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import { normalizeSiteSignInRecord } from "@/shared/siteSignIn.ts";
 
 type TSimplePatchFieldKey = keyof Pick<
@@ -411,6 +411,19 @@ export const useMetadataStore = defineStore("metadata", {
       Key extends keyof IMetadataPiniaStorageSchema[Field][Id],
       Value extends IMetadataPiniaStorageSchema[Field][Id][Key],
     >(schemaKey: Field, id: Id, key: Key | string, value: Value | any) {
+      if (schemaKey === "sites" || schemaKey === "downloaders") {
+        const current = (this[schemaKey] as Record<string, any>)[String(id)];
+        if (!current) return;
+        const next = structuredClone(current);
+        set(next, key as string, value);
+        delete next.valid;
+        await sendMessage("executePtpCommand", {
+          command: schemaKey === "sites" ? "site_configs.save" : "downloader_configs.save",
+          input: schemaKey === "sites" ? { siteId: String(id), config: next } : { config: next },
+          source: "ui",
+        });
+        return;
+      }
       set(this[schemaKey][id], key, value);
       if (schemaKey === "backupServers" && key === "enabled" && value === false) {
         await this.$save();
@@ -424,25 +437,30 @@ export const useMetadataStore = defineStore("metadata", {
       const { reBuildMap = true } = options ?? {};
 
       delete siteConfig.valid;
-      this.sites[siteId] = siteConfig;
-
+      // One-click import temporarily places a candidate in storage while it
+      // probes the site. Keep that transient path local; committed edits use
+      // the same command as the MCP capability and are operation-audited.
       if (reBuildMap) {
-        await this.buildSiteMapCache(false);
+        await sendMessage("executePtpCommand", {
+          command: "site_configs.save",
+          input: { siteId, config: siteConfig },
+          source: "ui",
+        });
+        return;
       }
-
+      this.sites[siteId] = siteConfig;
       await this.$save();
     },
 
     async removeSite(siteId: TSiteID, options?: { reBuildMap?: boolean }) {
       const { reBuildMap = true } = options ?? {};
 
+      if (reBuildMap) {
+        await sendMessage("executePtpCommand", { command: "site_configs.delete", input: { siteId }, source: "ui" } as any);
+        return;
+      }
       delete this.sites[siteId];
       delete this.siteDownloadProfiles[siteId];
-
-      if (reBuildMap) {
-        await this.buildSiteMapCache(false);
-      }
-
       await this.$save();
     },
 
@@ -491,18 +509,35 @@ export const useMetadataStore = defineStore("metadata", {
     },
 
     async addSearchSolution(solution: ISearchSolutionMetadata) {
-      this.solutions[solution.id] = solution;
-      await this.$save();
+      await sendMessage("executePtpCommand", {
+        command: "search_solutions.save",
+        input: { solution },
+        source: "ui",
+      });
     },
 
     async removeSearchSolution(solutionId: TSolutionKey) {
-      delete this.solutions[solutionId];
+      await sendMessage("executePtpCommand", { command: "search_solutions.delete", input: { solutionId }, source: "ui" } as any);
+    },
 
-      if (this.defaultSolutionId === solutionId) {
-        this.defaultSolutionId = "default";
-      }
+    async setSearchSolutionEnabled(solutionId: TSolutionKey, enabled: boolean) {
+      await sendMessage("executePtpCommand", { command: "search_solutions.enabled", input: { solutionId, enabled }, source: "ui" } as any);
+    },
 
-      await this.$save();
+    async setDefaultSearchSolution(solutionId: TSolutionKey | null) {
+      await sendMessage("executePtpCommand", { command: "search_solutions.default", input: { solutionId }, source: "ui" } as any);
+    },
+
+    async copySearchSolution(solutionId: TSolutionKey, name: string) {
+      return await sendMessage("executePtpCommand", { command: "search_solutions.copy", input: { solutionId, name }, source: "ui" } as any);
+    },
+
+    async importSearchSolutions(solutions: unknown) {
+      return await sendMessage("executePtpCommand", { command: "search_solutions.import", input: { solutions }, source: "ui" } as any);
+    },
+
+    async exportSearchSolutions(solutionIds: TSolutionKey[]) {
+      return await sendMessage("executePtpCommand", { command: "search_solutions.export", input: { solutionIds, local: true }, source: "ui" } as any);
     },
 
     async saveSearchSnapshotData(name: string) {
@@ -550,48 +585,52 @@ export const useMetadataStore = defineStore("metadata", {
 
     async addDownloader(downloaderConfig: IDownloaderMetadata) {
       delete downloaderConfig.valid;
-      this.downloaders[downloaderConfig.id] = downloaderConfig;
-      await this.$save();
+      await sendMessage("executePtpCommand", {
+        command: "downloader_configs.save",
+        input: { config: downloaderConfig },
+        source: "ui",
+      });
     },
 
     async removeDownloader(downloaderId: TDownloaderKey) {
-      delete this.downloaders[downloaderId];
-      if (this.defaultDownloader?.id === downloaderId) {
-        this.defaultDownloader = {};
+      await sendMessage("executePtpCommand", { command: "downloader_configs.delete", input: { downloaderId }, source: "ui" } as any);
+    },
+
+    async setDefaultDownloaderConfig(config: IDefaultDownloaderConfig) {
+      if (!config.id) throw new Error("downloader id is required");
+      const staged = await sendMessage("stageMcpLocalReference", {
+        kind: "default-downloader",
+        targetId: config.id,
+        value: config,
+      });
+      try {
+        await sendMessage("executePtpCommand", {
+          command: "download_defaults.save_local",
+          input: { downloaderId: config.id, localRef: staged.ref },
+          source: "ui",
+        } as any);
+      } catch (error) {
+        await sendMessage("releaseMcpLocalReference", staged.ref).catch(() => undefined);
+        throw error;
       }
-      for (const profile of Object.values(this.siteDownloadProfiles)) {
-        delete profile.byDownloader[downloaderId];
-        if (profile.defaultDownloaderId === downloaderId) {
-          delete profile.defaultDownloaderId;
-        }
-      }
-      await this.$save();
     },
 
     async setSiteDownloadProfile(siteId: TSiteID, profile: ISiteDownloadProfile) {
-      const byDownloader = Object.fromEntries(
-        Object.entries(profile.byDownloader)
-          .map(([downloaderId, target]) => [downloaderId, normalizeSiteDownloadTarget(target)] as const)
-          .filter(
-            ([, target]) => target.directories.length > 0 || target.tags.length > 0 || target.autoStart !== undefined,
-          ),
-      );
-      const defaultDownloaderId =
-        profile.defaultDownloaderId && hasSiteDownloadDirectoryBinding(byDownloader[profile.defaultDownloaderId])
-          ? profile.defaultDownloaderId
-          : undefined;
-      if (!defaultDownloaderId && Object.keys(byDownloader).length === 0) {
-        delete this.siteDownloadProfiles[siteId];
-      } else {
-        this.siteDownloadProfiles[siteId] = {
-          ...profile,
-          siteId,
-          byDownloader,
-          ...(defaultDownloaderId ? { defaultDownloaderId } : {}),
-        };
-        if (!defaultDownloaderId) delete this.siteDownloadProfiles[siteId].defaultDownloaderId;
+      const staged = await sendMessage("stageMcpLocalReference", {
+        kind: "site-download-profile",
+        targetId: siteId,
+        value: { ...profile, siteId },
+      });
+      try {
+        await sendMessage("executePtpCommand", {
+          command: "site_download_profiles.save_local",
+          input: { siteId, localRef: staged.ref },
+          source: "ui",
+        } as any);
+      } catch (error) {
+        await sendMessage("releaseMcpLocalReference", staged.ref).catch(() => undefined);
+        throw error;
       }
-      await this.$save();
     },
 
     async setLastSearchFilter(filter: string) {

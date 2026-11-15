@@ -282,8 +282,9 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
     { id: "ptpp.site_catalog.list", version: 1, kind: "query", sensitivity: "private", description: "读取已添加站点的安全目录摘要，不返回站点地址、Cookie 或输入凭据。", confirmation: "none", inputSchema: objectSchema({ ...pageSchema, query: { type: "string", maxLength: 120 }, includeOffline: { type: "boolean" } }), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_configs.form", version: 1, kind: "query", sensitivity: "private", description: "读取站点设置表单的字段、当前非敏感值和输入凭据配置状态；不会返回地址或凭据。", confirmation: "none", inputSchema: objectSchema({ siteId: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_configs.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点动态设置和搜索入口；地址及认证输入使用页面暂存的 localRef，不回显原值。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, patch: sitePatchSchema, localRef: idSchema, presetUrlIndex: { type: "integer", minimum: 0 }, searchEntries: { type: "object", additionalProperties: { type: "boolean" } } }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
+    { id: "ptpp.site_configs.delete", version: 1, kind: "action", sensitivity: "private", description: "删除站点配置及其下载目录绑定；必须明确确认。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_download_profiles.get", version: 1, kind: "query", sensitivity: "private", description: "读取站点下载绑定摘要；返回下载器和标签信息，但不返回本地目录。", confirmation: "none", inputSchema: objectSchema({ siteId: idSchema, ...pageSchema }), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
-    { id: "ptpp.site_download_profiles.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点下载绑定中的下载器、标签和自动开始设置；本地目录仍需在 PTPP 页面编辑。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, downloaderId: idSchema, target: profileTargetPatchSchema, defaultDownloaderId: { type: ["string", "null"] } }, ["siteId", "downloaderId", "target"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
+    { id: "ptpp.site_download_profiles.save", version: 1, kind: "action", sensitivity: "private", description: "保存站点下载绑定；本地目录通过 PTPP 页面暂存的 localRef 读取，不经 MCP 暴露。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, downloaderId: idSchema, target: profileTargetPatchSchema, defaultDownloaderId: { type: ["string", "null"] }, localRef: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
     { id: "ptpp.site_download_profiles.delete", version: 1, kind: "action", sensitivity: "private", description: "删除站点的一个下载器绑定或整个站点下载绑定；省略 downloaderId 表示清除该站点全部绑定，必须明确确认。", confirmation: "required", inputSchema: objectSchema({ siteId: idSchema, downloaderId: idSchema }, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
   ];
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
@@ -393,6 +394,30 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
     }, async () => confirmationFingerprint((await read()).sites?.[siteId] ?? null));
   });
 
+  handlers.set("ptpp.site_configs.delete", async (raw, request) => {
+    const siteId = stringValue(raw, "siteId");
+    const metadata = await read();
+    const current = metadata.sites?.[siteId];
+    if (!current) return { status: "not_found", siteId };
+    const profileCount = Object.keys(metadata.siteDownloadProfiles?.[siteId]?.byDownloader ?? {}).length;
+    const input = { siteId };
+    return await guarded(
+      "ptpp.site_configs.delete",
+      input,
+      request,
+      "删除站点配置并清理下载绑定",
+      [{ path: "site", before: "已配置", after: "删除" }, { path: "downloadBindings", before: profileCount, after: 0 }],
+      async () => {
+        await executeConfigurationCommand("site_configs.delete", { siteId }, sendMessage, { getSiteMetadata: loadSiteMetadata });
+        return { siteId, removedDownloadBindings: profileCount };
+      },
+      async () => {
+        const latest = await read();
+        return confirmationFingerprint({ site: latest.sites?.[siteId] ?? null, profile: latest.siteDownloadProfiles?.[siteId] ?? null });
+      },
+    );
+  });
+
   handlers.set("ptpp.site_download_profiles.get", async (input) => {
     const metadata = await read();
     const siteId = stringValue(input, "siteId");
@@ -402,6 +427,24 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   });
 
   handlers.set("ptpp.site_download_profiles.save", async (raw, request) => {
+    const value = inputObject(raw);
+    const localRef = typeof value.localRef === "string" ? value.localRef : undefined;
+    if (localRef) {
+      const siteId = stringValue(value, "siteId");
+      const metadata = await read();
+      if (!siteExists(metadata, siteId)) return { status: "not_found", siteId };
+      const staged = mcpLocalReferences.get<ISiteDownloadProfile>(localRef, "site-download-profile", siteId);
+      if (staged.siteId !== siteId) throw new Error("Local reference does not match site");
+      const current = metadata.siteDownloadProfiles?.[siteId] ?? { siteId, byDownloader: {} };
+      const stagedTargets = Object.entries(staged.byDownloader ?? {}).filter(([downloaderId]) => Boolean(metadata.downloaders?.[downloaderId]));
+      const diff = [{ path: "downloadBindings", before: Object.keys(current.byDownloader ?? {}).length, after: stagedTargets.length }];
+      const input = { siteId, localRef };
+      return await guarded("ptpp.site_download_profiles.save", input, request, "保存站点下载绑定", diff, async () => {
+        const result = await executeConfigurationCommand("site_download_profiles.save_local", { siteId, localRef }, sendMessage);
+        const latest = await read();
+        return { ...result, profile: safeProfile(latest.siteDownloadProfiles?.[siteId], siteId) };
+      }, async () => confirmationFingerprint((await read()).siteDownloadProfiles?.[siteId] ?? null));
+    }
     const parsed = profileInput(raw);
     const metadata = await read();
     if (!siteExists(metadata, parsed.siteId)) return { status: "not_found", siteId: parsed.siteId };

@@ -25,14 +25,14 @@
 
 | 稳定 ID / 操作族 | 对应控件或字段 | 当前入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
-| `ui.routes` / `ui.open` | 左侧导航、返回、帮助、打开指定页面或设置子页 | `options/plugins/router.ts`、`Layout/Navigation.vue`、`openOptionsPage` | **已接入固定内部路由目录、受限页面打开 capability 与根路由生命周期发布；不接受外部 URL**；搜索结果已有专用 `search.present` | 重复点击当前设置页不空白；没有页面时能打开正确路由 |
+| `ui.routes` / `ui.open` | 左侧导航、返回、帮助、打开指定页面或设置子页 | `options/plugins/router.ts`、`Layout/Navigation.vue`、`openOptionsPage` | 已接入 16 个可独立打开的内部页面及根路由生命周期发布；不接受外部 URL，实机逐页上下文读取通过。依赖链接参数的 `link-push` 不属于普通导航目录，避免关闭当前标签；搜索结果已有专用 `search.present` | 重复点击当前设置页不空白；没有页面时能打开正确路由；链接推送保留独立确认流程 |
 | `ui.page_state` | 当前路由、打开的表单、选择记录、筛选、排序、分页、可见列 | 各页 tableBehavior、runtime store | **已接入页面上下文的实例 ID、受限状态投影和旧调用兼容；搜索快照、下载历史、收藏页已发布选中/筛选/排序/分页**；其余页面仍待接入 | 稳定记录 ID；多页面实例明确目标；跨页不串选中状态 |
 | `ui.selection` / `ui.table` | 单选/多选、全选/反选、翻页、排序、列选择、行展开 | `ResponsiveDataTable.vue`、`CheckSwitchButton.vue`、各页 refs | 待接入；不得只改返回数据而不更新可见页面 | 不存在/已删除记录不保留选择；搜索分页上限保持现行策略 |
 | `forms.describe` / `forms.draft` / `forms.validate` | 表单字段、默认值、枚举、动态字段、编辑草稿、重置/取消 | 设置 Editor、各 Dialog、`mcpSettingsCapabilities.ts`、动态配置/备份 capability | **已接入常规设置非敏感标量分组、下载器/站点/搜索方案/备份动态 schema、草稿和同源校验**；敏感值通过页面本地输入或 `secretRef`，文件通过 `fileRef`/`outputRef` | UI 与 MCP 使用同一校验；取消不写存储；条件字段不会丢失 |
-| `operations.prepare` / `operations.confirm` / `operations.status` | 保存、删除、批量执行、确认/取消、进度与重试 | `mcpConfirmation.ts`、`mcpActionCapabilities.ts`、`mcpOperationService.ts`、`AiAssistantDialog.vue`、durable tasks | **MCP proposal 在确认前写入 pending journal；新增 `ptpp.operations.pending` 查询和 `ptpp.operations.cancel` 无副作用取消；AI 浮窗可恢复尚未过期的确认卡并确认/取消；Logger 确认/取消路径已独立接线并共享状态解释**；全部页面动作统一接线仍待完成 | 审批绑定参数/资源版本；失败不显示成功；重复调用不重复执行 |
-| `audit.list` / `audit.get` / `audit.export` | 写操作记录、详情与导出 | `mcpOperationService.ts`、`AiAssistantDialog.vue`、当前 `logger.ts` | **UI/MCP/AI/计划任务 command 进入 operation journal；Logger 可独立确认/取消并展示最近 100 条操作记录，AI 浮窗可恢复确认并展示最近 10 条记录；终态状态、失败和取消共用解释，错误正文不持久化**；完整分页详情、导出和完整审计页面仍待完成 | 覆盖 UI/MCP/AI/计划任务；记录摘要而非秘密；保留期及容量 |
-| `files.stage` / `files.export` | 文件导入、导出、剪贴板输出 | `downloadFile`、各 FileReader/saveAs、offscreen clipboard | `files.export` 已支持受控 `outputRef`、一次性确认和本地下载，且已完成真实回归；`files.stage` 及更多页面文件引用仍待接入 | 使用受控 fileRef/outputRef；不把本机任意路径或凭据交给模型 |
-| `ai.session` | 右下角助手、建议 prompt、输入草稿、多轮记录、清空、发送、确认 | `AiAssistantFab.vue`、`AiAssistantDialog.vue`、`useAiSession` | AI UI 已有；MCP 工具集合仍为子集 | 页面切换保留约定会话；断开隐藏入口；确认结果真实反馈；不递归调用自身 |
+| `operations.prepare` / `operations.confirm` / `operations.status` | 保存、删除、批量执行、确认/取消、进度与重试 | `mcpConfirmation.ts`、`mcpActionCapabilities.ts`、`mcpOperationService.ts`、`AiAssistantDialog.vue`、durable tasks | **MCP proposal 在确认前写入 pending journal；新增 `ptpp.operations.pending` 查询和 `ptpp.operations.cancel` 无副作用取消；AI 浮窗可恢复尚未过期的确认卡并确认/取消，打开期间会定时同步外部新提案；Logger 确认/取消路径已独立接线并共享状态解释**；全部页面动作统一接线仍待完成 | 审批绑定参数/资源版本；失败不显示成功；重复调用不重复执行 |
+| `operations.list/get/pending/cancel` | 写操作记录、详情与待确认操作 | `mcpOperationService.ts`、`AiAssistantDialog.vue`、当前 `logger.ts` | command 进入 operation journal；Logger 和 AI 浮窗展示受限记录并可确认/取消；终态、失败和取消共用解释，错误正文不持久化。公开审计使用这些受限接口，不新增原始 `audit.get/export`；完整分页详情、脱敏记录的受控本地导出及更多业务入口接线仍待完成 | 覆盖 UI/MCP/AI/计划任务；记录摘要而非秘密；保留期及容量 |
+| 本地文件暂存 / `files.export` | 文件导入、导出、剪贴板输出 | `stageMcpLocalReference`、各 FileReader/saveAs、offscreen clipboard | 已有受控 `fileRef/localRef/outputRef`；`files.export` 一次性确认和落盘已实测。更多页面文件输入接线仍待补，不开放任意本机路径的 `files.stage` | 使用受控 fileRef/outputRef；不把本机任意路径或凭据交给模型 |
+| `ai.session` | 右下角助手、建议 prompt、输入草稿、多轮记录、清空、发送、确认 | `AiAssistantFab.vue`、`AiAssistantDialog.vue`、`useAiSession` | AI UI 已有；MCP 工具集合仍为子集；浮窗打开期间会同步外部待确认提案 | 页面切换保留约定会话；断开隐藏入口；确认结果真实反馈；不递归调用自身 |
 
 显示/关闭菜单、对话框、悬浮提示、密码显隐属于 `ui.page_state` 或表单生命周期。业务执行不依赖菜单先打开；自动化若需检验界面状态，可显式打开表单，而不是假造 click 工具。
 
@@ -45,13 +45,13 @@
 | 稳定 ID / 操作族 | 按钮与字段 | 源文件 / 共用入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
 | `user_data.get` | 当前统计、下一等级、注册时长、状态、缺口 | `Overview/MyData/Index.vue`、`getSiteUserInfo` | `ptpp.user_data.get` 已注册 | 注册日期/时长/全部等级门槛完整；不因脱敏失去分析意义 |
-| `user_data.refresh` / `user_data.cancel_refresh` | 选中/全部刷新、单站刷新、队列取消与进度 | `executePtpCommand` → `user_data.refresh/user_data.cancel_refresh`、`utils/lastUserData.ts`、`flushSiteLastUserInfo` | MCP refresh 已注册；UI 单站刷新和取消已复用 command，仍需补 MCP 批量刷新、统一进度查询和真实页面验收 | 未选中按 UI 规则处理；状态列同步；取消后不再排入新请求 |
+| `user_data.refresh` / `user_data.refresh_batch` / `user_data.refresh_status` / `user_data.cancel_refresh` | 选中/全部刷新、单站刷新、队列取消与进度 | `mcpUserDataRefresh.ts`、`mcpBusinessCapabilities.ts`、UI 共享 command、`utils/lastUserData.ts` | MCP 异步批次已真实验证去重、busy、进度、取消排队项、完成后数据更新与取消项不变；取消只针对该 MCP job，不清空 UI 的独立刷新队列。状态列完整视觉同步仍待验收 | 显式 all 或非空 siteIds；进行中的请求不伪装为可撤回；区分运行、完成、失败和部分完成 |
 | `sites.open` | 批量打开、单站标题链接、规则/等级链接 | `executePtpCommand` → `sites.open`、`multiOpen`、`openSiteTabs`、`UserLevelsComponent.vue` | 批量打开已由 UI 与 MCP 复用 command；MCP 只返回数量，不返回站点 URL；单站规则/等级链接仍待接入 | 无选中打开全部、有选中仅打开选中；业务链接在本机解析 |
 | `user_data.history` / `user_data.history_delete` | 历史列表、原始记录详情、单日/批量删除 | `HistoryDataViewDialog.vue`、`executePtpCommand` → `user_data.history_delete`、`getSiteUserInfo`、`removeSiteUserInfo` | 已接入分页/指定日安全详情及确认删除；UI 删除已复用 command；保留下级门槛和注册时长，注明按当前定义计算；MCP 确认期间目标变化、页面选择同步和真实验收待完成 | 日期/站点边界；删除不误改其他站点；详情不原样外泄身份 |
 | `user_data.export` | CSV/JSON、导出字段选择、历史导出 | `ExportUserInfoDialog.vue`、`exportSiteHistoryData`、`mcpUserDataHistoryCapabilities.ts` | 已接入字段白名单和分页导出预览，支持 JSON/CSV 并生成短期本地 `outputRef`；正文不返回 MCP；JSON 的 `files.export` 确认落盘已完成真实回归，CSV 格式由自动测试覆盖，页面同步仍待验收 | 输出与选定日期/字段一致；必要列保留；文件正文只在扩展本地流转 |
 | `user_data.display` | 加入时间格式、等级条件显示、数字简化、表格列 | `Index.vue`、`UserLevelShowSpan.vue`、`myDataTableControl` | 待接入 | 只变显示不改统计值；主题/重新进入后持久化符合 UI |
-| `charts.timeline` | 打开时间线；昵称、标题、背景色、顶部/时间线、图标模糊、总计/站点字段、日期格式、站点选择；保存/导出图片 | `UserDataTimeline/Index.vue`、`userDataTimelineControl` | 待接入 | 数据读取与画图状态分离；图片导出需真实渲染，不冒充数据导出 |
-| `charts.statistic` | 打开统计图；图表开关、日期范围/预设、占比阈值、站点、昵称；保存/导出图片 | `UserDataStatistic/Index.vue`、`userStatisticControl` | 待接入 | 日期和站点过滤一致；导出不泄露未经选择的账号身份 |
+| `charts.timeline` | 打开时间线；昵称、标题、背景色、顶部/时间线、图标模糊、总计/站点字段、日期格式、站点选择；保存/导出图片 | `UserDataTimeline/Index.vue`、`userDataTimelineControl` | `user_data.timeline` 已提供按日期/站点过滤的安全历史分页并通过真实读取验证；图表参数和图片导出待接入 | 数据读取与画图状态分离；图片导出需真实渲染，不冒充数据导出 |
+| `charts.statistic` | 打开统计图；图表开关、日期范围/预设、占比阈值、站点、昵称；保存/导出图片 | `UserDataStatistic/Index.vue`、`userStatisticControl` | `user_data.statistic` 已按各站点最新快照汇总，并与真实历史分页独立交叉验证；图表参数和图片导出待接入 | 不把累计数值跨日期相加；日期和站点过滤一致；导出不泄露未经选择的账号身份 |
 
 ### 3.2 搜索结果、影片资料及顶部搜索
 
@@ -98,18 +98,18 @@
 
 | 稳定 ID / 操作族 | 页面按钮与字段族 | 源文件 / 共用入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
-| `downloader_configs.list` / `downloader_configs.form` / `downloader_configs.save` | 下载服务器：类型、名称、排序、地址、用户名/密码、超时、默认启动、高级添加参数；新建/编辑 | `Settings/SetDownloader/{AddDialog,EditDialog,Editor}.vue`、metadata addDownloader、`mcpDownloaderCapabilities.ts` | **动态 metadata、表单草稿/校验、非敏感保存和 revision 确认已接入**；新建及地址/用户名/密码/路径仍需 `secretRef`/页面本地输入；真实写入未执行 | ID/类型按 UI 规则只读；敏感输入引用；未知动态字段不能静默丢弃 |
+| `downloader_configs.list` / `downloader_configs.form` / `downloader_configs.save` | 下载服务器：类型、名称、排序、地址、用户名/密码、超时、默认启动、高级添加参数；新建/编辑 | `Settings/SetDownloader/{AddDialog,EditDialog,Editor}.vue`、metadata addDownloader、`mcpDownloaderCapabilities.ts` | **动态 metadata、表单草稿/校验、非敏感保存和 revision 确认已接入**；新建及地址/用户名/密码/路径仍需 `secretRef`/页面本地输入；可恢复真实读回已验收 | ID/类型按 UI 规则只读；敏感输入引用；未知动态字段不能静默丢弃 |
 | `downloader_configs.test` / `downloader_configs.enabled` / `downloader_configs.delete` | 测试连接、启用、自动开始、单项/选中删除 | Editor checkConnect、metadata simplePatch/removeDownloader | test、enabled、delete 已注册并要求确认；删除同步清理默认下载器和站点下载绑定；页面选择同步仍待接入 | 连接测试不自动保存；删除更新默认下载器和站点引用 |
 | `download_defaults.save` | 默认下载器、目录、标签 | `DefaultDownloaderEditDialog.vue`、metadata.defaultDownloader | MCP 已支持确认设置默认下载器 ID；目录/标签仍需受控本地引用；与站点绑定优先级待真实验收 | 与站点默认关系清楚；删除关联下载器后行为正确 |
 | `downloader_targets.suggest` / `downloader_targets.save` / `downloader_sites.save` | 路径/标签候选、从服务器加载、变量插入、重置输入、排除站点 | `PathAndTagSuggestDialog.vue`、`SiteFilterDialog.vue` | 待接入 | 动态目录占位符在最终推送时解析；无凭据返回 |
-| `site_catalog.list` / `site_configs.form` / `site_configs.save` | 站点添加向导、可用/失效站点筛选；名称、排序、分组、时区、预设/自定义 URL、站点动态 inputSetting、下载后缀、请求超时、下载间隔、上传限速 | `Settings/SetSite/{AddDialog,EditDialog,Editor}.vue`、metadata addSite、`mcpSiteCapabilities.ts` | **动态 inputSetting/searchEntry schema、草稿/校验、非敏感确认保存和受控预设 URL 已接入**；Cookie 与动态认证值仍限页面本地编辑；新增站点向导真实写入未执行 | 从 PTD 定义生成字段；校验与 UI 同源；动态认证字段不送模型 |
-| `site_configs.flags` / `site_configs.search_entries` / `site_configs.delete` | 离线、允许搜索/用户数据/内容脚本、搜索入口开关；删除选中/单个 | Index、EditSearchEntryList、metadata simplePatch/removeSite | 待接入 | 删除站点同时清理下载目录绑定和映射；不误删其他数据域 |
+| `site_catalog.list` / `site_configs.form` / `site_configs.save` | 站点添加向导、可用/失效站点筛选；名称、排序、分组、时区、预设/自定义 URL、站点动态 inputSetting、下载后缀、请求超时、下载间隔、上传限速 | `Settings/SetSite/{AddDialog,EditDialog,Editor}.vue`、metadata addSite、`mcpSiteCapabilities.ts` | **动态 inputSetting/searchEntry schema、草稿/校验、非敏感确认保存和受控预设 URL 已接入**；Cookie 与动态认证值仍限页面本地编辑；已有站点的可恢复配置读回与页面同步已完成，新增站点向导仍不作为本批次实机验收范围 | 从 PTD 定义生成字段；校验与 UI 同源；动态认证字段不送模型 |
+| `site_configs.flags` / `site_configs.search_entries` / `site_configs.delete` | 离线、允许搜索/用户数据/内容脚本、搜索入口开关；删除选中/单个 | Index、EditSearchEntryList、metadata simplePatch/removeSite | **非敏感站点字段、搜索入口和删除关联清理已接入共享 command；页面本地仍负责动态认证和 Cookie；可恢复真实读回已验收** | 删除站点同时清理下载目录绑定和映射；不误删其他数据域 |
 | `sites.detect` / `sites.import` | 一键导入站点：候选、勾选、执行、逐站状态 | `OneClickImportDialog.vue`、getSiteSearchResult、metadata addSite | 待接入 | 使用现有登录态，不假称自动登录；可取消/部分成功 |
 | `sites.favicon_refresh` / `sites.rebuild_maps` | 刷新单站/选中图标；重建 host/name 映射选择 | RebuildMapDialog、getSiteFavicon、metadata buildSite*Map | 待接入 | 映射重建不覆盖用户自定义名称/地址；空选中语义明确 |
 | `site_download_profiles.get` / `site_download_profiles.save` / `site_download_profiles.delete` | 下载服务器地址页按下载器筛选；站点、目录列表/默认目录、标签列表/默认标签、站点默认下载器、自动开始；站点编辑内同一表单 | `SetDownloadPaths/Index.vue`、`SiteDownloadProfileEditor.vue`、metadata setSiteDownloadProfile | **已接入安全读取、标签/自动开始/下载器绑定确认保存与删除**；目录值不跨 MCP 返回，目录编辑仍需 PTPP 页面本地输入 | 使用 defaultDownloaderId/byDownloader 真实结构；两处 UI 同步；空绑定回退默认 |
-| `search_solutions.list` / `search_solutions.form` / `search_solutions.save` | 新建/编辑；名称、排序、站点分类、选项全选/重置、生成条目、移除条目、JSON 自定义请求 | `SetSearchSolution/{EditDialog,SiteCategoryPanel,CustomSolutionDialog}.vue`、generateSiteSearchSolution、metadata addSearchSolution、`mcpSearchSolutionCapabilities.ts` | **动态分类 schema、草稿/校验、名称/排序/启用状态确认保存已接入**；动态站点条目和 JSON 由页面本地编辑；真实写入未执行 | 分类动态 schema；自定义 JSON 无效拒绝；不执行任意脚本 |
+| `search_solutions.list` / `search_solutions.form` / `search_solutions.save` | 新建/编辑；名称、排序、站点分类、选项全选/重置、生成条目、移除条目、JSON 自定义请求 | `SetSearchSolution/{EditDialog,SiteCategoryPanel,CustomSolutionDialog}.vue`、generateSiteSearchSolution、metadata addSearchSolution、`mcpSearchSolutionCapabilities.ts` | **动态分类 schema、草稿/校验、名称/排序/启用状态确认保存已接入**；动态站点条目和 JSON 由页面本地编辑；启用/默认切换的可恢复写入与页面同步已完成 | 分类动态 schema；自定义 JSON 无效拒绝；不执行任意脚本 |
 | `search_solutions.copy` / `search_solutions.enabled` / `search_solutions.default` / `search_solutions.delete` | 复制、启用、设默认、删除单个/选中 | SetSearchSolution/Index、metadata actions | **已接入确认复制、启停、默认方案切换和删除；删除默认方案回退自动方案** | 目标变化返回冲突；复制生成新 ID；确认令牌一次性 |
-| `search_solutions.import` / `search_solutions.export` | 导入文件、导出选中/全部方案 | SetSearchSolution/Index、`mcpSearchSolutionCapabilities.ts` | **已接入受控 `fileRef` 导入、冲突预览和 `outputRef` 安全导出**；真实文件写入未执行 | fileRef；预览重名/冲突；保持原 UI 导入兼容性 |
+| `search_solutions.import` / `search_solutions.export` | 导入文件、导出选中/全部方案 | SetSearchSolution/Index、`mcpSearchSolutionCapabilities.ts` | **已接入受控 `fileRef` 导入、冲突预览和 `outputRef` 安全导出**；UI 与 MCP 共用 command，自动回归和可恢复真实保存读回已通过 | fileRef；预览重名/冲突；保持原 UI 导入兼容性 |
 | `backup_servers.form` / `backup_servers.save` / `backup_servers.test` | 类型、名称、元数据定义的动态服务器配置、间隔、备份字段；添加/编辑/连接测试 | `SetBackup/{AddDialog,EditDialog,Editor}.vue`、metadata addBackupServer、`mcpBackupCapabilities` | **动态字段 schema、草稿/校验、非敏感保存、敏感配置状态和连接测试已接入**；新建服务器及凭据仍需页面本地输入；真实写入未执行 | 类型依赖字段及必填项；已有凭据不回显给模型；测试不保存 |
 | `backup_servers.enabled` / `backup_servers.delete` / `backup_retention.save` | 启用、自动备份、删除配置；保留策略：天数/数量/minKeep、分层近期/周/月/时区 | SetBackup/Index/Editor、metadata simplePatch/removeBackupServer、`mcpBackupCapabilities` | **已接入确认保存、删除和待重试取消** | 清理归属 key 不被表单任意改写 |
 | `backups.run` / `backups.export` / `backups.cancel_retry` | 立即备份、本地导出字段选择、取消待重试 | `executePtpCommand` → `backups.run/backups.export/backups.cancel_retry`、doBackup、exportBackupData、cancelBackupRetry | **立即备份、取消重试、本地导出和设置页 UI 已进入共享 command；MCP 仅保留安全执行摘要**；export/fileRef 和最终结果查询待完成 | 不把完成排队当成上传成功；导出文件在本地 |
@@ -123,13 +123,13 @@
 
 | 稳定字段族 | 路由 / 来源 | 表单内容与额外按钮 | 基线状态 / 补齐项 |
 | --- | --- | --- | --- |
-| `settings.interface` | `SetBaseGeneral` / GeneralWindow → UiWindow | 语言、主题、版本更新提示、保存表格行为、多列排序；顶部导航显隐 | `settings.form` 已支持字段描述、当前值和约束；保存复用 `settings.propose_patch` → `settings.apply_patch`，版本提示/真实保存副作用仍待核对 |
-| `settings.toolbar` | `SetBaseToolbar` / ToolbarWindow | 启用、按站点例外、影片站点启用、左右停靠、二次确认、拖入链接、影片搜索依据 | `settings.form` 已支持非敏感标量字段与停靠枚举；站点例外初始化、停靠同步、位置重置仍待核对 |
+| `settings.interface` | `SetBaseGeneral` / GeneralWindow → UiWindow | 语言、主题、版本更新提示、保存表格行为、多列排序；顶部导航显隐 | `settings.form` 已支持字段描述、当前值和约束；保存复用 `settings.propose_patch` → `settings.apply_patch`，真实保存/恢复与页面状态同步已核对 |
+| `settings.toolbar` | `SetBaseToolbar` / ToolbarWindow | 启用、按站点例外、影片站点启用、左右停靠、二次确认、拖入链接、影片搜索依据 | `settings.form` 已支持非敏感标量字段与停靠枚举；真实保存/恢复、停靠同步与页面状态已核对 |
 | `settings.browser` | `SetBaseBrowserIntegration` / BrowserIntegrationWindow | 右键菜单启用、划词搜索、影片链接搜索、链接推送 | 标量已支持；验证保存后的菜单重建和立即生效 |
 | `settings.user_data` | `SetBaseUserData` / UserDataWindow → UserInfoWindow | 并发、始终取最新、定时刷新开关/起始时间/间隔/重试、下次执行查询、刷新后自动上传及服务器、显示失效/已过期站点；签到总开关/暂停/间隔/逐站开关/状态/手动签到/打开站点 | 标量及 signin.status/run 部分支持；补 afterTime、serverId、计划查询、逐站设置和副作用。不在本批重写签到规则 |
-| `settings.search` | `SetBaseSearch` / SearchEntityWindow | 并发、单站搜索、TT→IMDb、推荐、候选/影片卡、候选数量/搜索方式、记住筛选、IMDb 精确筛选、站点快筛、制作组检测、标签分组阈值/隐藏名 | `settings.form` 已支持非敏感标量字段、枚举和范围校验；标签列表/阈值、清空已保存筛选及真实保存副作用仍待统一 |
+| `settings.search` | `SetBaseSearch` / SearchEntityWindow | 并发、单站搜索、TT→IMDb、推荐、候选/影片卡、候选数量/搜索方式、记住筛选、IMDb 精确筛选、站点快筛、制作组检测、标签分组阈值/隐藏名 | `settings.form` 已支持非敏感标量字段、枚举、数组和范围校验；真实临时修改/恢复与页面状态同步已核对，敏感/动态认证字段仍由页面本地处理 |
 | `settings.movies` | `SetBaseMovieInformation` / SocialInformationWindow | 缓存启用、资料天数/评分小时/保留天数/容量、缓存统计/清空；PTGen 优先/endpoint、超时、各 provider 专属配置 | **非敏感字段已可通过 `settings.form`/`settings.apply_patch` 发现和修改**；缓存清理、endpoint、各 provider 专属敏感字段仍需页面本地或专用 command | API key 通过本地敏感输入；缓存清理统一确认 |
-| `settings.mcp` | `SetBaseAiAssistant` / AIWindow | 启用、bridge URL、令牌、响应超时、连接状态/测试 | enabled/timeout 已支持；连接参数本地受控修改；关闭自身连接要先持久化结果，不能以断线当失败重试 |
+| `settings.mcp` | `SetBaseAiAssistant` / AIWindow | 启用、bridge URL、令牌、响应超时、连接状态/测试 | enabled/timeout 已支持并经确认保存/恢复核对；连接参数和令牌继续由页面本地受控修改，不能进入 MCP 投影或审计 |
 | `settings.download` | `SetBaseDownload` / DownloadWindow | 进入即加载、刷新间隔、历史保存、批次间隔/后台下载、失败重试次数/间隔、体积确认阈值/单位、本地下载方法、忽略本地间隔 | 大部已支持；补 localDownloadMethod 合法枚举，复用任务调度逻辑 |
 | `settings.backup` | `SetBaseAdvanced` / BackupWindow | 加密开关、密钥本地编辑/显隐/撤销/生成、重试次数/间隔 | 开关/重试部分支持；密钥不出本机；开启加密校验有效密钥，不把 key 放审计或模型 |
 
@@ -168,7 +168,7 @@
 | --- | --- | --- | --- | --- | --- |
 | A | 修复设置提案→应用、真实目录结构投影；统一确认/结果与审计基础；公共 schema 和覆盖清单 | 点击确认实际保存；拒绝/过期/篡改/重复/并发修改；不泄露凭据 | 非敏感设置分组/字段 schema、目录投影和并发检查已实现；操作 journal 核心已实现；UI 即时副作用、动态字段、统一 bridge 接线和真实验收待完成 | `mcp-settings`、`mcp-confirmation`、`mcp-operation-service` 已通过 | 待完成 |
 | B | 收藏/分组、快照、历史、用户历史等本地数据操作，页面状态基础 | UI/MCP 结果一致；临时对象增改删；删除后选择同步；持久化与重启 | 共享 command 第一切片已实现；快照/收藏/下载历史/辅种删除清空及 UI terminal audit 已接入；用户历史、剩余编辑、真实页面同步待完成 | `mcp-writes`、`mcp-operation-service` 已通过；其余操作待补 | 待完成 |
-| C | 下载器/站点/目录/搜索方案配置表单，补齐常规设置与动态 schema | 草稿/校验/确认；连接测试；引用清理；所有保存副作用一致 | 动态下载器、站点、搜索方案表单及 import/export 已接入；敏感字段仍需页面本地输入或受控引用 | 动态配置、导入导出测试已通过 | 真实 Chrome 只读表单描述已通过；真实写入未执行 |
+| C | 下载器/站点/目录/搜索方案配置表单，补齐常规设置与动态 schema | 草稿/校验/确认；连接测试；引用清理；所有保存副作用一致 | 动态下载器、站点、搜索方案表单及 import/export 已接入；敏感字段仍需页面本地输入或受控引用 | 动态配置、导入导出测试已通过 | 真实 Chrome 已完成可恢复配置读回与页面同步；敏感字段仍需页面本地输入或受控引用 |
 | D | 单项/批量下载、下载器批量操作、辅种校验/任务/推送 | 下载预检/批量排队、批量状态查询、下载历史重试、下载器 pause/resume/delete 的单项与批量确认及逐项结果已接入；下载器真实暂停/继续/删除闭环已验收；辅种真实任务和推送仍待补 | 部分完成；批量队列状态和审计语义已补，下载器 capability 与 CTorrent 列表投影已完成，辅种创建/更新/基准切换/删除和内容页写操作待接入真实验收 | `mcp-download-actions`、`mcp-writes`、`mcp-operation-service` 已通过；读列表分页/CTorrent 字段专项测试已通过；其余待补 | 下载器临时任务已在真实 Chrome 完成 push→pause→resume→delete 并清理；辅种和内容页真实写入未验收 |
 | E | 备份服务器、执行、导出、恢复、删除与保留清理 | fileRef、恢复预览、保留/覆盖、部分失败、清理清单与归属保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度和部分失败状态已接入；真实恢复写入和远端清理仍待执行 | `mcp-backup-capabilities`、`mcp-local-references` 已通过 | 真实 Chrome 备份列表/文件列表/表单只读回归已通过；恢复与清理写入未执行 |
 | F | 内容页/右键等价操作、图表/导出、剩余页面状态、AI 工具可发现性 | 多 tab 选择、现有页面全部映射、关闭 MCP 不影响正常 UI、真实场景回归 | 内容桥、安全解析、选择、下载预检、收藏/复制/搜索、工具栏位置及浏览器入口已接入；`browser.push_link` 的 schema、站点默认目标和引用冲突已覆盖；日志/关于/图表等低风险页面仍待统一工具化 | `content-bridge` 及完整测试已通过 | 真实 Chrome 扩展信息、站点、备份和动态表单只读回归已通过；当前内容页 tab 未注册桥接，`browser.tabs`/`content.context`/`content.parse` 返回受控失败；内容页写操作未执行 |

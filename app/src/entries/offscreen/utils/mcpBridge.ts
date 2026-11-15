@@ -68,6 +68,8 @@ const PAGE_NAMES = [
   "about", "timeline", "statistic", "link-push",
 ] as const;
 
+// Only standalone pages belong here: link-push requires a local link payload
+// and closes its tab when opened without one. Use browser.push_link instead.
 const ROUTE_CATALOG = [
   { id: "my-data", path: "/my-data", title: "我的数据" },
   { id: "downloaders", path: "/my-client", title: "我的下载器" },
@@ -85,7 +87,6 @@ const ROUTE_CATALOG = [
   { id: "about", path: "/technology-stack", title: "关于" },
   { id: "timeline", path: "/user-data-timeline", title: "数据时间线" },
   { id: "statistic", path: "/user-data-statistic", title: "数据统计" },
-  { id: "link-push", path: "/link-push", title: "链接推送" },
 ] as const;
 
 interface StoredPageContext {
@@ -466,8 +467,17 @@ const commandSummaries: Record<TMcpCommandName, string> = {
   "browser.open_options": "打开 PTPP 页面",
   "browser.search": "打开搜索结果页面",
   "downloader_configs.save": "保存下载器配置",
+  "downloader_configs.delete": "删除下载器配置并清理绑定",
+  "download_defaults.save_local": "保存默认下载目标",
   "site_configs.save": "保存站点配置",
+  "site_configs.delete": "删除站点配置并清理关联",
+  "site_download_profiles.save_local": "保存站点下载绑定",
+  "site_download_profiles.delete_local": "删除站点下载绑定",
   "search_solutions.save": "保存搜索方案",
+  "search_solutions.enabled": "调整搜索方案启用状态",
+  "search_solutions.default": "设置默认搜索方案",
+  "search_solutions.copy": "复制搜索方案",
+  "search_solutions.delete": "删除搜索方案",
   "search_solutions.import": "导入搜索方案",
   "search_solutions.export": "导出搜索方案",
   "backup_servers.save": "保存备份服务器配置",
@@ -908,8 +918,17 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
     case "browser.search":
       return await executeBrowserCommand((type, data) => sendMessage(type as any, data as any), command, commandInput(value));
     case "downloader_configs.save":
+    case "downloader_configs.delete":
+    case "download_defaults.save_local":
     case "site_configs.save":
+    case "site_configs.delete":
+    case "site_download_profiles.save_local":
+    case "site_download_profiles.delete_local":
     case "search_solutions.save":
+    case "search_solutions.enabled":
+    case "search_solutions.default":
+    case "search_solutions.copy":
+    case "search_solutions.delete":
     case "search_solutions.import":
     case "search_solutions.export":
       return await executeConfigurationCommand(command, value, (type, data) => sendMessage(type as any, data as any));

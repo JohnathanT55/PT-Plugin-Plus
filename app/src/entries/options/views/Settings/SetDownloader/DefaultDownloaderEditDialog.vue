@@ -38,9 +38,8 @@ function updateDefaultDownloaderInput(downloaderId: TDownloaderKey, clean: boole
   };
 }
 
-function saveDefaultDownloader() {
-  metadataStore.defaultDownloader = defaultDownloaderConfig.value;
-  metadataStore.$save();
+async function saveDefaultDownloader() {
+  await metadataStore.setDefaultDownloaderConfig(defaultDownloaderConfig.value);
   showDialog.value = false;
 }
 

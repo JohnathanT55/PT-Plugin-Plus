@@ -174,7 +174,7 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
     { id: "ptpp.downloader_configs.save", kind: "action", description: "保存动态下载器字段，或使用页面已校验暂存的 localRef 创建/修改完整下载器；必须确认。", inputSchema: objectSchema({ downloaderId: idSchema, patch: patchSchema, localRef: idSchema }, ["downloaderId"]), confirmation: "required" },
     { id: "ptpp.downloader_configs.enabled", kind: "action", description: "启用或停用指定下载服务器；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema, enabled: { type: "boolean" } }, ["downloaderId", "enabled"]), confirmation: "required" },
     { id: "ptpp.downloader_configs.delete", kind: "action", description: "删除下载服务器并清理默认下载器和站点下载绑定；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema }, ["downloaderId"]), confirmation: "required" },
-    { id: "ptpp.download_defaults.save", kind: "action", description: "设置默认下载服务器；必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema }, ["downloaderId"]), confirmation: "required" },
+    { id: "ptpp.download_defaults.save", kind: "action", description: "设置默认下载服务器；目录及标签可通过 PTPP 页面暂存的 localRef 一并保存，不经 MCP 暴露。必须明确确认。", inputSchema: objectSchema({ downloaderId: idSchema, localRef: idSchema }, ["downloaderId"]), confirmation: "required" },
   ];
   const descriptors: IMcpCapabilityDescriptor[] = definitions.map((item) => ({ id: item.id, version: 1, kind: item.kind, sensitivity: "private", description: item.description, confirmation: item.confirmation, inputSchema: item.inputSchema, outputSchema: { type: "object" }, maxResultBytes: 65_536 }));
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
@@ -267,7 +267,31 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
     const downloaderId = requiredId(raw); const metadata = await read(); const current = downloaderMap(metadata)[downloaderId]; if (!current) return { status: "not_found", downloaderId }; const references = profileCount(metadata, downloaderId); const input = { downloaderId }; return guarded("ptpp.downloader_configs.delete", input, request, "删除下载服务器并清理绑定", [{ path: "downloaderId", before: downloaderId, after: "删除" }, { path: "siteDownloadProfiles", before: references, after: 0 }], async () => { const nextMetadata = structuredClone(metadata); delete nextMetadata.downloaders[downloaderId]; if (nextMetadata.defaultDownloader?.id === downloaderId) nextMetadata.defaultDownloader = {}; for (const profile of Object.values(nextMetadata.siteDownloadProfiles ?? {})) { if (profile.byDownloader?.[downloaderId]) delete profile.byDownloader[downloaderId]; if (profile.defaultDownloaderId === downloaderId) delete profile.defaultDownloaderId; } await save(nextMetadata); return { downloaderId, removedProfiles: references }; });
   });
   handlers.set("ptpp.download_defaults.save", async (raw, request) => {
-    const downloaderId = requiredId(raw); const metadata = await read(); const current = downloaderMap(metadata)[downloaderId]; if (!current) return { status: "not_found", downloaderId }; const previous = metadata.defaultDownloader?.id; const input = { downloaderId }; return guarded("ptpp.download_defaults.save", input, request, "设置默认下载服务器", [{ path: "defaultDownloaderId", before: previous, after: downloaderId }], async () => { const nextMetadata = structuredClone(metadata); nextMetadata.defaultDownloader = { id: downloaderId }; await save(nextMetadata); return { downloaderId }; });
+    const value = record(raw);
+    const downloaderId = requiredId(value);
+    const metadata = await read();
+    const current = downloaderMap(metadata)[downloaderId];
+    if (!current) return { status: "not_found", downloaderId };
+    const localRef = typeof value.localRef === "string" ? value.localRef : undefined;
+    const staged = localRef ? mcpLocalReferences.get<{ id: string; folder: string; tags: string }>(localRef, "default-downloader", downloaderId) : undefined;
+    if (staged && staged.id !== downloaderId) throw new Error("Local reference does not match downloader");
+    const previous = metadata.defaultDownloader;
+    const input = { downloaderId, ...(localRef ? { localRef } : {}) };
+    const diff = [{ path: "defaultDownloaderId", before: previous?.id, after: downloaderId }];
+    if (staged) {
+      diff.push({ path: "defaultDownloadPath", before: previous?.folder ? "已配置" : "未配置", after: staged.folder ? "已配置" : "未配置" });
+      diff.push({ path: "defaultDownloadTags", before: previous?.tags ? "已配置" : "未配置", after: staged.tags ? "已配置" : "未配置" });
+    }
+    return guarded("ptpp.download_defaults.save", input, request, "保存默认下载目标", diff, async () => {
+      if (localRef) {
+        const result = await executeConfigurationCommand("download_defaults.save_local", { downloaderId, localRef }, sendMessage);
+        return { downloaderId, ...result };
+      }
+      const nextMetadata = structuredClone(await read());
+      nextMetadata.defaultDownloader = { id: downloaderId };
+      await save(nextMetadata);
+      return { downloaderId };
+    }, async () => confirmationFingerprint((await read()).defaultDownloader ?? null));
   });
   return { descriptors, handlers };
 }

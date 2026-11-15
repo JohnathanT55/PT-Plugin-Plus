@@ -4,6 +4,7 @@ import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
 import { LocalDownloadMethod } from "../../shared/types/common/download.ts";
+import { prepareToolbarSettingsSave, prepareUserDataSettingsSave, validateConditionalSettings, type BackupRetryServer } from "../../shared/settingsSave.ts";
 
 type JsonObject = Record<string, unknown>;
 type Change = { path: string; value: unknown };
@@ -28,8 +29,9 @@ const GROUPS: Record<string, { label: string; description: string; paths: string
 
 const SECRET_PATH = /(?:^|\.)(?:token|bridgeToken|secret|password|passwd|cookie|cookies|apiKey|api[_-]?key|encryptionKey|authorization|username|email)(?:\.|$)/i;
 const URL_PATH = /(?:^|\.)(?:url|bridgeUrl|endpoint|address|baseUrl|host)(?:\.|$)/i;
-const allowedPaths = new Map<string, { kind: "boolean" | "number" | "string"; min?: number; max?: number; values?: string[] }>();
-const add = (path: string, kind: "boolean" | "number" | "string", options: Omit<Parameters<typeof allowedPaths.set>[1], "kind"> = {}) => allowedPaths.set(path, { kind, ...options });
+type SettingRule = { kind: "boolean" | "number" | "string" | "stringArray"; min?: number; max?: number; values?: string[]; maxItems?: number; maxLength?: number };
+const allowedPaths = new Map<string, SettingRule>();
+const add = (path: string, kind: SettingRule["kind"], options: Omit<SettingRule, "kind"> = {}) => allowedPaths.set(path, { kind, ...options });
 
 for (const path of ["isNavBarOpen", "ignoreWrongPixelRatio", "showReleaseNoteOnVersionChange", "saveTableBehavior", "enableTableMultiSort"]) add(path, "boolean");
 add("userName", "string");
@@ -39,6 +41,7 @@ for (const path of ["contextMenus.enabled", "contextMenus.allowSelectionTextSear
 add("userInfo.queueConcurrency", "number", { min: 1, max: 20 }); add("userInfo.alwaysPickLastUserInfo", "boolean"); add("userInfo.showDeadSiteInOverview", "boolean"); add("userInfo.showPassedSiteInOverview", "boolean"); add("userInfo.autoReflush.enabled", "boolean"); add("userInfo.autoReflush.afterTime", "string"); add("userInfo.autoReflush.interval", "number", { min: 1, max: 24 }); add("userInfo.autoReflush.retry.max", "number", { min: 0, max: 10 }); add("userInfo.autoReflush.retry.interval", "number", { min: 1, max: 60 });
 for (const path of ["myDataTableControl.showSiteName", "myDataTableControl.showUnreadMessage", "myDataTableControl.showUserName", "myDataTableControl.normalizeLevelName", "myDataTableControl.showLevelRequirement", "myDataTableControl.onlyShowUserLevelRequirement", "myDataTableControl.showNextLevelInTable", "myDataTableControl.showNextLevelInDialog", "myDataTableControl.showHnR", "myDataTableControl.showSeedingBonus", "myDataTableControl.updateAtFormatAsAlive", "myDataTableControl.showIntervalAsDate", "myDataTableControl.simplifyBonusNumbers", "myDataTableControl.showBonusNeededInterval"]) add(path, "boolean");
 add("myDataTableControl.joinTimeFormat", "string", { values: ["alive", "added", "aliveWeek"] });
+add("searchEntifyControl.hiddenTagNames", "stringArray", { maxItems: 100, maxLength: 120 });
 add("userDataTimelineControl.title", "string"); add("userDataTimelineControl.showTop", "boolean"); add("userDataTimelineControl.showTimeline", "boolean"); add("userDataTimelineControl.backgroundColor", "string"); add("userDataTimelineControl.dateFormat", "string", { values: ["time_added", "time_alive"] }); add("userDataTimelineControl.faviconBlue", "number", { min: 0, max: 10 });
 for (const field of ["uploads", "uploaded", "downloaded", "seeding", "seedingSize", "bonus", "bonusPerHour", "ratio"]) add(`userDataTimelineControl.showField.${field}`, "boolean");
 for (const field of ["siteName", "name", "level", "uid"]) add(`userDataTimelineControl.showPerSiteField.${field}`, "boolean");
@@ -48,7 +51,7 @@ for (const path of ["searchEntity.allowSingleSiteSearch", "searchEntity.treatTTQ
 for (const path of ["searchEntifyControl.showSiteName", "searchEntifyControl.showTorrentTag", "searchEntifyControl.showTorrentSubtitle", "searchEntifyControl.showSocialInformation", "searchEntifyControl.socialInformationSearchOnNewTab", "searchEntifyControl.uploadAtFormatAsAlive", "searchEntifyControl.limitTorrentTitleTdWidth"]) add(path, "boolean"); add("searchEntifyControl.maxTagCountBeforeGroup", "number", { min: 0, max: 100 });
 for (const path of ["mediaServerEntity.autoSearchWhenMount", "mediaServerEntity.autoSearchMoreWhenScroll"]) add(path, "boolean"); add("mediaServerEntity.queueConcurrency", "number", { min: 1, max: 20 }); add("mediaServerEntity.searchLimit", "number", { min: 1, max: 100 });
 for (const path of ["download.saveDownloadHistory", "download.allowDownloaderFilterForSite", "download.ignoreSiteDownloadIntervalWhenLocalDownload", "download.initDownloaderTorrentOnEnter", "download.saveLastDownloader", "download.allowDirectSendToClient", "download.useQuickSendToClient", "download.downloadFailedRetry", "download.enableBackgroundDownload", "download.needConfirmWhenExceedSize"]) add(path, "boolean"); add("download.localDownloadMethod", "string", { values: [...LocalDownloadMethod] }); add("download.clientAutoRefreshInterval", "number", { min: 5, max: 3600 }); add("download.downloadFailedFailedRetryCount", "number", { min: 0, max: 20 }); add("download.downloadFailedFailedRetryInterval", "number", { min: 1, max: 120 }); add("download.batchDownloadInterval", "number", { min: 0, max: 3600 }); add("download.exceedSize", "number", { min: 0, max: 1_000_000 }); add("download.exceedSizeUnit", "string", { values: ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"] });
-for (const path of ["backup.encryptionEnabled", "backup.enabledAutoBackup", "backup.autoUploadUserData.enabled", "autoExtendCookies.enabled"]) add(path, "boolean"); add("backup.retry.max", "number", { min: 0, max: 20 }); add("backup.retry.interval", "number", { min: 1, max: 1440 }); add("autoExtendCookies.triggerThreshold", "number", { min: 0, max: 52 }); add("autoExtendCookies.extensionDuration", "number", { min: 1, max: 60 });
+for (const path of ["backup.encryptionEnabled", "backup.enabledAutoBackup", "backup.autoUploadUserData.enabled", "autoExtendCookies.enabled"]) add(path, "boolean"); add("backup.autoUploadUserData.serverId", "string", { maxLength: 200 }); add("backup.retry.max", "number", { min: 0, max: 20 }); add("backup.retry.interval", "number", { min: 1, max: 1440 }); add("autoExtendCookies.triggerThreshold", "number", { min: 0, max: 52 }); add("autoExtendCookies.extensionDuration", "number", { min: 1, max: 60 });
 for (const path of ["signIn.enabled", "signIn.paused"]) add(path, "boolean"); add("signIn.intervalHours", "number", { min: 6, max: 168 });
 add("socialSiteInformation.preferPtGen", "boolean"); add("socialSiteInformation.timeout", "number", { min: 1000, max: 120000 }); add("socialSiteInformation.cacheDay", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.enabled", "boolean"); add("socialSiteInformation.movieEntityCache.metadataDays", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.ratingHours", "number", { min: 0, max: 8760 }); add("socialSiteInformation.movieEntityCache.negativeMinutes", "number", { min: 0, max: 10080 }); add("socialSiteInformation.movieEntityCache.retentionDays", "number", { min: 0, max: 3650 }); add("socialSiteInformation.movieEntityCache.maxEntries", "number", { min: 1, max: 10000 });
 add("mcp.enabled", "boolean"); add("mcp.timeoutMs", "number", { min: 1000, max: 60000 });
@@ -83,7 +86,7 @@ function normalizeChanges(input: unknown): Change[] {
     return { path, value: object.value };
   });
 }
-function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[]) {
+function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[], backupServers?: Record<string, BackupRetryServer>) {
   const next = clone(config) as unknown as JsonObject;
   const diff: ChangeDiff[] = [];
   const errors: Array<{ path: string; message: string }> = [];
@@ -93,9 +96,11 @@ function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[]) {
     const current = getAt(config, change.path); const candidate = change.value;
     if (rule.kind === "boolean" && typeof candidate !== "boolean") errors.push({ path: change.path, message: "必须是布尔值" });
     else if (rule.kind === "number" && (typeof candidate !== "number" || !Number.isFinite(candidate) || (rule.min !== undefined && candidate < rule.min) || (rule.max !== undefined && candidate > rule.max))) errors.push({ path: change.path, message: `数值范围必须为 ${rule.min ?? "-∞"} 到 ${rule.max ?? "∞"}` });
+    else if (rule.kind === "stringArray" && (!Array.isArray(candidate) || candidate.length > (rule.maxItems ?? 100) || candidate.some((item) => typeof item !== "string" || item.length > (rule.maxLength ?? 120)) || new Set(candidate).size !== candidate.length)) errors.push({ path: change.path, message: `必须是最多 ${rule.maxItems ?? 100} 个不重复文本的列表` });
     else if (rule.kind === "string" && (typeof candidate !== "string" || (rule.values && !rule.values.includes(candidate)))) errors.push({ path: change.path, message: rule.values ? `只能是 ${rule.values.join(", ")}` : "必须是文本" });
     else if (JSON.stringify(current) !== JSON.stringify(candidate)) { setAt(next, change.path, candidate); diff.push({ path: change.path, before: redactValue(change.path, current), after: redactValue(change.path, candidate) }); }
   }
+  errors.push(...validateConditionalSettings(next, backupServers, new Set(changes.map(({ path }) => path))));
   return { next, diff, errors };
 }
 function projectConfig(config: IConfigPiniaStorageSchema): JsonObject {
@@ -118,10 +123,12 @@ function settingFields(requested?: Set<string>) {
       group,
       writable: true,
       schema: {
-        type: rule.kind,
+        type: rule.kind === "stringArray" ? "array" : rule.kind,
         ...(rule.min !== undefined ? { minimum: rule.min } : {}),
         ...(rule.max !== undefined ? { maximum: rule.max } : {}),
+        ...(rule.maxLength !== undefined && rule.kind === "string" ? { maxLength: rule.maxLength } : {}),
         ...(rule.values ? { enum: [...rule.values] } : {}),
+        ...(rule.kind === "stringArray" ? { items: { type: "string", maxLength: rule.maxLength }, maxItems: rule.maxItems } : {}),
       },
     }];
   });
@@ -255,13 +262,40 @@ export function createMcpSettingsCapabilities(sendMessage: TMcpMessage, options:
       sensitiveExcluded: true,
     };
   });
-  const draft = async (input: unknown) => { const changes = normalizeChanges(input); const config = await readConfig(); const result = validateChanges(config, changes); return { valid: !result.errors.length, errors: result.errors, changes: result.diff, requiresConfirmation: result.diff.length > 0, current: projectConfig(config), next: result.errors.length ? undefined : projectConfig(result.next as unknown as IConfigPiniaStorageSchema) }; };
+  const draft = async (input: unknown) => {
+    const changes = normalizeChanges(input);
+    const [config, metadata] = await Promise.all([readConfig(), readMetadata()]);
+    const backupServers = (metadata.backupServers ?? {}) as unknown as Record<string, BackupRetryServer>;
+    const candidate = clone(config) as unknown as JsonObject;
+    for (const change of changes) if (allowedPaths.has(change.path)) setAt(candidate, change.path, change.value);
+
+    // The options UI falls back to the first configured backup target when
+    // auto-upload is enabled but its old target no longer exists. Make that
+    // implicit selection explicit in the proposal so confirmation covers it.
+    const serverIdTouched = changes.some(({ path }) => path === "backup.autoUploadUserData.serverId");
+    const autoUpload = (candidate.backup as JsonObject | undefined)?.autoUploadUserData as JsonObject | undefined;
+    if (autoUpload?.enabled === true && !serverIdTouched && !backupServers[String(autoUpload.serverId ?? "")]) {
+      const firstServerId = Object.keys(backupServers)[0];
+      if (firstServerId) changes.push({ path: "backup.autoUploadUserData.serverId", value: firstServerId });
+    }
+
+    const result = validateChanges(config, changes, backupServers);
+    return {
+      valid: !result.errors.length,
+      errors: result.errors,
+      changes: result.diff,
+      normalizedChanges: changes,
+      requiresConfirmation: result.diff.length > 0,
+      current: projectConfig(config),
+      next: result.errors.length ? undefined : projectConfig(result.next as unknown as IConfigPiniaStorageSchema),
+    };
+  };
   handlers.set("ptpp.settings.validate", draft);
   handlers.set("ptpp.settings.propose_patch", async (input) => {
     const proposal = await draft(input);
     if (!proposal.valid) return { ...proposal, status: "invalid" };
     if (!proposal.changes.length) return { ...proposal, status: "no_change" };
-    const executionInput = { changes: normalizeChanges(input) };
+    const executionInput = { changes: proposal.normalizedChanges };
     const request = confirmations.create(
       "ptpp.settings.apply_patch",
       executionInput,
@@ -273,7 +307,7 @@ export function createMcpSettingsCapabilities(sendMessage: TMcpMessage, options:
   handlers.set("ptpp.settings.apply_patch", async (input: unknown, request) => {
     const proposal = await draft(input); const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
     if (!proposal.valid) return { status: "invalid", ...proposal };
-    const changes = normalizeChanges(input);
+    const changes = (proposal.normalizedChanges ?? normalizeChanges(input)) as Change[];
     const approved = token ? confirmations.consume(token, "ptpp.settings.apply_patch", { changes }) : undefined;
     if (!approved) {
       if (!proposal.changes.length) return { ...proposal, status: "no_change" };
@@ -283,11 +317,22 @@ export function createMcpSettingsCapabilities(sendMessage: TMcpMessage, options:
     const config = await readConfig();
     const conflicts = approvalConflicts(config, changes, approved.diff);
     if (conflicts.length) return { status: "conflict", conflicts, requiresConfirmation: true };
-    const applied = validateChanges(config, changes);
+    const metadata = await readMetadata();
+    const backupServers = (metadata.backupServers ?? {}) as unknown as Record<string, BackupRetryServer>;
+    const applied = validateChanges(config, changes, backupServers);
     if (applied.errors.length) return { status: "invalid", errors: applied.errors };
     if (!applied.diff.length) return { status: "no_change", changes: [], settings: projectConfig(config) };
-    await sendMessage("setExtStorage", { key: "config", value: applied.next });
-    return { status: "applied", changes: applied.diff, settings: projectConfig(applied.next as unknown as IConfigPiniaStorageSchema) };
+    const next = applied.next as unknown as JsonObject;
+    const changedPaths = new Set(changes.map(({ path }) => path));
+    if (changedPaths.has("contentScript.dockSide")) prepareToolbarSettingsSave(next);
+    const cancelRetryServerIds = (changedPaths.has("userInfo.autoReflush.enabled") || changedPaths.has("backup.autoUploadUserData.enabled") || changedPaths.has("backup.autoUploadUserData.serverId"))
+      ? prepareUserDataSettingsSave(next, backupServers)
+      : [];
+    for (const backupServerId of cancelRetryServerIds) {
+      await sendMessage("executePtpCommand", { command: "backups.cancel_retry", input: { backupServerId }, source: "mcp" });
+    }
+    await sendMessage("setExtStorage", { key: "config", value: next });
+    return { status: "applied", changes: applied.diff, settings: projectConfig(next as unknown as IConfigPiniaStorageSchema) };
   });
   return { descriptors, handlers };
 }

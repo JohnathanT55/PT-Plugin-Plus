@@ -50,6 +50,22 @@ const chatLog = ref<HTMLElement>();
 const input = ref<{ focus: () => void }>();
 let disposed = false;
 let scrollFrame: number | undefined;
+let pendingRefreshTimer: ReturnType<typeof setInterval> | undefined;
+let pendingRefreshInFlight = false;
+
+function stopPendingRefresh() {
+  if (pendingRefreshTimer !== undefined) {
+    clearInterval(pendingRefreshTimer);
+    pendingRefreshTimer = undefined;
+  }
+}
+
+function startPendingRefresh() {
+  stopPendingRefresh();
+  pendingRefreshTimer = setInterval(() => {
+    if (!disposed && props.modelValue && !pendingActionId.value) void hydratePendingConfirmations();
+  }, 2_000);
+}
 
 async function scrollChatToLatest() {
   await nextTick();
@@ -124,6 +140,8 @@ function mergePendingConfirmations(
 }
 
 async function hydratePendingConfirmations() {
+  if (pendingRefreshInFlight) return;
+  pendingRefreshInFlight = true;
   try {
     const stored = await sendMessage("getMcpPendingConfirmations", undefined);
     const pending = Array.isArray(stored)
@@ -147,6 +165,8 @@ async function hydratePendingConfirmations() {
     confirmationErrors.value = Object.fromEntries(Object.entries(confirmationErrors.value).filter(([id]) => validIds.has(id)));
   } catch {
     // A disconnected bridge simply leaves the current local list untouched.
+  } finally {
+    pendingRefreshInFlight = false;
   }
 }
 
@@ -257,7 +277,11 @@ async function cancelChange(item: NonNullable<IAiAssistResponse["pendingConfirma
 watch(
   () => props.modelValue,
   async (open) => {
-    if (!open) return;
+    if (!open) {
+      stopPendingRefresh();
+      return;
+    }
+    startPendingRefresh();
     session.expireIfNeeded();
     await hydratePendingConfirmations();
     await refreshOperationHistory();
@@ -267,6 +291,7 @@ watch(
     await scrollChatToLatest();
     input.value?.focus();
   },
+  { immediate: true },
 );
 watch(
   () => [
@@ -325,6 +350,7 @@ async function ask() {
 }
 onBeforeUnmount(() => {
   disposed = true;
+  stopPendingRefresh();
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   session.dispose();
 });
