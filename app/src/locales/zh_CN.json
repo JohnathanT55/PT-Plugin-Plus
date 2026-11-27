@@ -294,11 +294,21 @@
     "untitled": "未命名收藏"
   },
   "MyData": {
+    "refreshProgress": {
+      "queued": "排队中",
+      "running": "刷新中",
+      "success": "刷新成功",
+      "failed": "刷新失败",
+      "skipped": "已跳过",
+      "cancelled": "已取消"
+    },
     "HistoryDataView": {
       "action": {
         "viewRaw": "查看原始数据"
       },
       "deleteConfirm": "确认删除这条历史数据吗？",
+      "deleteError": "无法删除选中的历史数据。",
+      "loadError": "无法读取站点的历史数据。",
       "title": "用户历史数据"
     },
     "UserLevelRequirementsTd": {

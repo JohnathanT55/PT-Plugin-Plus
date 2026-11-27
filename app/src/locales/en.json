@@ -294,12 +294,22 @@
     "untitled": "Untitled Favorite"
   },
   "MyData": {
+    "refreshProgress": {
+      "queued": "Queued",
+      "running": "Refreshing",
+      "success": "Refreshed",
+      "failed": "Refresh failed",
+      "skipped": "Skipped",
+      "cancelled": "Cancelled"
+    },
     "HistoryDataView": {
       "action": {
         "viewRaw": "View Raw Data"
       },
       "deleteConfirm": "Confirm to delete this history data?",
-      "title": "User History Data @ "
+      "deleteError": "Could not delete the selected history records.",
+      "loadError": "Could not load the site history.",
+      "title": "User History Data"
     },
     "UserLevelRequirementsTd": {
       "levelList": "User Level List"

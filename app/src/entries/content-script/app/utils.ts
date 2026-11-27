@@ -29,17 +29,20 @@ export const pageType = ref<TPageType>("unknown");
 export async function updatePageType(ptdData: IPtdData = {}) {
   const metadataStore = useMetadataStore();
 
-  pageType.value = "unknown"; // 重置为 unknown
+  // Resolve first, then publish once. Resetting this ref before an await
+  // unmounts App's keyed toolbar page while its click handler is parsing.
+  let nextPageType: TPageType = "unknown";
+  let nextSiteInstance: BittorrentSite | undefined;
   const url = location.href;
 
   if (ptdData.socialSite) {
-    pageType.value = "social";
+    nextPageType = "social";
   } else if (ptdData.siteId) {
     const siteConfig = await metadataStore.getSiteUserConfig(ptdData.siteId);
-    siteInstance.value = await createSiteInstance(ptdData.siteId, siteConfig);
+    nextSiteInstance = await createSiteInstance(ptdData.siteId, siteConfig);
 
-    if (siteInstance.value) {
-      const metadata = siteInstance.value.metadata;
+    if (nextSiteInstance) {
+      const metadata = nextSiteInstance.metadata;
 
       // 首先判断是否为 list 页面
       let listUrlPatterns = [];
@@ -59,17 +62,19 @@ export async function updatePageType(ptdData: IPtdData = {}) {
         listUrlPatterns.some((pattern) => new RegExp(pattern!, "i").test(url)) &&
         !excludeListUrlPatterns.some((pattern) => new RegExp(pattern!, "i").test(url))
       ) {
-        pageType.value = "list";
+        nextPageType = "list";
       } else {
         // 如果不是 list 页面，再判断是否为 detail 页面
         let detailUrlPatterns = metadata.detail?.urlPattern ?? [];
 
         if (detailUrlPatterns.some((pattern) => new RegExp(pattern, "i").test(url))) {
-          pageType.value = "detail";
+          nextPageType = "detail";
         }
       }
     }
   }
+  siteInstance.value = nextSiteInstance;
+  pageType.value = nextPageType;
 }
 
 /** One parser entry for the visible toolbar and the extension's MCP tab bridge. */

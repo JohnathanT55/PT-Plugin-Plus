@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createUserDataRefreshController } from "../../app/src/entries/offscreen/utils/mcpUserDataRefresh.ts";
+import type { IMcpUserDataRefreshProgress } from "../../app/src/entries/shared/mcpUserDataRefreshProgress.ts";
 
 type Result = { status: "success" | "failed"; value?: number };
 let clock = 1_000;
 let next = 0;
 const deferred = new Map<string, { resolve: (value: Result) => void }>();
 const executed: string[] = [];
+const presentations: IMcpUserDataRefreshProgress[] = [];
 const controller = createUserDataRefreshController<Result>({
   now: () => clock,
   createJobId: () => `job-${++next}`,
@@ -17,6 +19,7 @@ const controller = createUserDataRefreshController<Result>({
   isSuccess: (result) => result.status === "success",
   project: async (_siteId, result) => result.value,
   errorMessage: () => "sanitized",
+  onProgress: (data) => presentations.push(data),
 });
 
 const first = controller.start({ siteIds: ["a", "a", "b", "c"], skipReasons: { c: "offline" } });
@@ -58,8 +61,16 @@ assert.equal(progress.status, "partial");
 assert.equal(progress.successCount, 1);
 assert.equal(progress.cancelledCount, 1);
 assert.equal(progress.items.find((item) => item.siteId === "a")?.result, 42);
+assert.deepEqual(presentations.at(-1)?.items, [
+  { siteId: "a", status: "success" },
+  { siteId: "b", status: "cancelled" },
+  { siteId: "c", status: "skipped" },
+], "presentation is limited to status and never exposes raw results");
 
 const second = controller.start({ siteIds: ["d", "e"] });
+assert.equal(presentations.at(-1)?.jobId, second.jobId);
+controller.cancel(first.jobId);
+assert.equal(presentations.at(-1)?.jobId, second.jobId, "older jobs cannot overwrite presentation of a new job");
 await Promise.resolve();
 deferred.get("d")!.resolve({ status: "failed" });
 await new Promise((resolve) => setTimeout(resolve, 0));

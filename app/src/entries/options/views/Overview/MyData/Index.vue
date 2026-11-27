@@ -24,10 +24,12 @@ import NavButton from "@/options/components/NavButton.vue";
 import UserLevelRequirementsTd from "./UserLevelRequirementsTd.vue";
 import BonusFormatSpan from "./BonusFormatSpan.vue";
 import SiteSignInDialog from "./SiteSignInDialog.vue";
+import HistoryDataViewDialog from "./HistoryDataViewDialog.vue";
 
 import { formatRatio } from "./utils/format.ts";
 import { tableData, initTableData, flushSiteLastUserInfo } from "./utils/lastUserData.ts";
 import { resolveOpenSiteIds, resolveRefreshSiteIds } from "./utils/siteActions.ts";
+import { useMcpRefreshProgress } from "./utils/useMcpRefreshProgress.ts";
 
 const { t, locale } = useI18n();
 const router = useRouter();
@@ -35,7 +37,10 @@ const configStore = useConfigStore();
 const runtimeStore = useRuntimeStore();
 const metadataStore = useMetadataStore();
 const tableSelected = ref<TSiteID[]>([]);
+const historySiteId = ref<TSiteID | null>(null);
+const showHistory = ref(false);
 const aiContextSession = createAiPageContextSession("MyData");
+const mcpRefreshStatus = useMcpRefreshProgress();
 
 type TExtendDataTableHeader = DataTableHeader & { props?: any };
 
@@ -205,16 +210,11 @@ async function initPtppTable() {
 
 onMounted(() => void initPtppTable());
 
-// 监听用户信息变化（ offscreen 直接定时刷新的情况 ）
+// MCP and scheduled refreshes update the same metadata as the UI queue.
 watchDebounced(
   () => metadataStore.lastUserInfo,
-  () => {
-    // 此时前端并没有进行刷新，强制更新
-    if (!Object.values(runtimeStore.userInfo.flushPlan).some((isFlushing) => isFlushing)) {
-      initTableData();
-    }
-  },
-  { debounce: 5e3, deep: true },
+  () => void initTableData(),
+  { debounce: 300, deep: true },
 );
 
 async function multiFlush() {
@@ -248,6 +248,11 @@ function viewTimeline() {
 
 function viewStatistic() {
   router.push({ name: "UserDataStatistic" });
+}
+
+function viewHistory(siteId: TSiteID) {
+  historySiteId.value = siteId;
+  showHistory.value = true;
 }
 </script>
 
@@ -605,8 +610,9 @@ function viewStatistic() {
 
       <!-- 更新时间 -->
       <template #item.updateAt="{ item }">
-        <template v-if="item.status === EResultParseStatus.success">
+        <div class="d-inline-flex align-center ga-1 text-no-wrap">
           <v-btn
+            v-if="item.status === EResultParseStatus.success"
             :to="{ name: 'UserDataStatistic', query: { sites: [item.site] } }"
             size="small"
             variant="tonal"
@@ -620,23 +626,46 @@ function viewStatistic() {
                 : "-"
             }}
           </v-btn>
-        </template>
+          <v-btn
+            icon="mdi-history"
+            size="x-small"
+            variant="text"
+            :title="t('MyData.HistoryDataView.title')"
+            :aria-label="t('MyData.HistoryDataView.title')"
+            @click="viewHistory(item.site)"
+          />
+        </div>
       </template>
 
       <template #item.status="{ item }">
-        <v-progress-circular
-          v-if="runtimeStore.userInfo.flushPlan[item.site]"
-          class="ptpp-site-refresh-progress"
-          color="green"
-          indeterminate
-          :title="t('resultParseStatus.working')"
-          :width="3"
-          size="30"
-        />
+        <template v-if="runtimeStore.userInfo.flushPlan[item.site] || mcpRefreshStatus(item.site, item.updateAt) === 'running'">
+          <v-progress-circular
+            class="ptpp-site-refresh-progress"
+            data-refresh-status="running"
+            color="green"
+            indeterminate
+            :title="t('MyData.refreshProgress.running')"
+            :aria-label="t('MyData.refreshProgress.running')"
+            :width="3"
+            size="30"
+          />
+        </template>
+        <span
+          v-else-if="mcpRefreshStatus(item.site, item.updateAt)"
+          class="text-no-wrap"
+          :class="{
+            'text-error': mcpRefreshStatus(item.site, item.updateAt) === 'failed',
+            'text-success': mcpRefreshStatus(item.site, item.updateAt) === 'success',
+          }"
+          :data-refresh-status="mcpRefreshStatus(item.site, item.updateAt)"
+        >
+          {{ t(`MyData.refreshProgress.${mcpRefreshStatus(item.site, item.updateAt)}`) }}
+        </span>
         <ResultParseStatus v-else-if="item.status !== EResultParseStatus.success" :status="item.status" />
       </template>
     </v-data-table>
   </v-card>
+  <HistoryDataViewDialog v-model="showHistory" :site-id="historySiteId" />
 </template>
 
 <style scoped lang="scss">

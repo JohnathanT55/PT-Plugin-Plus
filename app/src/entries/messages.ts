@@ -32,6 +32,7 @@ import type {
 } from "@foundation/backup/retention";
 import type { ISiteSignInResult } from "@/shared/siteSignIn.ts";
 import type { IMcpBridgeStatus, IMcpCommandRequest, IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
+import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import type { IMcpConfirmationExecution } from "@/offscreen/utils/mcpConfirmation.ts";
 
 // 可序列化的种子信息，用于辅种检测
@@ -244,6 +245,7 @@ interface ProtocolMap extends TMessageMap {
   testMcpBridge(): IMcpBridgeStatus;
   syncMcpBridgeConfig(): void;
   setMcpPageContext(data: import("@/shared/mcpBridge.ts").IMcpPageContextRegistration): void;
+  setMcpUserDataRefreshProgress(data: IMcpUserDataRefreshProgress | null): void;
   consumeMcpSearchPresentation(token: string): IMcpSearchPresentationPayload | { status: "pending" | "expired" } | undefined;
   /** Execute a stable business command shared by UI and MCP. */
   executePtpCommand(data: IMcpCommandRequest): unknown;

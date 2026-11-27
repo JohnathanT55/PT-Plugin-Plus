@@ -29,6 +29,7 @@ import type {
 import { pageContextKey, sanitizeMcpPageState, type IMcpPageState } from "@/shared/mcpPageState.ts";
 import { executeBoundedCapability, McpSessionManager } from "./mcpSession.ts";
 import { createMcpBusinessCapabilities } from "./mcpBusinessCapabilities.ts";
+import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import { createMcpSearchCapabilities } from "./mcpSearchCapabilities.ts";
 import { createMcpSettingsCapabilities } from "./mcpSettingsCapabilities.ts";
 import { createMcpReadCapabilities } from "./mcpReadCapabilities.ts";
@@ -165,7 +166,18 @@ const capabilityDescriptors: IMcpCapabilityDescriptor[] = [
     maxResultBytes: 8_192,
   },
 ];
-const mcpBusiness = createMcpBusinessCapabilities((type, data) => sendMessage(type as any, data as any));
+let refreshProgressWrite: Promise<void> = Promise.resolve();
+function publishUserDataRefreshProgress(progress?: IMcpUserDataRefreshProgress) {
+  refreshProgressWrite = refreshProgressWrite
+    .then(async () => { await sendMessage("setMcpUserDataRefreshProgress", progress ?? null); })
+    .catch(() => undefined);
+}
+// A new offscreen instance has no active batch. Drop stale indicators.
+publishUserDataRefreshProgress();
+const mcpBusiness = createMcpBusinessCapabilities(
+  (type, data) => sendMessage(type as any, data as any),
+  publishUserDataRefreshProgress,
+);
 const confirmationStore = new McpConfirmationStore();
 const mcpFiles = createMcpFileCapabilities((type, data) => sendMessage(type as any, data as any), confirmationStore);
 const mcpContent = createMcpContentCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });

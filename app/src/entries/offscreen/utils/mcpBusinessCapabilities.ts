@@ -12,8 +12,22 @@ import {
   redactMcpText,
 } from "@/shared/mcpRedaction.ts";
 import { projectBackupFile, projectBackupPreview } from "./mcpBackupProjection.ts";
-import { mcpHistoryMetricFields, projectHistoryRows, summarizeHistoryRows } from "./mcpUserDataAnalytics.ts";
+import {
+  mcpHistoryMetricFields,
+  projectHistoryRows,
+  projectStatisticChart,
+  projectTimelineChart,
+  resolveHistoryMetric,
+  summarizeHistoryRows,
+} from "./mcpUserDataAnalytics.ts";
 import { createUserDataRefreshController } from "./mcpUserDataRefresh.ts";
+import {
+  countMcpChartExportPoints,
+  createChartExportPayload,
+  renderMcpChartPng,
+  validateMcpChartExport,
+} from "./mcpChartExport.ts";
+import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 
 import type {
   IMcpCapabilityDescriptor,
@@ -21,6 +35,7 @@ import type {
   TMcpCapabilityName,
 } from "@/shared/mcpBridge.ts";
 import type { IMcpToolRequest } from "@/shared/mcpBridge.ts";
+import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
 
 /**
@@ -131,6 +146,40 @@ const businessSchemas: Partial<Record<TMcpCapabilityName, { inputSchema: TJsonSc
       from: { type: "string", maxLength: 32 },
       to: { type: "string", maxLength: 32 },
     }),
+    outputSchema: { type: "object" },
+  },
+  "ptpp.charts.timeline": {
+    inputSchema: objectSchema({
+      siteIds: { type: "array", items: { type: "string" }, maxItems: 50 },
+      from: { type: "string", maxLength: 32 },
+      to: { type: "string", maxLength: 32 },
+      metric: { type: "string", enum: [...mcpHistoryMetricFields] },
+      chartType: { type: "string", enum: ["line"] },
+      ...paginationProperties,
+    }),
+    outputSchema: { type: "object" },
+  },
+  "ptpp.charts.statistic": {
+    inputSchema: objectSchema({
+      siteIds: { type: "array", items: { type: "string" }, maxItems: 50 },
+      from: { type: "string", maxLength: 32 },
+      to: { type: "string", maxLength: 32 },
+      metric: { type: "string", enum: [...mcpHistoryMetricFields] },
+      chartType: { type: "string", enum: ["bar"] },
+    }),
+    outputSchema: { type: "object" },
+  },
+  "ptpp.charts.export": {
+    inputSchema: objectSchema(
+      {
+        chartType: { type: "string", enum: ["line", "bar"] },
+        metric: { type: "string", enum: [...mcpHistoryMetricFields] },
+        siteIds: { type: "array", items: { type: "string" }, maxItems: 12 },
+        from: { type: "string", maxLength: 32 },
+        to: { type: "string", maxLength: 32 },
+      },
+      ["chartType", "metric"],
+    ),
     outputSchema: { type: "object" },
   },
   "ptpp.downloaders.list": {
@@ -491,7 +540,10 @@ async function getSiteDisplayName(sendMessage: TMcpMessage, siteId: string): Pro
   }
 }
 
-export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBusinessRegistry {
+export function createMcpBusinessCapabilities(
+  sendMessage: TMcpMessage,
+  onRefreshProgress?: (progress: IMcpUserDataRefreshProgress) => void,
+): IMcpBusinessRegistry {
   const jobs = new Map<string, ISearchJob>();
   const descriptors = (
     [
@@ -514,6 +566,21 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
         "ptpp.user_data.statistic",
         "query",
         "读取用户数据历史统计汇总的脱敏指标；不返回用户名、用户 ID、Cookie 或站点地址。",
+      ],
+      [
+        "ptpp.charts.timeline",
+        "query",
+        "返回可直接绘制折线图的脱敏时间序列；不返回用户名、用户 ID、Cookie 或站点地址。",
+      ],
+      [
+        "ptpp.charts.statistic",
+        "query",
+        "返回可直接绘制柱状图的脱敏站点汇总；不返回用户名、用户 ID、Cookie 或站点地址。",
+      ],
+      [
+        "ptpp.charts.export",
+        "query",
+        "在扩展本地生成 PNG 图表并返回短期 outputRef；图片正文不会经过 MCP。结果最多 120 个数据点、12 个站点，需另行使用确认式 files.export 保存。",
       ],
       ["ptpp.downloaders.list", "query", "读取下载器的非敏感配置摘要。"],
       ["ptpp.downloaders.status", "query", "读取下载器实时状态。"],
@@ -549,6 +616,7 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
 
   const handlers = new Map<TMcpCapabilityName, (input: unknown) => Promise<unknown>>();
   const refreshController = createUserDataRefreshController<IUserInfo>({
+    onProgress: onRefreshProgress,
     execute: async (siteId) => (await sendMessage("getSiteUserInfoResult", siteId)) as IUserInfo,
     isSuccess: (result) => result?.status === EResultParseStatus.success,
     project: (siteId, result) => projectUser(siteId, result),
@@ -628,6 +696,52 @@ export function createMcpBusinessCapabilities(sendMessage: TMcpMessage): IMcpBus
   handlers.set("ptpp.user_data.statistic", async (input) => {
     const rows = await loadHistoryRows(input);
     return summarizeHistoryRows(rows);
+  });
+  handlers.set("ptpp.charts.timeline", async (input) => {
+    const rows = await loadHistoryRows(input);
+    const metric = resolveHistoryMetric(
+      input && typeof input === "object" ? (input as Record<string, unknown>).metric : undefined,
+      "uploaded",
+    );
+    const page = paginate(rows, input);
+    return projectTimelineChart(page, metric);
+  });
+  handlers.set("ptpp.charts.statistic", async (input) => {
+    const rows = await loadHistoryRows(input);
+    const metric = resolveHistoryMetric(
+      input && typeof input === "object" ? (input as Record<string, unknown>).metric : undefined,
+      "uploaded",
+    );
+    const summary = summarizeHistoryRows(rows);
+    return projectStatisticChart(summary, metric);
+  });
+  handlers.set("ptpp.charts.export", async (input) => {
+    const value = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+    if (value.chartType !== "line" && value.chartType !== "bar") throw new Error("chartType must be line or bar");
+    const metric = resolveHistoryMetric(value.metric, "uploaded");
+    const rows = await loadHistoryRows(input);
+    const sites = new Set(rows.map((row) => row.siteId));
+    if (sites.size > 12)
+      throw new Error("chart export supports at most 12 sites; provide a narrower siteIds selection");
+    const payload = createChartExportPayload(value.chartType, metric, rows);
+    validateMcpChartExport(payload);
+    const base64 = await renderMcpChartPng(
+      payload,
+      value.chartType === "line" ? "User Data Timeline" : "User Data Statistics",
+    );
+    const filename = value.chartType === "line" ? "ptpp-user-data-timeline.png" : "ptpp-user-data-statistic.png";
+    const output = mcpLocalReferences.put("output", { text: base64, mimeType: "image/png", filename });
+    return {
+      status: "preview",
+      chartType: value.chartType,
+      metric,
+      siteCount: sites.size,
+      dataPointCount: countMcpChartExportPoints(payload),
+      outputRef: output.ref,
+      outputExpiresAt: output.expiresAt,
+      fileCreated: false,
+      localFileRequired: true,
+    };
   });
   handlers.set("ptpp.downloaders.list", async (input) => {
     const list = (await sendMessage("getDownloaderList")) as Array<{

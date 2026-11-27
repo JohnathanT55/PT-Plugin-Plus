@@ -92,6 +92,20 @@ function handleSnapshotsDeleted() {
   toDeleteIds.value = [];
 }
 
+/**
+ * Keep the local selection bounded by the metadata store.  Snapshot metadata
+ * can change outside this component (for example after an MCP delete or a
+ * restore), so relying only on the local delete callback leaves stale IDs in
+ * the table and in the published MCP page state.
+ */
+function reconcileSnapshotSelection() {
+  const availableIds = new Set(metadataStore.getSearchSnapshotList.map(({ id }) => id));
+  const nextSelection = tableSelected.value.filter((id) => availableIds.has(id));
+  if (nextSelection.length !== tableSelected.value.length) {
+    tableSelected.value = nextSelection;
+  }
+}
+
 async function clearAllSearchSnapshots() {
   const count = metadataStore.getSearchSnapshotList.length;
   if (!count || !confirm(t("SearchResultSnapshot.clearConfirm", { count }))) return;
@@ -108,7 +122,17 @@ async function clearAllSearchSnapshots() {
   }
 }
 
-watch([tableSelected, tableWaitFilter, () => configStore.tableBehavior.SearchResultSnapshot.sortBy, () => configStore.tableBehavior.SearchResultSnapshot.itemsPerPage], publishMcpState, { deep: true });
+watch(
+  [
+    tableSelected,
+    tableWaitFilter,
+    () => configStore.tableBehavior.SearchResultSnapshot.sortBy,
+    () => configStore.tableBehavior.SearchResultSnapshot.itemsPerPage,
+  ],
+  publishMcpState,
+  { deep: true },
+);
+watch(() => metadataStore.getSearchSnapshotList.map(({ id }) => id), reconcileSnapshotSelection, { deep: true });
 onMounted(publishMcpState);
 onBeforeUnmount(() => clearMcpPageState("snapshot"));
 </script>

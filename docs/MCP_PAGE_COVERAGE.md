@@ -26,8 +26,8 @@
 | 稳定 ID / 操作族 | 对应控件或字段 | 当前入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
 | `ui.routes` / `ui.open` | 左侧导航、返回、帮助、打开指定页面或设置子页 | `options/plugins/router.ts`、`Layout/Navigation.vue`、`openOptionsPage` | 已接入 16 个可独立打开的内部页面及根路由生命周期发布；不接受外部 URL，实机逐页上下文读取通过。依赖链接参数的 `link-push` 不属于普通导航目录，避免关闭当前标签；搜索结果已有专用 `search.present` | 重复点击当前设置页不空白；没有页面时能打开正确路由；链接推送保留独立确认流程 |
-| `ui.page_state` | 当前路由、打开的表单、选择记录、筛选、排序、分页、可见列 | 各页 tableBehavior、runtime store | **已接入页面上下文的实例 ID、受限状态投影和旧调用兼容；搜索快照、下载历史、收藏页已发布选中/筛选/排序/分页**；其余页面仍待接入 | 稳定记录 ID；多页面实例明确目标；跨页不串选中状态 |
-| `ui.selection` / `ui.table` | 单选/多选、全选/反选、翻页、排序、列选择、行展开 | `ResponsiveDataTable.vue`、`CheckSwitchButton.vue`、各页 refs | 待接入；不得只改返回数据而不更新可见页面 | 不存在/已删除记录不保留选择；搜索分页上限保持现行策略 |
+| `ui.page_state` | 当前路由、打开的表单、选择记录、筛选、排序、分页、可见列 | 各页 tableBehavior、runtime store | **已接入页面上下文的实例 ID、受限状态投影和旧调用兼容；搜索快照、下载历史、收藏页已发布选中/筛选/排序/分页；快照元数据外部变化会自动清理幽灵选择并重新发布状态**；其余页面仍待接入 | 稳定记录 ID；多页面实例明确目标；跨页不串选中状态 |
+| `ui.selection` / `ui.table` | 单选/多选、全选/反选、翻页、排序、列选择、行展开 | `ResponsiveDataTable.vue`、`CheckSwitchButton.vue`、各页 refs | 快照页面已在外部元数据删除/恢复后过滤不存在的选择；其余页面仍待接入；不得只改返回数据而不更新可见页面 | 不存在/已删除记录不保留选择；搜索分页上限保持现行策略 |
 | `forms.describe` / `forms.draft` / `forms.validate` | 表单字段、默认值、枚举、动态字段、编辑草稿、重置/取消 | 设置 Editor、各 Dialog、`mcpSettingsCapabilities.ts`、动态配置/备份 capability | **已接入常规设置非敏感标量分组、下载器/站点/搜索方案/备份动态 schema、草稿和同源校验**；敏感值通过页面本地输入或 `secretRef`，文件通过 `fileRef`/`outputRef` | UI 与 MCP 使用同一校验；取消不写存储；条件字段不会丢失 |
 | `operations.prepare` / `operations.confirm` / `operations.status` | 保存、删除、批量执行、确认/取消、进度与重试 | `mcpConfirmation.ts`、`mcpActionCapabilities.ts`、`mcpOperationService.ts`、`AiAssistantDialog.vue`、durable tasks | **MCP proposal 在确认前写入 pending journal；新增 `ptpp.operations.pending` 查询和 `ptpp.operations.cancel` 无副作用取消；AI 浮窗可恢复尚未过期的确认卡并确认/取消，打开期间会定时同步外部新提案；Logger 确认/取消路径已独立接线并共享状态解释**；全部页面动作统一接线仍待完成 | 审批绑定参数/资源版本；失败不显示成功；重复调用不重复执行 |
 | `operations.list/get/pending/cancel` | 写操作记录、详情与待确认操作 | `mcpOperationService.ts`、`AiAssistantDialog.vue`、当前 `logger.ts` | command 进入 operation journal；Logger 和 AI 浮窗展示受限记录并可确认/取消；终态、失败和取消共用解释，错误正文不持久化。公开审计使用这些受限接口，不新增原始 `audit.get/export`；完整分页详情、脱敏记录的受控本地导出及更多业务入口接线仍待完成 | 覆盖 UI/MCP/AI/计划任务；记录摘要而非秘密；保留期及容量 |
@@ -45,13 +45,14 @@
 | 稳定 ID / 操作族 | 按钮与字段 | 源文件 / 共用入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
 | `user_data.get` | 当前统计、下一等级、注册时长、状态、缺口 | `Overview/MyData/Index.vue`、`getSiteUserInfo` | `ptpp.user_data.get` 已注册 | 注册日期/时长/全部等级门槛完整；不因脱敏失去分析意义 |
-| `user_data.refresh` / `user_data.refresh_batch` / `user_data.refresh_status` / `user_data.cancel_refresh` | 选中/全部刷新、单站刷新、队列取消与进度 | `mcpUserDataRefresh.ts`、`mcpBusinessCapabilities.ts`、UI 共享 command、`utils/lastUserData.ts` | MCP 异步批次已真实验证去重、busy、进度、取消排队项、完成后数据更新与取消项不变；取消只针对该 MCP job，不清空 UI 的独立刷新队列。状态列完整视觉同步仍待验收 | 显式 all 或非空 siteIds；进行中的请求不伪装为可撤回；区分运行、完成、失败和部分完成 |
-| `sites.open` | 批量打开、单站标题链接、规则/等级链接 | `executePtpCommand` → `sites.open`、`multiOpen`、`openSiteTabs`、`UserLevelsComponent.vue` | 批量打开已由 UI 与 MCP 复用 command；MCP 只返回数量，不返回站点 URL；单站规则/等级链接仍待接入 | 无选中打开全部、有选中仅打开选中；业务链接在本机解析 |
-| `user_data.history` / `user_data.history_delete` | 历史列表、原始记录详情、单日/批量删除 | `HistoryDataViewDialog.vue`、`executePtpCommand` → `user_data.history_delete`、`getSiteUserInfo`、`removeSiteUserInfo` | 已接入分页/指定日安全详情及确认删除；UI 删除已复用 command；保留下级门槛和注册时长，注明按当前定义计算；MCP 确认期间目标变化、页面选择同步和真实验收待完成 | 日期/站点边界；删除不误改其他站点；详情不原样外泄身份 |
-| `user_data.export` | CSV/JSON、导出字段选择、历史导出 | `ExportUserInfoDialog.vue`、`exportSiteHistoryData`、`mcpUserDataHistoryCapabilities.ts` | 已接入字段白名单和分页导出预览，支持 JSON/CSV 并生成短期本地 `outputRef`；正文不返回 MCP；JSON 的 `files.export` 确认落盘已完成真实回归，CSV 格式由自动测试覆盖，页面同步仍待验收 | 输出与选定日期/字段一致；必要列保留；文件正文只在扩展本地流转 |
-| `user_data.display` | 加入时间格式、等级条件显示、数字简化、表格列 | `Index.vue`、`UserLevelShowSpan.vue`、`myDataTableControl` | 待接入 | 只变显示不改统计值；主题/重新进入后持久化符合 UI |
-| `charts.timeline` | 打开时间线；昵称、标题、背景色、顶部/时间线、图标模糊、总计/站点字段、日期格式、站点选择；保存/导出图片 | `UserDataTimeline/Index.vue`、`userDataTimelineControl` | `user_data.timeline` 已提供按日期/站点过滤的安全历史分页并通过真实读取验证；图表参数和图片导出待接入 | 数据读取与画图状态分离；图片导出需真实渲染，不冒充数据导出 |
-| `charts.statistic` | 打开统计图；图表开关、日期范围/预设、占比阈值、站点、昵称；保存/导出图片 | `UserDataStatistic/Index.vue`、`userStatisticControl` | `user_data.statistic` 已按各站点最新快照汇总，并与真实历史分页独立交叉验证；图表参数和图片导出待接入 | 不把累计数值跨日期相加；日期和站点过滤一致；导出不泄露未经选择的账号身份 |
+| `user_data.refresh` / `user_data.refresh_batch` / `user_data.refresh_status` / `user_data.cancel_refresh` | 选中/全部刷新、单站刷新、队列取消与进度 | `mcpUserDataRefresh.ts`、`mcpBusinessCapabilities.ts`、UI 共享 command、`utils/lastUserData.ts` | 已验证去重、busy、逐站进度、页面重载后状态恢复、取消排队项、失败状态与成功后数据更新。取消只针对该 MCP job | 显式 all 或非空 siteIds；进行中的请求不伪装为可撤回；区分运行、完成、失败和部分完成 |
+| `sites.open` | 批量打开、单站主页 | `executePtpCommand` → `sites.open`、`multiOpen`、`openSiteTabs` | 批量打开由 UI 与 MCP 复用 command，单站可用一个 site ID；MCP 只返回数量，不返回站点 URL。等级门槛与缺口由 `user_data.get` 读取 | 无选中打开全部、有选中仅打开选中；业务链接在本机解析 |
+| `user_data.history` / `user_data.history_delete` | 历史列表、原始记录详情、单日/批量删除 | `HistoryDataViewDialog.vue`、`executePtpCommand` → `user_data.history_delete`、`getSiteUserInfo`、`removeSiteUserInfo` | 已验收分页/指定日安全详情、目标变化冲突、确认删除和弹窗选择同步。UI 删除复用 command；等级和时长按当前定义计算 | 日期/站点边界；删除不误改其他站点；详情不原样外泄身份 |
+| `user_data.export` | CSV/JSON、导出字段选择、历史导出 | `ExportUserInfoDialog.vue`、`exportSiteHistoryData`、`mcpUserDataHistoryCapabilities.ts` | 字段白名单和分页预览生成短期本地 `outputRef`；JSON/CSV 已验证经 `files.export` 确认落盘 | 文件只包含选定字段；文件正文只在扩展本地流转 |
+| `settings.form`（`userData`） | 加入时间格式、等级条件显示、数字简化、表格列 | `Index.vue`、`UserLevelShowSpan.vue`、`myDataTableControl`、`tableBehavior.MyData.columns` | 显示选项和列白名单已接入统一设置表单及写入确认；列显示变更、重载和恢复已实测；站点与状态列保留 | 只变显示不改统计值；使用原有表格顺序 |
+| `charts.timeline` | 打开时间线；昵称、标题、背景色、顶部/时间线、图标模糊、总计/站点字段、日期格式、站点选择 | `UserDataTimeline/Index.vue`、`userDataTimelineControl` | 按日期/站点过滤的历史分页、指标白名单和脱敏折线序列已测试 | 数据读取与画图状态分离；导出由 `charts.export` 提供 |
+| `charts.statistic` | 打开统计图；图表开关、日期范围/预设、占比阈值、站点、昵称 | `UserDataStatistic/Index.vue`、`userStatisticControl` | 已按各站点最新快照汇总，并与历史分页独立交叉验证；脱敏柱状序列已测试 | 不把累计数值跨日期相加；日期和站点过滤一致 |
+| `charts.export` | 按站点、日期、指标导出折线或柱状 PNG | `mcpChartExport.ts`、`mcpBusinessCapabilities.ts`、`files.export` | 两类 PNG 已在真实浏览器中验证：确认前无文件，确认后落盘且可正常解码。MCP 只获得临时引用和摘要 | 最多 12 站、120 个绘图点和 8 MiB PNG；不包含账号身份或原始站点 ID |
 
 ### 3.2 搜索结果、影片资料及顶部搜索
 

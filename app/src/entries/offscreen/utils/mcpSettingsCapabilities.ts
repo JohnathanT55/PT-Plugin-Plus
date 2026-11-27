@@ -18,7 +18,7 @@ const GROUPS: Record<string, { label: string; description: string; paths: string
   interface: { label: "界面与交互", description: "主题、导航栏和表格行为", paths: ["lang", "theme", "isNavBarOpen", "ignoreWrongPixelRatio", "showReleaseNoteOnVersionChange", "saveTableBehavior", "enableTableMultiSort"] },
   toolbar: { label: "站点工具栏", description: "站点页面工具栏的停靠位置和交互", paths: ["contentScript"] },
   browser: { label: "浏览器集成", description: "右键菜单和浏览器页面集成", paths: ["contextMenus"] },
-  userData: { label: "用户数据", description: "用户数据刷新、重试和概览显示", paths: ["userInfo", "myDataTableControl", "userDataTimelineControl", "userStatisticControl", "userName"] },
+  userData: { label: "用户数据", description: "用户数据刷新、重试和概览显示", paths: ["userInfo", "myDataTableControl", "userDataTimelineControl", "userStatisticControl", "tableBehavior.MyData.columns", "userName"] },
   search: { label: "搜索", description: "搜索并发、结果展示和筛选行为", paths: ["searchEntity", "mediaServerEntity", "searchEntifyControl"] },
   movies: { label: "影片资料", description: "影片资料 provider、缓存和评分行为", paths: ["socialSiteInformation"] },
   download: { label: "下载", description: "下载历史、客户端刷新和下载确认", paths: ["download"] },
@@ -41,6 +41,13 @@ for (const path of ["contextMenus.enabled", "contextMenus.allowSelectionTextSear
 add("userInfo.queueConcurrency", "number", { min: 1, max: 20 }); add("userInfo.alwaysPickLastUserInfo", "boolean"); add("userInfo.showDeadSiteInOverview", "boolean"); add("userInfo.showPassedSiteInOverview", "boolean"); add("userInfo.autoReflush.enabled", "boolean"); add("userInfo.autoReflush.afterTime", "string"); add("userInfo.autoReflush.interval", "number", { min: 1, max: 24 }); add("userInfo.autoReflush.retry.max", "number", { min: 0, max: 10 }); add("userInfo.autoReflush.retry.interval", "number", { min: 1, max: 60 });
 for (const path of ["myDataTableControl.showSiteName", "myDataTableControl.showUnreadMessage", "myDataTableControl.showUserName", "myDataTableControl.normalizeLevelName", "myDataTableControl.showLevelRequirement", "myDataTableControl.onlyShowUserLevelRequirement", "myDataTableControl.showNextLevelInTable", "myDataTableControl.showNextLevelInDialog", "myDataTableControl.showHnR", "myDataTableControl.showSeedingBonus", "myDataTableControl.updateAtFormatAsAlive", "myDataTableControl.showIntervalAsDate", "myDataTableControl.simplifyBonusNumbers", "myDataTableControl.showBonusNeededInterval"]) add(path, "boolean");
 add("myDataTableControl.joinTimeFormat", "string", { values: ["alive", "added", "aliveWeek"] });
+// Keys from the existing My Data column picker. The view still fixes the
+// column order and keeps the site and status columns visible.
+const myDataColumns = [
+  "siteUserConfig.sortIndex", "name", "levelName", "uploaded", "trueUploaded", "ratio", "trueRatio", "uploads",
+  "seeding", "seedingSize", "bonus", "bonusPerHour", "invites", "joinTime", "lastAccessAt", "updateAt", "status",
+];
+add("tableBehavior.MyData.columns", "stringArray", { values: myDataColumns, maxItems: myDataColumns.length });
 add("searchEntifyControl.hiddenTagNames", "stringArray", { maxItems: 100, maxLength: 120 });
 add("userDataTimelineControl.title", "string"); add("userDataTimelineControl.showTop", "boolean"); add("userDataTimelineControl.showTimeline", "boolean"); add("userDataTimelineControl.backgroundColor", "string"); add("userDataTimelineControl.dateFormat", "string", { values: ["time_added", "time_alive"] }); add("userDataTimelineControl.faviconBlue", "number", { min: 0, max: 10 });
 for (const field of ["uploads", "uploaded", "downloaded", "seeding", "seedingSize", "bonus", "bonusPerHour", "ratio"]) add(`userDataTimelineControl.showField.${field}`, "boolean");
@@ -66,6 +73,10 @@ function setAt(value: JsonObject, path: string, next: unknown): void {
   current[segments.at(-1)!] = next;
 }
 function clone<T>(value: T): T { return structuredClone(value); }
+function sameSettingValue(left: unknown, right: unknown): boolean {
+  return Object.is(left, right) || (Array.isArray(left) && Array.isArray(right) &&
+    left.length === right.length && left.every((item, index) => Object.is(item, right[index])));
+}
 function redactValue(path: string, value: unknown): unknown {
   if (SECRET_PATH.test(path)) return value === undefined || value === "" ? "[未配置]" : "[已配置]";
   if (URL_PATH.test(path) && typeof value === "string") return value ? "[已配置]" : "[未配置]";
@@ -96,9 +107,9 @@ function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[], b
     const current = getAt(config, change.path); const candidate = change.value;
     if (rule.kind === "boolean" && typeof candidate !== "boolean") errors.push({ path: change.path, message: "必须是布尔值" });
     else if (rule.kind === "number" && (typeof candidate !== "number" || !Number.isFinite(candidate) || (rule.min !== undefined && candidate < rule.min) || (rule.max !== undefined && candidate > rule.max))) errors.push({ path: change.path, message: `数值范围必须为 ${rule.min ?? "-∞"} 到 ${rule.max ?? "∞"}` });
-    else if (rule.kind === "stringArray" && (!Array.isArray(candidate) || candidate.length > (rule.maxItems ?? 100) || candidate.some((item) => typeof item !== "string" || item.length > (rule.maxLength ?? 120)) || new Set(candidate).size !== candidate.length)) errors.push({ path: change.path, message: `必须是最多 ${rule.maxItems ?? 100} 个不重复文本的列表` });
+    else if (rule.kind === "stringArray" && (!Array.isArray(candidate) || candidate.length > (rule.maxItems ?? 100) || candidate.some((item) => typeof item !== "string" || item.length > (rule.maxLength ?? 120) || (rule.values && !rule.values.includes(item))) || new Set(candidate).size !== candidate.length)) errors.push({ path: change.path, message: rule.values ? `只能从以下字段中选择，且不可重复：${rule.values.join(", ")}` : `必须是最多 ${rule.maxItems ?? 100} 个不重复文本的列表` });
     else if (rule.kind === "string" && (typeof candidate !== "string" || (rule.values && !rule.values.includes(candidate)))) errors.push({ path: change.path, message: rule.values ? `只能是 ${rule.values.join(", ")}` : "必须是文本" });
-    else if (JSON.stringify(current) !== JSON.stringify(candidate)) { setAt(next, change.path, candidate); diff.push({ path: change.path, before: redactValue(change.path, current), after: redactValue(change.path, candidate) }); }
+    else if (!sameSettingValue(current, candidate)) { setAt(next, change.path, candidate); diff.push({ path: change.path, before: redactValue(change.path, current), after: redactValue(change.path, candidate) }); }
   }
   errors.push(...validateConditionalSettings(next, backupServers, new Set(changes.map(({ path }) => path))));
   return { next, diff, errors };
@@ -127,8 +138,12 @@ function settingFields(requested?: Set<string>) {
         ...(rule.min !== undefined ? { minimum: rule.min } : {}),
         ...(rule.max !== undefined ? { maximum: rule.max } : {}),
         ...(rule.maxLength !== undefined && rule.kind === "string" ? { maxLength: rule.maxLength } : {}),
-        ...(rule.values ? { enum: [...rule.values] } : {}),
-        ...(rule.kind === "stringArray" ? { items: { type: "string", maxLength: rule.maxLength }, maxItems: rule.maxItems } : {}),
+        ...(rule.values && rule.kind !== "stringArray" ? { enum: [...rule.values] } : {}),
+        ...(rule.kind === "stringArray" ? {
+          items: { type: "string", maxLength: rule.maxLength, ...(rule.values ? { enum: [...rule.values] } : {}) },
+          maxItems: rule.maxItems,
+          uniqueItems: true,
+        } : {}),
       },
     }];
   });
@@ -148,7 +163,7 @@ function approvalConflicts(config: IConfigPiniaStorageSchema, changes: Change[],
     // value at preview time. It still needs the same concurrency protection.
     const expected = original ? original.before : value;
     const current = getAt(config, path);
-    if (Object.is(current, expected)) return [];
+    if (sameSettingValue(current, expected)) return [];
     return [{ path, before: expected, current, after: value, message: "该设置在确认期间已改变，请重新预览修改" }];
   });
 }

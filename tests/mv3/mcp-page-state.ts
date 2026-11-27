@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { opaquePageItemId, pageContextKey, sanitizeMcpPageState } from "../../app/src/entries/shared/mcpPageState.ts";
 
 const state = sanitizeMcpPageState({
@@ -6,7 +7,10 @@ const state = sanitizeMcpPageState({
   visible: true,
   selectionIds: ["a", "a", "b"],
   filters: { site: "audiences", minSize: 10, password: "must-not-pass", url: "https://private.invalid" },
-  sortBy: [{ key: "seeders", order: "desc" }, { key: "bad", order: "sideways" }],
+  sortBy: [
+    { key: "seeders", order: "desc" },
+    { key: "bad", order: "sideways" },
+  ],
   page: 2,
   itemsPerPage: 50,
   formId: "search-form",
@@ -22,4 +26,23 @@ assert.equal(pageContextKey("search", "instance-1"), "search:instance-1");
 assert.equal(pageContextKey("search"), "search:legacy");
 assert.equal(opaquePageItemId("https://private.invalid/item/1"), "item-79183b32");
 assert.equal(sanitizeMcpPageState({ filters: { password: "x" } }), undefined);
-console.log("MCP page-state projection tests passed: bounded state, secret-key filtering, stable selection and instance keys.");
+
+const snapshotView = readFileSync("app/src/entries/options/views/Overview/SearchResultSnapshot/Index.vue", "utf8");
+assert.match(
+  snapshotView,
+  /function reconcileSnapshotSelection\(\)/,
+  "snapshot page has an external-selection reconciliation helper",
+);
+assert.match(
+  snapshotView,
+  /metadataStore\.getSearchSnapshotList\.map\(\(\{ id \}\) => id\)/,
+  "snapshot selection is bounded by the current metadata IDs",
+);
+assert.match(
+  snapshotView,
+  /watch\(\(\) => metadataStore\.getSearchSnapshotList\.map\(\(\{ id \}\) => id\), reconcileSnapshotSelection/,
+  "external snapshot changes trigger selection reconciliation",
+);
+console.log(
+  "MCP page-state projection tests passed: bounded state, secret-key filtering, stable selection and instance keys.",
+);

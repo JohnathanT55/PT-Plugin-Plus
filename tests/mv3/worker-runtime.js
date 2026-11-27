@@ -103,6 +103,7 @@ const downloadMenuSource = fs.readFileSync(
   path.join(root, "app/src/entries/content-script/app/components/DownloadTargetMenu.vue"),
   "utf8",
 );
+const outsidePointerSource = fs.readFileSync(path.join(root, "app/src/entries/shared/outsidePointer.ts"), "utf8");
 const contentToolbarSource = fs.readFileSync(path.join(root, "app/src/entries/content-script/app/App.vue"), "utf8");
 const speedDialSource = fs.readFileSync(
   path.join(root, "app/src/entries/content-script/app/components/SpeedDialBtn.vue"),
@@ -250,8 +251,9 @@ assert(
 assert(!downloadMenuSource.includes("<v-menu"), "download-to uses the PTPP anchored menu instead of a PTD overlay");
 assert(downloadMenuSource.includes('role="menu"'), "download-to anchored menu preserves menu semantics");
 assert(
-  downloadMenuSource.includes('window.addEventListener("keydown"') &&
-    downloadMenuSource.includes('document.addEventListener("pointerdown"'),
+  downloadMenuSource.includes("listenForOutsidePointer") &&
+    outsidePointerSource.includes('ownerDocument.addEventListener("pointerdown"') &&
+    outsidePointerSource.includes('shadowRoot?.addEventListener("pointerdown"'),
   "download-to menu closes across the shadow-root boundary",
 );
 assert(

@@ -7,6 +7,7 @@ import type { ToolbarDockSide } from "@/shared/types.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { buildSiteDownloadMenuTargets, type DownloadMenuTarget } from "@/shared/downloadTarget.ts";
+import { listenForOutsidePointer } from "@/shared/outsidePointer.ts";
 import { sendTorrentToDownloader, type SendTorrentSummary } from "./SentToDownloaderDialog/utils.ts";
 
 const props = withDefaults(
@@ -105,10 +106,7 @@ function closeMenu() {
   showMenu.value = false;
 }
 
-function closeOnOutsidePointer(event: Event) {
-  const path = event.composedPath();
-  if (anchor.value && !path.includes(anchor.value) && (!menu.value || !path.includes(menu.value))) closeMenu();
-}
+let stopOutsidePointer: (() => void) | undefined;
 
 function closeOnEscape(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
@@ -119,12 +117,13 @@ function closeOnEscape(event: KeyboardEvent) {
 
 watch(showMenu, (open) => {
   if (open) {
-    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    if (anchor.value) stopOutsidePointer = listenForOutsidePointer(anchor.value, () => [anchor.value, menu.value], closeMenu);
     window.addEventListener("keydown", closeOnEscape, true);
     window.addEventListener("resize", closeMenu, true);
     window.addEventListener("scroll", closeMenu, true);
   } else {
-    document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+    stopOutsidePointer?.();
+    stopOutsidePointer = undefined;
     window.removeEventListener("keydown", closeOnEscape, true);
     window.removeEventListener("resize", closeMenu, true);
     window.removeEventListener("scroll", closeMenu, true);
@@ -132,7 +131,7 @@ watch(showMenu, (open) => {
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  stopOutsidePointer?.();
   window.removeEventListener("keydown", closeOnEscape, true);
   window.removeEventListener("resize", closeMenu, true);
   window.removeEventListener("scroll", closeMenu, true);

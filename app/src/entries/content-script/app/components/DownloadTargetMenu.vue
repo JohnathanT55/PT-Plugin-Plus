@@ -7,6 +7,7 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { buildSiteDownloadMenuTargets, type DownloadMenuTarget } from "@/shared/downloadTarget.ts";
+import { listenForOutsidePointer } from "@/shared/outsidePointer.ts";
 import { sendTorrentToDownloader } from "@/options/components/SentToDownloaderDialog/utils.ts";
 
 import type { IPtdData } from "../utils.ts";
@@ -43,6 +44,7 @@ function targetTitle(target: DownloadMenuTarget): string {
 }
 
 async function openTargetMenu() {
+  if (loading.value) return;
   if (showMenu.value) {
     showMenu.value = false;
     return;
@@ -86,11 +88,7 @@ function adjustMenuToViewport() {
 
 defineExpose({ openTargetMenu });
 
-function closeOnOutsidePointer(event: Event) {
-  if (showMenu.value && menuAnchor.value && !event.composedPath().includes(menuAnchor.value)) {
-    showMenu.value = false;
-  }
-}
+let stopOutsidePointer: (() => void) | undefined;
 
 function closeOnEscape(event: KeyboardEvent) {
   if (showMenu.value && event.key === "Escape") {
@@ -101,15 +99,17 @@ function closeOnEscape(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  // The toolbar lives in a shadow root. Listen above that boundary so clicks
-  // on the tracker page and Escape both close the anchored menu.
-  document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+  if (menuAnchor.value) {
+    stopOutsidePointer = listenForOutsidePointer(menuAnchor.value, () => [menuAnchor.value, menuElement.value], () => {
+      showMenu.value = false;
+    });
+  }
   window.addEventListener("keydown", closeOnEscape, true);
   window.addEventListener("resize", adjustMenuToViewport, true);
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  stopOutsidePointer?.();
   window.removeEventListener("keydown", closeOnEscape, true);
   window.removeEventListener("resize", adjustMenuToViewport, true);
 });

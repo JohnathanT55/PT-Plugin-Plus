@@ -1,11 +1,11 @@
+import type { IMcpUserDataRefreshProgress, RefreshItemStatus } from "../../shared/mcpUserDataRefreshProgress.ts";
+
 /**
  * Bounded, one-at-a-time user-data refresh batches for MCP.
  * The scheduler is browser independent; callers provide execution, status and
  * clock functions so cancellation and expiry are deterministic in tests.
  */
 export type RefreshSkipReason = "disabled" | "offline";
-export type RefreshItemStatus = "queued" | "running" | "success" | "failed" | "skipped" | "cancelled";
-
 export interface RefreshBatchItem {
   siteId: string;
   status: RefreshItemStatus;
@@ -38,6 +38,7 @@ export interface RefreshBatchControllerOptions<T> {
   isSuccess: (result: T) => boolean;
   project?: (siteId: string, result: T) => unknown | Promise<unknown>;
   errorMessage?: (error: unknown) => string;
+  onProgress?: (progress: IMcpUserDataRefreshProgress) => void;
 }
 
 export interface RefreshBatchStartInput {
@@ -68,6 +69,7 @@ export function createUserDataRefreshController<T>(
   const maxHistory = Math.max(1, Math.min(32, Math.floor(options.maxHistory ?? 16)));
   const jobs = new Map<string, RefreshBatchSnapshot>();
   let activeJobId: string | undefined;
+  let latestJobId: string | undefined;
 
   const prune = () => {
     const timestamp = now();
@@ -99,6 +101,14 @@ export function createUserDataRefreshController<T>(
     else if (job.skippedCount) job.status = job.successCount ? "partial" : "completed";
     else job.status = "completed";
     job.updatedAt = now();
+    if (job.jobId === latestJobId) {
+      options.onProgress?.({
+        jobId: job.jobId,
+        updatedAt: job.updatedAt,
+        expiresAt: job.expiresAt,
+        items: job.items.map(({ siteId, status }) => ({ siteId, status })),
+      });
+    }
   };
 
   const run = async (job: RefreshBatchSnapshot) => {
@@ -121,7 +131,6 @@ export function createUserDataRefreshController<T>(
       }
       updateSummary(job);
     }
-    updateSummary(job);
     if (activeJobId === job.jobId) activeJobId = undefined;
     prune();
   };
@@ -153,6 +162,7 @@ export function createUserDataRefreshController<T>(
         }),
       };
       jobs.set(job.jobId, job);
+      latestJobId = job.jobId;
       updateSummary(job);
       activeJobId = job.items.some((item) => item.status === "queued") ? job.jobId : undefined;
       if (activeJobId) void run(job);

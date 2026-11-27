@@ -20,9 +20,56 @@ export const mcpHistoryMetricFields = [
   "hnrUnsatisfied",
   "hnrPreWarning",
 ] as const;
+export type McpHistoryMetric = (typeof mcpHistoryMetricFields)[number];
+
+export function resolveHistoryMetric(input: unknown, fallback: McpHistoryMetric) {
+  if (input === undefined) return fallback;
+  if (typeof input !== "string" || !(mcpHistoryMetricFields as readonly string[]).includes(input)) {
+    throw new Error("metric must be one of the supported history metrics");
+  }
+  return input as (typeof mcpHistoryMetricFields)[number];
+}
 
 type HistoryRecord = Record<string, unknown>;
 export type McpHistoryRow = { date: string; siteId: string; statistics: Record<string, unknown> };
+
+export type McpChartPage = {
+  items: McpHistoryRow[];
+  total: number;
+  offset: number;
+  limit: number;
+  nextOffset?: number;
+};
+
+/** Build the bounded, renderer-agnostic payload used by the line chart UI. */
+export function projectTimelineChart(page: McpChartPage, metric: (typeof mcpHistoryMetricFields)[number]) {
+  return {
+    ...page,
+    metric,
+    chart: { type: "line" as const, metric, x: "date" as const, seriesKey: "siteId" as const },
+    series: page.items.map((row) => ({
+      date: row.date,
+      siteId: row.siteId,
+      value: typeof row.statistics[metric] === "number" ? row.statistics[metric] : null,
+    })),
+  };
+}
+
+/** Build the bounded, renderer-agnostic payload used by the bar chart UI. */
+export function projectStatisticChart(
+  summary: ReturnType<typeof summarizeHistoryRows>,
+  metric: (typeof mcpHistoryMetricFields)[number],
+) {
+  return {
+    ...summary,
+    metric,
+    chart: { type: "bar" as const, metric, x: "siteId" as const, seriesKey: "value" as const },
+    series: Object.entries(summary.bySite).map(([siteId, site]) => ({
+      siteId,
+      value: typeof site.latestStatistics?.[metric] === "number" ? site.latestStatistics[metric] : null,
+    })),
+  };
+}
 
 function validCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

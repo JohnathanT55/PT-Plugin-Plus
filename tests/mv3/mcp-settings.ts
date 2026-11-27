@@ -9,6 +9,7 @@ const config = {
   isNavBarOpen: true,
   saveTableBehavior: true,
   enableTableMultiSort: false,
+  tableBehavior: { MyData: { columns: ["siteUserConfig.sortIndex", "name", "uploaded"], itemsPerPage: 25 }, SearchEntity: { itemsPerPage: 50 } },
   contentScript: { enabled: true, dockSide: "right", edgeOffset: 20, verticalRatio: 0.5, applyTheme: true },
   contextMenus: { enabled: true, allowSelectionTextSearch: true, allowSocialLinkSearch: true, allowLinkDownloadPush: true },
   userInfo: { queueConcurrency: 3, alwaysPickLastUserInfo: true, autoReflush: { enabled: true, interval: 6, retry: { max: 2, interval: 5 } } },
@@ -71,6 +72,10 @@ assert.ok(moviesForm.fields.some((field: any) => field.path === "socialSiteInfor
 const userDataForm: any = await call("ptpp.settings.form", { group: "userData" });
 assert.equal(userDataForm.status, "ready");
 assert.ok(userDataForm.fields.some((field: any) => field.path === "myDataTableControl.showNextLevelInTable"));
+const columnPath = "tableBehavior.MyData.columns";
+assert.deepEqual(userDataForm.values[columnPath], config.tableBehavior.MyData.columns);
+assert.ok(userDataForm.fields.find((field: any) => field.path === columnPath).schema.items.enum.includes("joinTime"));
+assert.equal((await call("ptpp.settings.validate", { patch: { [columnPath]: ["notAColumn"] } }) as any).valid, false);
 
 const mcpForm: any = await call("ptpp.settings.form", { group: "mcp" });
 assert.equal(mcpForm.status, "ready");
@@ -170,5 +175,25 @@ const retryTargetToken = confirmationStore.approve(retryTargetProposal.confirmat
 const retryTargetApplied: any = await registry.handlers.get("ptpp.settings.apply_patch")!({ changes: retryTargetProposal.executionInput.changes }, { requestId: "test-retry-target", capability: "ptpp.settings.apply_patch", input: {}, confirmationToken: retryTargetToken });
 assert.equal(retryTargetApplied.status, "applied");
 assert.deepEqual(cancelledRetries, ["webdav-1"], "MCP setting changes cancel retry jobs that no longer match the selected target");
+
+const columnsProposal: any = await call("ptpp.settings.propose_patch", { patch: { [columnPath]: ["uploaded", "joinTime"] } });
+const columnsToken = confirmationStore.approve(columnsProposal.confirmationId)!;
+stored = structuredClone(stored); // Real chrome.storage reads also return fresh arrays.
+stored.tableBehavior.MyData.itemsPerPage = 10;
+const columnsApplied: any = await registry.handlers.get("ptpp.settings.apply_patch")!(columnsProposal.executionInput, {
+  requestId: "test-my-data-columns", capability: "ptpp.settings.apply_patch", input: {}, confirmationToken: columnsToken,
+});
+assert.equal(columnsApplied.status, "applied");
+assert.deepEqual((await call("ptpp.settings.form", { group: "userData" }) as any).values[columnPath], ["uploaded", "joinTime"]);
+assert.equal(stored.tableBehavior.MyData.itemsPerPage, 10, "updating columns preserves another table preference");
+assert.deepEqual(stored.tableBehavior.SearchEntity, config.tableBehavior.SearchEntity);
+const changedColumnsProposal: any = await call("ptpp.settings.propose_patch", { patch: { [columnPath]: ["name"] } });
+const changedColumnsToken = confirmationStore.approve(changedColumnsProposal.confirmationId)!;
+stored.tableBehavior.MyData.columns = ["bonus"];
+const changedColumns: any = await registry.handlers.get("ptpp.settings.apply_patch")!(changedColumnsProposal.executionInput, {
+  requestId: "test-my-data-columns-conflict", capability: "ptpp.settings.apply_patch", input: {}, confirmationToken: changedColumnsToken,
+});
+assert.equal(changedColumns.status, "conflict");
+assert.deepEqual(stored.tableBehavior.MyData.columns, ["bonus"], "confirmation must not overwrite newer column choices");
 
 console.log("MCP settings assistant tests passed: grouped read, semantic redaction, validation, diff preview, confirmation, apply and local MCP credential preservation.");

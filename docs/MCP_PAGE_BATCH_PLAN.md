@@ -20,11 +20,11 @@
 | 批次 | 页面/操作范围 | 主要交付 | 状态 |
 | --- | --- | --- | --- |
 | B0 | `ui.*`、`forms.*`、`operations.*`、文件引用 | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 固定内部路由、页面状态、pending 查询/取消和终态审计已接入；`outputRef` → `files.export` 已可经确认保存。完整表单/选择同步和更多页面本地文件引用仍待补；审计对外使用受限的 `operations.list/get/pending/cancel`，不新增原始日志导出或任意本机文件读取工具 |
-| B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 批量打开、历史详情及确认删除、JSON/CSV 本地导出引用已接入；JSON 确认落盘已实测。异步 `refresh_batch/refresh_status/cancel_refresh` 已真实验证去重、进度、单活动任务、取消排队项与数据更新；`timeline/statistic` 已按历史分页独立核对。状态列视觉同步、历史目标冲突、图表配置/图片导出仍待补 |
-| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。真实搜索已验证稳定结果引用、结果呈现与页面上下文；内容页、批量选择同步、完整目标冲突和真实下载回归仍待补 |
+| B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 已验收：MCP 刷新状态列、历史目标冲突与删除后选择同步、列显示确认保存和重载。折线/柱状 PNG 与 JSON/CSV 均验证了确认后本地落盘；历史时间线和统计汇总已交叉核对 |
+| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。快照列表外部变更会自动收敛页面选择并重新发布 MCP 状态；真实搜索已验证稳定结果引用、结果呈现与页面上下文；内容页、批量选择同步、完整目标冲突和真实下载回归仍待补 |
 | B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及内容页写操作仍待补 |
 | B4 | 下载服务器、站点设置、下载目录、搜索方案 | 动态表单描述/草稿/校验/保存、连接测试、引用清理、导入导出 | 动态 schema、草稿/校验、确认保存、连接测试、启停/默认目标、删除关联清理、搜索方案复制/默认/启停/删除及 import/export 已接入；UI 与 MCP 共用配置 command/service；敏感字段仍通过页面本地输入或受控 `localRef`。自动回归与真实 Chrome 可恢复配置读回、页面同步验收已完成 |
-| B5 | 备份服务器、备份执行、恢复、清理 | 预览、确认、保留/覆盖、部分失败、清理候选与保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度及部分失败状态已接入；真实恢复写入、远端清理和页面同步验收尚未执行 |
+| B5 | 备份服务器、备份执行、恢复、清理 | 预览、确认、保留/覆盖、部分失败、清理候选与保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度及部分失败状态已接入；自动回归补充部分失败进度保留和并发恢复冲突；真实恢复写入、远端清理和页面同步验收尚未执行 |
 | B6 | 常规设置与 AI/MCP 设置 | 非敏感设置读写、条件字段、计划任务副作用、设置确认 | 非敏感设置分组、动态数组、条件字段、确认提案、并发冲突和 MCP/AI 凭据隔离已统一到 `settings.form`/`settings.propose_patch`/`settings.apply_patch`；工具栏、右键菜单、自动上传目标回退等即时副作用已接入。自动回归与真实 Chrome 临时修改、读回、恢复及页面状态核对已完成 |
 | B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索和工具栏位置已接入；`browser.push_link` 已具备独立 HTTP(S) 输入、站点默认目标解析和引用冲突保护，链接仅在扩展本地消费。自动测试覆盖确认/隐私/非法协议；内容页真实写操作和完整内容页实机闭环仍待完成 |
 | B8 | 全量回归 | 多 profile、重启/断线、确认过期、并发冲突、真实 Chrome 页面同步 | 每批完成后局部验收，最后集中回归 |
@@ -41,7 +41,7 @@
 
 ### B1：我的数据、历史和图表
 
-`user_data.get`、`user_data.refresh`、`user_data.refresh_batch/refresh_status/cancel_refresh`、`user_data.timeline/statistic`、`sites.open`、`user_data.history/user_data.history_delete`、`user_data.export`、`user_data.display`、`charts.timeline`、`charts.statistic`。历史指标读取不等同于图表配置和图片导出。
+`user_data.get`、`user_data.refresh`、`user_data.refresh_batch/refresh_status/cancel_refresh`、`user_data.timeline/statistic`、`sites.open`、`user_data.history/user_data.history_delete`、`user_data.export`、`settings.form`（`userData`）、`charts.timeline`、`charts.statistic`、`charts.export`。历史指标读取与图表配置分开；PNG 仅在本地渲染，由 `files.export` 确认保存。
 
 验收重点：刷新队列和页面状态同步；选中站点与全部站点语义明确；等级门槛、注册时长和缺口字段不因脱敏丢失；图表导出只包含用户选择的数据。
 

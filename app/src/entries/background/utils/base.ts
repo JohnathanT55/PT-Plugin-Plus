@@ -3,6 +3,7 @@ import { onMessage, sendMessage } from "@/messages.ts";
 import { extStorage } from "@/storage.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
 import { chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
+import { MCP_USER_DATA_REFRESH_PROGRESS_KEY } from "@/shared/mcpUserDataRefreshProgress.ts";
 
 const PAGE_CAPTURE_MESSAGE = "PTPP_CAPTURE_NAVIGATION_DOCUMENT";
 let captureQueue = Promise.resolve();
@@ -138,6 +139,13 @@ onMessage("getExtStorage", async ({ data: key }) => {
 
 onMessage("setExtStorage", async ({ data: { key, value } }) => {
   await extStorage.setItem(key, value);
+});
+
+onMessage("setMcpUserDataRefreshProgress", async ({ data }) => {
+  const session = chrome.storage.session;
+  if (!session) return;
+  if (data) await session.set({ [MCP_USER_DATA_REFRESH_PROGRESS_KEY]: data });
+  else await session.remove(MCP_USER_DATA_REFRESH_PROGRESS_KEY);
 });
 
 // All writers (settings, restore, migration) use storage; do not rely on one
