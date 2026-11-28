@@ -28,6 +28,11 @@ console.log("Content page reference and navigation conflict tests passed.");
 
 const calls: Array<{ type: string; data: any }> = [];
 const fakeTorrent = { id: "t1", site: "site-a", title: "Private title", link: "https://tracker.invalid/passkey-secret" };
+const fakeMovie = {
+  id: "tt1234567",
+  titles: ["Fixture Movie", "剧场版 Fixture"],
+  external_ids: { imdb: "tt1234567", douban: "123456", tmdb: "999", bangumi: "bad-value" },
+};
 const metadata: any = { sites: { "site-a": { id: "site-a" } }, siteHostMap: { "tracker.invalid": "site-a" }, defaultDownloader: { id: "qb", folder: "" }, downloaders: { qb: { id: "qb", enabled: true, name: "QB" }, tr: { id: "tr", enabled: true, name: "TR" } }, siteDownloadProfiles: {} };
 let contentReady = true;
 const send = async (type: string, data?: any): Promise<any> => {
@@ -35,8 +40,11 @@ const send = async (type: string, data?: any): Promise<any> => {
   if (type === "requestContentPage") {
     if (!contentReady) return { status: "conflict", reason: "content_reference_expired" };
     if (data.input.action === "context") return { status: "ready", instanceId: "instance-1", pageType: "list", siteId: "site-a", snapshotId: "snap-1", selectedItemKeys: ["snap-1:torrent:0"], toolbar: { dockSide: "right" } };
-    if (data.input.action === "parse") return { status: "ready", pageType: "list", siteId: "site-a", snapshotId: "snap-1", items: [{ itemKey: "snap-1:torrent:0", torrent: fakeTorrent }], movieItems: [] };
-    if (data.input.action === "resolve") return { status: "ready", snapshotId: "snap-1", siteId: "site-a", items: [{ itemKey: "snap-1:torrent:0", torrent: fakeTorrent }] };
+    if (data.input.action === "parse") return { status: "ready", pageType: "list", siteId: "site-a", snapshotId: "snap-1", items: [{ itemKey: "snap-1:torrent:0", torrent: fakeTorrent }], movieItems: [{ itemKey: "snap-1:movie:0", movie: fakeMovie }] };
+    if (data.input.action === "resolve") {
+      const movie = data.input.itemKeys?.includes("snap-1:movie:0");
+      return { status: "ready", snapshotId: "snap-1", siteId: "site-a", socialSite: "imdb", items: movie ? [] : [{ itemKey: "snap-1:torrent:0", torrent: fakeTorrent }], movieItems: movie ? [{ itemKey: "snap-1:movie:0", movie: fakeMovie }] : [] };
+    }
     if (data.input.action === "copy_links") return { status: "executed", copiedCount: 1 };
     if (data.input.action === "selection") return { status: "executed", selectedItemKeys: data.input.itemKeys };
     if (data.input.action === "toolbar_position") return { status: "executed" };
@@ -48,6 +56,11 @@ const send = async (type: string, data?: any): Promise<any> => {
 };
 const confirmations = new McpConfirmationStore({ createToken: (() => { let n = 0; return () => `token-${++n}`; })() });
 const content = createMcpContentCapabilities(send, { confirmationStore: confirmations });
+const descriptor = (id: string) => content.descriptors.find((item) => item.id === id);
+assert.ok(descriptor("ptpp.browser.open_options")?.inputSchema.properties.path.enum.includes("/search-entity"), "options navigation exposes only fixed internal paths");
+assert.equal(descriptor("ptpp.browser.search_selection")?.inputSchema.required.includes("keyword"), true, "selection search requires a keyword");
+assert.equal(descriptor("ptpp.browser.search_selection")?.inputSchema.properties.keyword.maxLength, 500, "selection search keyword is bounded");
+assert.equal(descriptor("ptpp.browser.search_movie")?.inputSchema.properties.provider.enum.includes("imdb"), true, "movie search restricts providers");
 const contextResult: any = await content.handlers.get("ptpp.content.context")!({ tabId: 3 });
 assert.equal(contextResult.status, "ready");
 const downloadInput = { tabId: 3, snapshotId: "snap-1", itemKeys: ["snap-1:torrent:0"], downloaderId: "local" };
@@ -96,9 +109,19 @@ assert.equal(replay.status, "conflict", "a consumed approval cannot push twice")
 
 const parsedResult: any = await call("ptpp.content.parse", { tabId: 3 });
 assert.equal(parsedResult.items.length, 1);
+assert.equal(parsedResult.movies.length, 1);
+assert.deepEqual(parsedResult.movies[0].externalIds, { imdb: "tt1234567", douban: "123456", tmdb: "999" }, "movie projection keeps only validated external IDs");
+assert.deepEqual(parsedResult.movies[0].titles, ["Fixture Movie", "剧场版 Fixture"]);
 assert.ok(!JSON.stringify(parsedResult).includes("passkey"), "parsed torrent projection omits private URLs");
 const refs = { tabId: 3, snapshotId: "snap-1", itemKeys: ["snap-1:torrent:0"] };
 assert.equal((await call("ptpp.content.selection", { ...refs, mode: "none", itemKeys: [] }) as any).status, "executed");
+for (const mode of ["all", "seeding", "not_seeding"] as const) {
+  const before = calls.length;
+  const selectionResult: any = await call("ptpp.content.selection", { tabId: 3, snapshotId: "snap-1", itemKeys: [], mode });
+  assert.equal(selectionResult.status, "executed");
+  const selectionCall = calls.slice(before).find((item) => item.type === "requestContentPage" && item.data.input.action === "selection");
+  assert.equal(selectionCall?.data.input.selectionMode, mode, `selection mode ${mode} is forwarded to the content bridge`);
+}
 for (const capability of ["ptpp.content.copy_links", "ptpp.content.collection", "ptpp.content.toolbar_position"]) {
   const input = capability.endsWith("toolbar_position") ? { tabId: 3, dockSide: "right", reset: true } : refs;
   const proposal: any = await call(capability, input);
@@ -108,6 +131,20 @@ for (const capability of ["ptpp.content.copy_links", "ptpp.content.collection", 
 }
 await call("ptpp.content.search", { tabId: 3, snapshotId: "snap-1", itemKey: "snap-1:torrent:0" });
 assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.search" && c.data.input.keyword === fakeTorrent.title));
+await call("ptpp.content.search", { tabId: 3, snapshotId: "snap-1", itemKey: "snap-1:movie:0", titleIndex: 1, plan: "fixture" });
+assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.search" && c.data.input.keyword === "剧场版 Fixture" && c.data.input.plan === "fixture"), "movie title search uses the selected title");
+await call("ptpp.content.search", { tabId: 3, snapshotId: "snap-1", itemKey: "snap-1:movie:0", externalId: "imdb" });
+assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.search" && c.data.input.keyword === "imdb|tt1234567"), "movie external-ID search uses the validated provider identifier");
+const browserSearch = await call("ptpp.browser.search_selection", { keyword: "K-On", plan: "fixture" });
+assert.equal((browserSearch as any).status, "executed");
+assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.search" && c.data.input.keyword === "K-On" && c.data.input.plan === "fixture"), "browser selection search delegates to the shared search command");
+const movieSearch = await call("ptpp.browser.search_movie", { provider: "imdb", externalId: "tt1234567", plan: "fixture" });
+assert.equal((movieSearch as any).status, "executed");
+assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.search" && c.data.input.keyword === "imdb|tt1234567" && c.data.input.plan === "fixture"), "browser movie search delegates validated external IDs to the shared search command");
+await assert.rejects(() => call("ptpp.browser.search_movie", { provider: "imdb", externalId: "javascript:alert(1)" }));
+const browserOpen = await call("ptpp.browser.open_options", { path: "/search-entity" });
+assert.equal((browserOpen as any).status, "executed");
+assert.ok(calls.some((c) => c.type === "executePtpCommand" && c.data.command === "browser.open_options" && c.data.input.path === "/search-entity"), "browser options navigation delegates to the shared internal route command");
 contentReady = false;
 const stale: any = await call("ptpp.content.download", refs);
 assert.equal(stale.status, "conflict", "navigation/closed content cannot be downloaded with stale references");

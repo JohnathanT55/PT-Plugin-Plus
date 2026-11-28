@@ -21,12 +21,12 @@
 | --- | --- | --- | --- |
 | B0 | `ui.*`、`forms.*`、`operations.*`、文件引用 | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 固定内部路由、页面状态、pending 查询/取消和终态审计已接入；`outputRef` → `files.export` 已可经确认保存。完整表单/选择同步和更多页面本地文件引用仍待补；审计对外使用受限的 `operations.list/get/pending/cancel`，不新增原始日志导出或任意本机文件读取工具 |
 | B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 已验收：MCP 刷新状态列、历史目标冲突与删除后选择同步、列显示确认保存和重载。折线/柱状 PNG 与 JSON/CSV 均验证了确认后本地落盘；历史时间线和统计汇总已交叉核对 |
-| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 搜索结果、下载历史和设置页下载弹窗已复用 `downloads.submit`；搜索快照创建、辅种创建和影片缓存清理也已接入共享 command。快照列表外部变更会自动收敛页面选择并重新发布 MCP 状态；真实搜索已验证稳定结果引用、结果呈现与页面上下文；内容页、批量选择同步、完整目标冲突和真实下载回归仍待补 |
-| B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及内容页写操作仍待补 |
+| B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 已完成：搜索结果页发布选中结果 ID、筛选词、排序和分页，并与 AI 上下文共用页面实例；搜索、影片候选、下载预检/确认/目标冲突、批次状态脱敏均有自动回归。真实 Chrome for Testing + 本地 MCP 合成站点已验证站点绑定下载器/目录优先级、Logger 确认、混合成功/失败批次终态（1 成功/1 失败）、逐项状态脱敏，以及快照创建、`list/get`、页面打开、改名后选择保持、删除后选择立即清理 |
+| B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及页面选择同步仍待补 |
 | B4 | 下载服务器、站点设置、下载目录、搜索方案 | 动态表单描述/草稿/校验/保存、连接测试、引用清理、导入导出 | 动态 schema、草稿/校验、确认保存、连接测试、启停/默认目标、删除关联清理、搜索方案复制/默认/启停/删除及 import/export 已接入；UI 与 MCP 共用配置 command/service；敏感字段仍通过页面本地输入或受控 `localRef`。自动回归与真实 Chrome 可恢复配置读回、页面同步验收已完成 |
 | B5 | 备份服务器、备份执行、恢复、清理 | 预览、确认、保留/覆盖、部分失败、清理候选与保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度及部分失败状态已接入；自动回归补充部分失败进度保留和并发恢复冲突；真实恢复写入、远端清理和页面同步验收尚未执行 |
 | B6 | 常规设置与 AI/MCP 设置 | 非敏感设置读写、条件字段、计划任务副作用、设置确认 | 非敏感设置分组、动态数组、条件字段、确认提案、并发冲突和 MCP/AI 凭据隔离已统一到 `settings.form`/`settings.propose_patch`/`settings.apply_patch`；工具栏、右键菜单、自动上传目标回退等即时副作用已接入。自动回归与真实 Chrome 临时修改、读回、恢复及页面状态核对已完成 |
-| B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索和工具栏位置已接入；`browser.push_link` 已具备独立 HTTP(S) 输入、站点默认目标解析和引用冲突保护，链接仅在扩展本地消费。自动测试覆盖确认/隐私/非法协议；内容页真实写操作和完整内容页实机闭环仍待完成 |
+| B7 | 内容页、详情/列表工具栏、右键和浏览器入口 | 当前 tab 上下文、选中项、详情页动作、右键推送/搜索、工具栏位置 | 内容桥、安全解析、选中项、下载预检、收藏/复制/搜索和工具栏位置已接入；`browser.push_link` 已具备独立 HTTP(S) 输入、站点默认目标解析和引用冲突保护，链接仅在扩展本地消费。自动测试覆盖确认/隐私/非法协议；隔离 Chrome + 本地合成 NexusPHP 页面已验证 parse、all/seeding/not_seeding 选择、脱敏、下载确认/取消、复制、工具栏左右切换、快捷搜索、内部导航、日志读取和导航后引用失效；真实登录站点的账号/站点特例仍建议由用户在主 Chrome 做一次 smoke，不作为合成回归的替代 |
 | B8 | 全量回归 | 多 profile、重启/断线、确认过期、并发冲突、真实 Chrome 页面同步 | 每批完成后局部验收，最后集中回归 |
 
 ## 完整操作族映射
@@ -49,13 +49,13 @@
 
 `search.start/search.plans`、`search.status/search.results/search.present`、`search.pause/search.resume/search.cancel/search.retry`、`search.filter`、`search.display`、`movies.search/movies.get`、`movies.recommendations`、`downloads.prepare/downloads.submit`、`downloads.options`、`torrents.copy_links`、`collections.add/collections.remove/collections.assign`、`snapshots.create`、`reseed.verify/reseed.create`。
 
-验收重点：搜索任务使用稳定 job ID；AI 指定条件在扩展内部应用；站点绑定下载目标高于默认下载器；批量下载先预检再一次确认；详情链接、磁链和凭据只在扩展内部消费。
+验收重点：搜索任务使用稳定 job ID；AI 指定条件在扩展内部应用；搜索结果表格的选择/筛选/排序/分页与 AI 上下文挂在同一页面实例；站点绑定下载目标高于默认下载器；批量下载先预检再一次确认，并可读取最终逐项状态；详情链接、磁链和凭据只在扩展内部消费。自动回归与真实隔离 Chrome/MCP 均已覆盖搜索、影片、下载终态、批次逐项脱敏和快照页面同步。
 
 ### B3：快照、历史、收藏、辅种和下载器
 
 `snapshots.list/get/open`、`snapshots.rename/delete/clear`、`download_history.list/get`、`download_history.retry`、`download_history.delete/clear`、`collections.list/get/search`、`collections.update`、`collections.delete/clear`、`collection_groups.save/delete/default/assign`、`reseed.list/get`、`reseed.update/set_base`、`reseed.send/copy_links`、`reseed.delete/clear`、`downloaders.list/status/torrents`、`downloaders.pause/resume/delete`、`downloads.import`、`downloaders.display`。
 
-当前 B3 已完成两层基础：页面发布与 MCP 兼容的实例、选中项、筛选、排序和分页状态；以及一组共享写操作 command。`executePtpCommand` 只承载业务 command，不模拟 DOM；UI 在自身确认后记录 terminal audit，MCP 继续由 proposal/one-time token 负责确认。收藏选择使用与读写 capability 相同的不可逆条目 ID，下载任务使用下载器与任务复合 ID，辅种编辑、基准切换和推送会在同一入口解析站点绑定目标，页面卸载会清理实例状态。辅种详情最多投影 20 个成员，复制链接仅落本机剪贴板；下载器投影使用 `CTorrent` 的规范字段并由 handler 在过滤后统一分页。真实 Chrome 已验证临时下载器任务的确认、状态切换和清理；辅种真实任务与内容页写操作仍未验收。
+当前 B3 已完成两层基础：页面发布与 MCP 兼容的实例、选中项、筛选、排序和分页状态；以及一组共享写操作 command。`executePtpCommand` 只承载业务 command，不模拟 DOM；UI 在自身确认后记录 terminal audit，MCP 继续由 proposal/one-time token 负责确认。收藏选择使用与读写 capability 相同的不可逆条目 ID，下载任务使用下载器与任务复合 ID，辅种编辑、基准切换和推送会在同一入口解析站点绑定目标，页面卸载会清理实例状态。辅种详情最多投影 20 个成员，复制链接仅落本机剪贴板；下载器投影使用 `CTorrent` 的规范字段并由 handler 在过滤后统一分页。真实 Chrome 已验证临时下载器任务的确认、状态切换和清理；辅种真实任务与页面选择同步仍未验收。
 
 验收重点：删除后页面选择立即清空；收藏标题编辑不改变稳定引用；辅种基准种子和保存目录一致；下载器批量操作返回逐项结果；远端任务失败不得被 HTTP 成功包装成成功。
 
@@ -83,7 +83,7 @@
 
 `browser.open_options`、`browser.search_selection/browser.search_movie`、`browser.push_link`、`content.context/content.parse`、`content.detail_actions`、`content.list_actions`、`content.batch_selection`、`content.movie_actions`、`content.toolbar_position`、`logs.list/logs.get`、`about.info/help.open`、`ui.theme/ui.navigation`。
 
-验收重点：多 tab 必须显式指定目标；内容页只返回解析后的安全投影；列表选中使用稳定条目 ID；右键入口复用搜索/下载 command；不提供任意 DOM、任意 storage 或任意脚本执行。真实 Chrome 的扩展信息、站点、备份和动态表单只读回归已通过；`browser.tabs`、`content.context`、`content.parse` 在当前未注册内容桥的 tab 上返回受控失败，未泄露链接、Cookie 或凭据；`browser.push_link` 的 schema、默认目标和引用冲突已覆盖自动测试，内容页下载/收藏/复制和工具栏位置写操作仍未执行。
+验收重点：多 tab 必须显式指定目标；内容页只返回解析后的安全投影；列表选中使用稳定条目 ID；右键入口复用搜索/下载 command；不提供任意 DOM、任意 storage 或任意脚本执行。隔离 Chrome 的可丢弃 fixture 已验证 `browser.tabs`、`content.context`、`content.parse`、选择模式、确认/取消、复制、工具栏位置、快捷搜索和导航后的引用失效；`browser.push_link` 的 schema、默认目标和引用冲突由自动测试覆盖。真实登录站点只需补充站点解析/登录态 smoke，不把 Cookie 或真实下载器写入自动回归。
 
 ## 每批完成定义
 

@@ -12,6 +12,29 @@ const tab = { type: "integer", minimum: 0 };
 const keys = { type: "array", items: id, minItems: 1, maxItems: 100, uniqueItems: true };
 const object = (properties: Json, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const refSchema = { tabId: tab, snapshotId: id, itemKeys: keys };
+// Keep browser.open_options aligned with the shared command's fixed route
+// allow-list.  A free-form path here would be rejected only after the MCP
+// request crossed the bridge, and would make the capability schema promise
+// less than the actual command can execute.
+const optionPaths = [
+  "/",
+  "/my-data",
+  "/my-client",
+  "/search-entity",
+  "/search-result-snapshot",
+  "/download-history",
+  "/my-collection",
+  "/keep-upload-task",
+  "/set-downloader",
+  "/set-base",
+  "/set-site",
+  "/set-download-paths",
+  "/set-search-solution",
+  "/set-backup",
+  "/logger",
+  "/technology-stack",
+  "/special-thank",
+] as const;
 function record(raw: unknown): Json { if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Expected object"); return raw as Json; }
 function string(value: unknown): string { if (typeof value !== "string" || !value.trim() || value.length > 200) throw new Error("Invalid reference"); return value.trim(); }
 function linkValue(value: unknown): string { if (typeof value !== "string" || !value.trim() || value.length > 4096) throw new Error("Invalid HTTP link"); return value.trim(); }
@@ -147,7 +170,21 @@ export function createMcpContentCapabilities(send: Send, options: { confirmation
     return await send("executePtpCommand", { command: "browser.search", input: { keyword, plan: v.plan === undefined ? "default" : string(v.plan) }, source: "mcp" });
   });
   register("ptpp.browser.search_selection", "action", "按用户给定关键词和搜索方案执行右键划词/地址栏搜索的等价操作，并显示搜索页。", object({ keyword: { type: "string", minLength: 1, maxLength: 500 }, plan: id }, ["keyword"]), async (raw) => { const v = record(raw); return await send("executePtpCommand", { command: "browser.search", input: { keyword: v.keyword, plan: v.plan }, source: "mcp" }); });
-  register("ptpp.browser.open_options", "action", "打开指定 PTPP 页面；不接受外部 URL。", object({ path: { type: "string", maxLength: 100 } }), async (raw) => await send("executePtpCommand", { command: "browser.open_options", input: record(raw), source: "mcp" }));
+  register("ptpp.browser.search_movie", "action", "按影片标题或已验证的外部影片 ID 发起搜索并展示搜索结果页；不接受任意 URL。", object({ title: { type: "string", minLength: 1, maxLength: 500 }, provider: { enum: ["imdb", "douban", "tmdb", "bangumi"] }, externalId: { type: "string", minLength: 1, maxLength: 100 }, plan: id }), async (raw) => {
+    const value = record(raw);
+    const title = typeof value.title === "string" ? value.title.trim() : "";
+    const provider = typeof value.provider === "string" ? value.provider : "";
+    const externalId = typeof value.externalId === "string" ? value.externalId.trim() : "";
+    const validExternalId = provider === "imdb" ? /^(?:tt)?\d+$/i.test(externalId) : ["douban", "tmdb", "bangumi"].includes(provider) && /^\d+$/.test(externalId);
+    if (!title && !validExternalId) throw new Error("movie title or a valid external ID is required");
+    const keyword = validExternalId ? `${provider}|${externalId}` : title;
+    return await send("executePtpCommand", { command: "browser.search", input: { keyword, plan: typeof value.plan === "string" ? value.plan : "default" }, source: "mcp" });
+  });
+  register("ptpp.browser.open_options", "action", "打开指定 PTPP 页面；不接受外部 URL。", object({ path: { enum: optionPaths } }, ["path"]), async (raw) => {
+    const value = record(raw);
+    if (typeof value.path !== "string" || !optionPaths.includes(value.path as (typeof optionPaths)[number])) throw new Error("Unsupported options page");
+    return await send("executePtpCommand", { command: "browser.open_options", input: { path: value.path }, source: "mcp" });
+  });
   register("ptpp.content.toolbar_position", "action", "调整明确页面的工具栏停靠方向或恢复垂直居中，并同步已有工具栏设置。", object({ tabId: tab, dockSide: { enum: ["left", "right"] }, reset: { type: "boolean" } }, ["tabId"]), async (raw, request) => {
     const v = record(raw); const input: Json = { tabId: tabId(v.tabId), reset: v.reset === true };
     if (v.dockSide !== undefined) { if (!["left", "right"].includes(v.dockSide)) throw new Error("Invalid dock side"); input.dockSide = v.dockSide; }

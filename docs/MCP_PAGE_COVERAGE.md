@@ -66,7 +66,7 @@
 | `movies.search` / `movies.get` | 候选影片、选择候选后搜索、影片详情、provider 重试、折叠 | `Topbar.vue`、`MovieInfoCard.vue` | search/get 已注册；重试/显示状态待接入 | 切换影片不串旧响应；provider 失败不阻断种子搜索 |
 | `movies.recommendations` | 热门推荐、刷新推荐、选择推荐搜索 | `Layout/RecommendationMenu.vue`、`getSocialRecommendations` / `getSocialRecommendationItem` | 待接入 | 刷新与缓存语义一致；结果可关联稳定影片 ID |
 | `downloads.status` | 查看批量下载队列进度、成功/失败数量和逐项状态 | `background/utils/alarms.ts`、`downloadBatchResults`、`mcpReadCapabilities.ts` | 已接入安全状态投影；不返回种子选项、链接、请求头或保存路径；真实后台重启/失败回归待补 | 排队接受与最终完成分开；失败详情脱敏；过期批次返回明确 `not_found` |
-| `downloads.prepare` / `downloads.submit` | 推送到默认下载器、推送到指定下载器/目录、单项/选中批量、本地保存 | `ActionTd.vue`、`SentToDownloaderDialog/Index.vue`、`executePtpCommand` → `downloads.submit`、`downloadTorrent` / `queueDownloadBatch` | **搜索结果 MCP、下载历史和设置页下载弹窗已统一进入共享提交 command**；批量排队审计保留 `queued` 接受状态；内容页、完整目标冲突和真实环境仍待验收 | 站点绑定高于默认；确认最终目标；批次一次审批；缺失引用/目标冲突不执行 |
+| `downloads.prepare` / `downloads.submit` | 推送到默认下载器、推送到指定下载器/目录、单项/选中批量、本地保存 | `ActionTd.vue`、`SentToDownloaderDialog/Index.vue`、`executePtpCommand` → `downloads.submit`、`downloadTorrent` / `queueDownloadBatch` | **搜索结果 MCP、下载历史、设置页下载弹窗和内容页均统一进入共享提交 command**；批量排队审计保留 `queued` 接受状态；内容页隔离 Chrome 已验证确认/取消与引用冲突，真实登录站点只保留可选 smoke | 站点绑定高于默认；确认最终目标；批次一次审批；缺失引用/目标冲突不执行 |
 | `downloads.options` | 下载器、目录、标签、本地下载、暂停添加、下载器支持的高级选项、快捷目标模式 | `SentToDownloaderDialog`、`DownloadTargetMenu.vue`、`resolveSiteDownloadTarget` | 待接入 | 动态字段来自下载器元数据；不丢弃高级参数；缺失必填项明确提示 |
 | `torrents.copy_links` | 单项/批量复制下载链接 | `ActionTd.vue`、`getTorrentDownloadLink` | 待接入 | 凭据链接留本地剪贴板或本地输出引用；工具只返回数量/结果 |
 | `collections.add` / `collections.remove` / `collections.assign` | 收藏/取消收藏、指定分组、选中批量收藏 | `ActionTd.vue`、`CollectionGroupMenu.vue`、`executePtpCommand`、collection 消息 | 搜索结果页的收藏切换已复用本地 `collections.toggle` command；稳定搜索结果引用和 MCP 端批量收藏仍待接入 | 批量添加幂等，不把已收藏项 toggle 掉；组变更反映到页面 |
@@ -88,7 +88,7 @@
 | `collection_groups.save` / `collection_groups.delete` / `collection_groups.default` / `collection_groups.assign` | 名称、颜色、说明；新建/编辑/删除组、设默认、添移成员 | `executePtpCommand` → collection group actions | MCP action 与收藏页/搜索页分组入口已复用 command；UI 确认后写入 terminal audit；页面副作用和完整 item 编辑待真实验收 | 删除组后成员/默认组按同一规则处理；不删除收藏实体 |
 | `reseed.list` / `reseed.get` | 任务列表、文字/站点/下载器过滤、展开组成种子、基准种子、验证状态 | `KeepUploadTask/Index.vue`、getKeepUploadTasks | list 支持文字、站点和下载器过滤；`get` 提供单任务详情安全投影，成员不返回 URL、磁链或保存目录；辅种页发布实例与选中 ID；页面详情同步和真实操作验收仍待补 | 稳定任务/成员 ID，非行号；未验证标记保留 |
 | `reseed.update` / `reseed.set_base` | 下载器、保存目录、标签、切换基准种子 | `executePtpCommand` → updateKeepUploadTask、KeepUploadTask 页面 | UI 和 MCP action 已复用共享 command 并要求确认；切换基准会重新解析站点绑定下载目标；详情同步和真实页面验收待补 | 切换基准同步解析目标；手动目录覆写与首种子规则保持一致 |
-| `reseed.send` / `reseed.copy_links` | 推送基准/其余/全部，复制全部链接 | `executePtpCommand` → reseed.send、KeepUploadTask 页面；copyLinksToClipboard | 推送已由 UI 与 MCP 复用共享 command，并按站点绑定目标进入下载批次；`reseed.copy_links` 已工具化，仅写入本机剪贴板，不向 MCP 返回链接；辅种成员集合使用签名保护 | 不把辅种当普通未暂停下载；确认成员集合与目标目录；不得把带凭据链接返回 MCP |
+| `reseed.send` / `reseed.copy_links` | 推送基准/其余/全部，复制全部链接 | `executePtpCommand` → reseed.send、KeepUploadTask 页面；copyLinksToClipboard | 推送已由 UI 与 MCP 复用共享 command，并按站点绑定目标进入下载批次；`reseed.copy_links` 已工具化，仅写入本机剪贴板，不向 MCP 返回链接；辅种成员集合使用签名保护；真实辅种任务写入仍待 B3 专项验收 | 不把辅种当普通未暂停下载；确认成员集合与目标目录；不得把带凭据链接返回 MCP |
 | `reseed.delete` / `reseed.clear` | 删除单个/选中、清空任务 | `executePtpCommand` → deleteKeepUploadTask / clearKeepUploadTasks | MCP `reseed.delete` 接受单个 `taskId` 或批量 `taskIds`，确认绑定完整集合并先校验目标；command 逐项执行并返回部分失败计数。辅种页面批量入口是否调用同一批量 command、失败后的选择同步及真实页面验收仍待复核 | 选中删除真正生效；只删辅种管理记录；部分失败不得误清选择 |
 | `downloaders.list` / `downloaders.status` / `downloaders.torrents` | 选择下载器、状态/空间、刷新、过滤任务 | `MyClient/Index.vue`、`ClientStatusDialog.vue` | 已注册 | 多下载器相同 hash 不串对象；离线状态与部分成功明确 |
 | `downloaders.pause` / `downloaders.resume` / `downloaders.delete` | 单项或批量暂停/继续/删除；是否删除数据 | `executePtpCommand` → pause/resume/deleteClientTorrent | 已注册统一批量 capability；`torrentId` 向后兼容，规范输入为 `torrentIds`；一次预检和一次确认绑定完整目标集合，逐项结果可区分成功/失败；My Downloader 页面按下载器并以 100 项为批次执行；真实 Chrome 已完成临时任务 push→pause→resume→delete，远端任务已清理 | 远端业务失败不冒认成功；目标在确认后变化返回冲突；部分失败不伪装成功；`removeData` 仅删除动作可用且必须确认 |
@@ -142,16 +142,16 @@
 | --- | --- | --- | --- |
 | `browser.open_options` | 点击扩展图标、内容工具栏 logo | background/main、content-script/App | 映射 ui.open；没有 popup 需要复制 |
 | `browser.search_selection` / `browser.search_movie` | 右键划词、IMDb/豆瓣链接、全站/方案/单站搜索；omnibox | background/utils/contextMenus、omnibox | 共用 search.start/present；保留来源语义，不需要控制浏览器原生菜单 |
-| `browser.push_link` | 右键默认目标/指定目录、高级推送；`/link-push` 的取消/完成 | contextMenus、ContextMenuLinkPush.vue | **已接入独立 HTTP(S) 链接 schema、站点默认目标解析和引用冲突保护；链接秘密留本地，站点检测和目录规则一致**；内容页真实写操作仍待验收 |
-| `content.context` / `content.parse` | 当前详情/列表/影片页解析、已选种子、支持状态 | content-script/app/pages、site parser、`mcpContentCapabilities.ts` | **已接入扩展自身 tab 上下文路由与安全解析投影**；真实 Chrome 当前 tab 未注册内容桥时返回受控失败；不依赖 CDP，明确目标 tab，多标签不猜 |
-| `content.detail_actions` | 默认下载、指定目标、复制链接、收藏、快捷搜索、剩余空间 | SiteDetailPage.vue、DownloadTargetMenu、`mcpContentCapabilities.ts` | **已接入安全预检与稳定引用**，共用下载/收藏/搜索能力；真实写操作（下载、收藏、复制）未执行 |
-| `content.list_actions` | 列表选中种子：默认推送、本地保存、复制、批量模式、快捷搜索 | SiteListPage.vue、`mcpContentCapabilities.ts` | **已接入安全预检、选择与稳定条目 ID**；共用下载/复制/搜索，真实写操作未执行 |
-| `content.batch_selection` | 高级列表选择做种/未做种/全部，按行选择；批量下载/复制 | AdvanceListModuleDialog.vue、`mcpContentCapabilities.ts` | **已接入选择投影和批量预检**；不把选择改变当成执行，真实批量写操作未执行 |
-| `content.movie_actions` | 影片解析结果、选择主标题/别名/剧集/外部 ID、搜索方案 | SocialSitePage、SocialSiteParseResultsDialog、`mcpContentCapabilities.ts` | **已接入影片/详情安全投影与搜索入口**；候选消歧、多个解析结果明确选择 |
-| `content.toolbar_position` | 拖动工具栏、重置位置、拖入链接推送 | App.vue、`mcpContentCapabilities.ts` | **已接入位置读取和受控写入 command**；拖入输入等价下载准备，不模拟手势，真实位置写入未执行 |
-| `logs.list` / `logs.get` | 日志页自动刷新、排序分页、详情 | About/Logger.vue、getLogger | 待接入安全投影；不把当前会话日志误当操作审计 |
-| `about.info` / `help.open` | 技术栈、鸣谢、版本说明、帮助链接、关闭说明 | About、Layout/ReleaseNoteDialog | 静态资源或稳定导航；无业务写入，不必每个链接独立工具 |
-| `ui.theme` / `ui.navigation` | 左侧栏、主题、版本提示等全局 UI 控制 | Layout、config store | 复用 settings/interface 与页面状态；不另造视觉自动化通道 |
+| `browser.push_link` | 右键默认目标/指定目录、高级推送；`/link-push` 的取消/完成 | contextMenus、ContextMenuLinkPush.vue | **已接入独立 HTTP(S) 链接 schema、站点默认目标解析和引用冲突保护；链接秘密留本地，站点检测和目录规则一致**；不返回原始链接 |
+| `content.context` / `content.parse` | 当前详情/列表/影片页解析、已选种子、支持状态 | content-script/app/pages、site parser、`mcpContentCapabilities.ts` | **已接入扩展自身 tab 上下文路由与安全解析投影**；隔离 Chrome 合成内容页已验证真实 content-script 注册、列表解析、脱敏、明确 tab 和导航后引用失效 |
+| `content.detail_actions` | 默认下载、指定目标、复制链接、收藏、快捷搜索、剩余空间 | SiteDetailPage.vue、DownloadTargetMenu、`mcpContentCapabilities.ts` | **已接入安全预检与稳定引用**，共用下载/收藏/搜索能力；隔离 fixture 已验证确认/取消、复制、快捷搜索和工具栏写入链路，真实登录站点只需补充 smoke |
+| `content.list_actions` | 列表选中种子：默认推送、本地保存、复制、批量模式、快捷搜索 | SiteListPage.vue、`mcpContentCapabilities.ts` | **已接入安全预检、选择与稳定条目 ID**；隔离 fixture 已验证 all/seeding/not_seeding、复制、搜索和下载提案 |
+| `content.batch_selection` | 高级列表选择做种/未做种/全部，按行选择；批量下载/复制 | AdvanceListModuleDialog.vue、`mcpContentCapabilities.ts` | **已接入选择投影和批量预检**；选择模式和页面状态同步已有自动与隔离 Chrome 回归 |
+| `content.movie_actions` | 影片解析结果、选择主标题/别名/剧集/外部 ID、搜索方案 | SocialSitePage、SocialSiteParseResultsDialog、`mcpContentCapabilities.ts` | **已接入影片/详情安全投影与搜索入口**；自动回归覆盖候选标题、IMDb/Douban/TMDB/Bangumi ID 校验和 `browser.search_movie` |
+| `content.toolbar_position` | 拖动工具栏、重置位置、拖入链接推送 | App.vue、`mcpContentCapabilities.ts` | **已接入位置读取和受控写入 command**；隔离 Chrome 已验证左右停靠、恢复右侧和配置确认，拖入输入仍等价为下载预检 |
+| `logs.list` / `logs.get` | 日志页自动刷新、排序分页、详情 | About/Logger.vue、getLogger | **已接入安全投影**；只返回限长的 id/time/level/module/msg，不返回 data、凭据或原始对象；不把当前会话日志误当操作审计 |
+| `about.info` / `help.open` | 技术栈、鸣谢、版本说明、帮助链接、关闭说明 | About、Layout/ReleaseNoteDialog | **已接入固定产品信息和固定 Wiki/FAQ/内部帮助入口**；不接受任意 URL |
+| `ui.theme` / `ui.navigation` | 左侧栏、主题、版本提示等全局 UI 控制 | Layout、config store | **已接入主题查询/确认修改和固定内部导航**；不提供任意视觉自动化通道 |
 
 ### 明确不误计的遗留文件
 
@@ -170,9 +170,9 @@
 | A | 修复设置提案→应用、真实目录结构投影；统一确认/结果与审计基础；公共 schema 和覆盖清单 | 点击确认实际保存；拒绝/过期/篡改/重复/并发修改；不泄露凭据 | 非敏感设置分组/字段 schema、目录投影和并发检查已实现；操作 journal 核心已实现；UI 即时副作用、动态字段、统一 bridge 接线和真实验收待完成 | `mcp-settings`、`mcp-confirmation`、`mcp-operation-service` 已通过 | 待完成 |
 | B | 收藏/分组、快照、历史、用户历史等本地数据操作，页面状态基础 | UI/MCP 结果一致；临时对象增改删；删除后选择同步；持久化与重启 | 共享 command 第一切片已实现；快照/收藏/下载历史/辅种删除清空及 UI terminal audit 已接入；用户历史、剩余编辑、真实页面同步待完成 | `mcp-writes`、`mcp-operation-service` 已通过；其余操作待补 | 待完成 |
 | C | 下载器/站点/目录/搜索方案配置表单，补齐常规设置与动态 schema | 草稿/校验/确认；连接测试；引用清理；所有保存副作用一致 | 动态下载器、站点、搜索方案表单及 import/export 已接入；敏感字段仍需页面本地输入或受控引用 | 动态配置、导入导出测试已通过 | 真实 Chrome 已完成可恢复配置读回与页面同步；敏感字段仍需页面本地输入或受控引用 |
-| D | 单项/批量下载、下载器批量操作、辅种校验/任务/推送 | 下载预检/批量排队、批量状态查询、下载历史重试、下载器 pause/resume/delete 的单项与批量确认及逐项结果已接入；下载器真实暂停/继续/删除闭环已验收；辅种真实任务和推送仍待补 | 部分完成；批量队列状态和审计语义已补，下载器 capability 与 CTorrent 列表投影已完成，辅种创建/更新/基准切换/删除和内容页写操作待接入真实验收 | `mcp-download-actions`、`mcp-writes`、`mcp-operation-service` 已通过；读列表分页/CTorrent 字段专项测试已通过；其余待补 | 下载器临时任务已在真实 Chrome 完成 push→pause→resume→delete 并清理；辅种和内容页真实写入未验收 |
+| D | 单项/批量下载、下载器批量操作、辅种校验/任务/推送 | 下载预检/批量排队、批量状态查询、下载历史重试、下载器 pause/resume/delete 的单项与批量确认及逐项结果已接入；下载器真实暂停/继续/删除闭环已验收；内容页下载确认/取消与复制已在隔离 Chrome 验收；辅种真实任务仍待补 | 部分完成；批量队列状态和审计语义已补，下载器 capability 与 CTorrent 列表投影已完成，辅种创建/更新/基准切换/删除和页面选择同步待真实验收 | `mcp-download-actions`、`mcp-writes`、`mcp-operation-service`、`content-bridge` 已通过；读列表分页/CTorrent 字段专项测试已通过；辅种专项待补 | 下载器临时任务已在真实 Chrome 完成 push→pause→resume→delete 并清理；内容页合成 fixture 通过，辅种真实写入未验收 |
 | E | 备份服务器、执行、导出、恢复、删除与保留清理 | fileRef、恢复预览、保留/覆盖、部分失败、清理清单与归属保护 | 动态备份表单、fileRef/secretRef、恢复预览/确认/字段级进度和部分失败状态已接入；真实恢复写入和远端清理仍待执行 | `mcp-backup-capabilities`、`mcp-local-references` 已通过 | 真实 Chrome 备份列表/文件列表/表单只读回归已通过；恢复与清理写入未执行 |
-| F | 内容页/右键等价操作、图表/导出、剩余页面状态、AI 工具可发现性 | 多 tab 选择、现有页面全部映射、关闭 MCP 不影响正常 UI、真实场景回归 | 内容桥、安全解析、选择、下载预检、收藏/复制/搜索、工具栏位置及浏览器入口已接入；`browser.push_link` 的 schema、站点默认目标和引用冲突已覆盖；日志/关于/图表等低风险页面仍待统一工具化 | `content-bridge` 及完整测试已通过 | 真实 Chrome 扩展信息、站点、备份和动态表单只读回归已通过；当前内容页 tab 未注册桥接，`browser.tabs`/`content.context`/`content.parse` 返回受控失败；内容页写操作未执行 |
+| F | 内容页/右键等价操作、图表/导出、剩余页面状态、AI 工具可发现性 | 多 tab 选择、现有页面全部映射、关闭 MCP 不影响正常 UI、真实场景回归 | 内容桥、安全解析、选择、下载预检、收藏/复制/搜索、工具栏位置及浏览器入口已接入；`browser.push_link` 的 schema、站点默认目标和引用冲突已覆盖；日志/关于/帮助/主题/固定导航低风险能力已接入 | `content-bridge`、`mcp-ui-capabilities` 及完整测试已通过 | 隔离 Chrome + 本地合成内容页已完成 parse、选择、确认/取消、复制、工具栏、导航和引用失效回归；真实登录站点的站点特例 smoke 仍建议在主 Chrome 补充 |
 
 ### 每批共用测试门槛
 
