@@ -45,6 +45,7 @@ import { classifyMcpOperationOutcome, McpOperationService } from "./mcpOperation
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import { createMcpFileCapabilities } from "./mcpFileCapabilities.ts";
 import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
+import { createMcpUiCapabilities } from "./mcpUiCapabilities.ts";
 import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 import { createMcpBackupCommandService } from "./mcpBackupService.ts";
@@ -181,6 +182,7 @@ const mcpBusiness = createMcpBusinessCapabilities(
 const confirmationStore = new McpConfirmationStore();
 const mcpFiles = createMcpFileCapabilities((type, data) => sendMessage(type as any, data as any), confirmationStore);
 const mcpContent = createMcpContentCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const mcpUi = createMcpUiCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore, extensionVersion: EXTENSION_VERSION });
 const backupCommandService = createMcpBackupCommandService((type, data) => sendMessage(type as any, data as any), {
   getMetadata: (type) => getBackupServerMetaData(type), serverTypes: entityList,
   testServer: async (server) => await (await getBackupServer(server)).ping(),
@@ -217,6 +219,7 @@ capabilityDescriptors.push(...mcpUserHistory.descriptors);
 capabilityDescriptors.push(...mcpBackups.descriptors);
 capabilityDescriptors.push(...mcpFiles.descriptors);
 capabilityDescriptors.push(...mcpContent.descriptors);
+capabilityDescriptors.push(...mcpUi.descriptors);
 
 const capabilityHandlers = new Map<TMcpCapabilityName, (input: unknown, request?: import("@/shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>>();
 mcpBusiness.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
@@ -232,6 +235,7 @@ mcpUserHistory.handlers.forEach((handler, id) => capabilityHandlers.set(id, hand
 mcpBackups.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
 mcpFiles.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
 mcpContent.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
+mcpUi.handlers.forEach((handler, id) => capabilityHandlers.set(id, handler));
 
 capabilityDescriptors.push(
   {
@@ -580,9 +584,10 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       if (intervalSeconds !== undefined && (!Number.isInteger(intervalSeconds) || intervalSeconds < 0 || intervalSeconds > 86_400)) throw new Error("intervalSeconds must be an integer from 0 to 86400");
       const config = await sendMessage("getExtStorage", "config") as IConfigPiniaStorageSchema | undefined;
       const interval = intervalSeconds ?? Math.max(0, Number(config?.download?.batchDownloadInterval ?? 0));
-      if (config?.download?.enableBackgroundDownload === true) {
+      if (value.background === true || config?.download?.enableBackgroundDownload === true) {
         const queued = await sendMessage("queueDownloadBatch", { items, intervalSeconds: interval } satisfies IQueueDownloadBatchRequest) as { batchId?: string; totalCount?: number } | undefined;
-        return { status: "queued", batchId: queued?.batchId, totalCount: queued?.totalCount ?? items.length, pendingCount: items.length };
+        if (!queued?.batchId) throw new Error("Download batch was not queued");
+        return { status: "queued", batchId: queued.batchId, totalCount: queued.totalCount ?? items.length, pendingCount: items.length };
       }
       let successCount = 0; let pendingCount = 0; let failedCount = 0;
       for (const [index, item] of items.entries()) {
@@ -609,8 +614,22 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
         ? value.data as Partial<ISearchData>
         : undefined;
       if (!data || !Array.isArray(data.searchResult)) throw new Error("snapshot data is invalid");
-      await sendMessage("saveSearchResultSnapshotData", { snapshotId, data: data as ISearchData });
-      return { status: "executed", snapshotId, name };
+      const snapshotData = { ...data };
+      delete snapshotData.mcpSource;
+      const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema | undefined;
+      if (!metadata) throw new Error("snapshot metadata is unavailable");
+      if (Object.hasOwn(metadata.snapshots ?? {}, snapshotId)) throw new Error("Search snapshot already exists");
+      const snapshot = { id: snapshotId, name, createdAt: Date.now(), recordCount: data.searchResult.length };
+      await sendMessage("saveSearchResultSnapshotData", { snapshotId, data: snapshotData as ISearchData });
+      try {
+        metadata.snapshots ??= {};
+        metadata.snapshots[snapshotId] = snapshot;
+        await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+      } catch (error) {
+        await sendMessage("removeSearchResultSnapshotData", snapshotId).catch(() => undefined);
+        throw error;
+      }
+      return { status: "executed", snapshotId, name, createdAt: snapshot.createdAt, recordCount: snapshot.recordCount };
     }
     case "snapshots.rename":
       await sendMessage("renameSearchResultSnapshot", { snapshotId: commandString(value, "snapshotId", 200), name: commandString(value, "name", 240) });

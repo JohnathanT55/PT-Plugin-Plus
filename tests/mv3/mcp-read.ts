@@ -25,8 +25,11 @@ const sendMessage = async (type: string, data?: unknown): Promise<any> => {
     ...Array.from({ length: 60 }, (_, index) => ({ id: `hash-${index + 2}`, name: `Torrent ${index + 2}`, status: "seeding", progress: 1, size: index + 100 })),
   ] };
   if (type === "getDownloadBatchStatus") return data === "batch-1" ? {
-    id: "batch-1", createdAt: 100, intervalSeconds: 2, currentIndex: 1, totalCount: 2,
-    successCount: 1, failedCount: 0, status: "pending", results: [{ index: 0, downloadId: 42, downloadStatus: "completed", errorMessage: "request failed at https://private.example/api" }],
+    id: "batch-1", createdAt: 100, intervalSeconds: 2, currentIndex: 2, totalCount: 2,
+    successCount: 1, failedCount: 1, status: "completed", results: [
+      { index: 0, downloadId: 42, downloadStatus: "completed" },
+      { index: 1, downloadId: 43, downloadStatus: "failed", errorMessage: "request https://private.example/api failed for /private/movie-folder token=fixture-secret" },
+    ],
   } : undefined;
   if (type === "listDownloadBatchStatus") return { items: [{ id: "batch-1" }], total: 1, offset: 0, limit: 25 };
   if (type === "getExtStorage") return { snap1: { searchResult: [{ site: "audiences", title: "K-On", link: "https://private.example/detail/1", size: 100, seeders: 2 }] } };
@@ -48,8 +51,14 @@ assert.deepEqual(registry.descriptors.map((item) => item.id), [
 
 const batchStatus: any = await registry.handlers.get("ptpp.downloads.status")!({ batchId: "batch-1" });
 assert.equal(batchStatus.status.id, "batch-1");
+assert.equal(batchStatus.status.status, "completed", "batch completion is not an all-success claim");
+assert.equal(batchStatus.status.successCount, 1);
+assert.equal(batchStatus.status.failedCount, 1);
 assert.equal(batchStatus.status.results[0].downloadStatus, "completed");
-assert(!JSON.stringify(batchStatus).includes("private.example"), "batch status must not expose URLs");
+assert.equal(batchStatus.status.results[1].downloadStatus, "failed");
+assert.equal(typeof batchStatus.status.results[1].errorMessage, "string");
+assert(!/private\.example|movie-folder|fixture-secret/.test(JSON.stringify(batchStatus)), "batch status must not expose URLs, paths or credentials");
+assert.deepEqual(await registry.handlers.get("ptpp.downloads.status")!({ batchId: "missing" }), { status: "not_found", batchId: "missing" });
 const batchList: any = await registry.handlers.get("ptpp.downloads.status")!({ limit: 10 });
 assert.equal(batchList.total, 1);
 

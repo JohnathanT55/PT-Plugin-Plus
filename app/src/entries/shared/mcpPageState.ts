@@ -3,11 +3,13 @@ import { redactMcpText } from "./mcpRedaction.ts";
 export interface IMcpPageState {
   route?: string;
   visible?: boolean;
+  jobId?: string;
   selectionIds?: string[];
   filters?: Record<string, string | number | boolean | null>;
   sortBy?: Array<{ key: string; order: "asc" | "desc" }>;
   page?: number;
   itemsPerPage?: number;
+  columns?: string[];
   formId?: string;
   draftRevision?: string;
 }
@@ -35,6 +37,8 @@ export function sanitizeMcpPageState(value: unknown): IMcpPageState | undefined 
   const route = safeId(input.route, 120);
   if (route) output.route = route;
   if (typeof input.visible === "boolean") output.visible = input.visible;
+  const jobId = safeId(input.jobId, 100);
+  if (jobId) output.jobId = jobId;
   if (Array.isArray(input.selectionIds)) {
     const selectionIds = input.selectionIds
       .map((item) => safeId(item, 200))
@@ -61,6 +65,13 @@ export function sanitizeMcpPageState(value: unknown): IMcpPageState | undefined 
       return key && order ? [{ key, order: order as "asc" | "desc" }] : [];
     });
     if (sortBy.length) output.sortBy = sortBy;
+  }
+  if (Array.isArray(input.columns)) {
+    const columns = input.columns.slice(0, 50).flatMap((column) => {
+      const key = safeId(column, 80);
+      return key && !unsafeKey.test(key) ? [key] : [];
+    });
+    if (columns.length) output.columns = [...new Set(columns)];
   }
   for (const key of ["page", "itemsPerPage"] as const) {
     const numeric = Number(input[key]);

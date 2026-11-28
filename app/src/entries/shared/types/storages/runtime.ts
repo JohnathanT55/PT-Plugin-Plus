@@ -46,6 +46,8 @@ export interface ISearchData {
   // Current movie identity stays in volatile runtime/session state unless the user
   // explicitly saves this search as a snapshot.
   movieIdentity?: IMovieSearchIdentity;
+  // Only MCP-presented results have job-scoped references. Never save these in a snapshot.
+  mcpSource?: { jobId: string; refsByRow: Record<string, string> };
 
   // 该搜索相关的搜索结果
   searchPlan: Record<TSearchSolutionKey, ISearchPlanStatus>;

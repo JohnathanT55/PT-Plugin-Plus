@@ -550,20 +550,11 @@ export const useMetadataStore = defineStore("metadata", {
       }
 
       const snapshotId = nanoid();
-      const snapshot = {
-        id: snapshotId,
-        name,
-        createdAt: Date.now(),
-        recordCount: searchSnapshotData.searchResult.length,
-      };
-
       await sendMessage("executePtpCommand", {
         command: "snapshots.create",
         input: { snapshotId, name, data: searchSnapshotData },
         source: "ui",
       });
-      this.snapshots[snapshotId] = snapshot;
-      await this.$save();
     },
 
     async editSearchSnapshotDataName(id: TSearchSnapshotKey, name: string) {

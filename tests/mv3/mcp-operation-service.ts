@@ -73,10 +73,14 @@ assert.equal(nestedFailed.status, "failed", "nested remote failure must not be a
 
 const queued = await first.execute({ ...request, confirmationId: "confirmation-queued", summary: "durable download" }, async () => ({
   status: "executed",
-  result: { status: "queued", batchId: "batch-1" },
+  result: { status: "queued", batchId: "22d8fdc6-81c0-4bcc-89a6-f016e002860e", savePath: "C:\\example-private-folder" },
 }));
 assert.equal(queued.status, "done", "accepting a durable batch should be a successful operation");
 assert.equal(queued.result?.status, "queued", "the queued state remains visible in the audit result");
+assert.equal(queued.result?.batchId, "22d8fdc6-81c0-4bcc-89a6-f016e002860e", "confirmed operations retain the exact download polling handle");
+assert.deepEqual((await service().get(queued.operationId))?.result, queued.result, "safe batch ID is durable across worker restart");
+assert.equal(classifyMcpOperationOutcome({ status: "queued", batchId: "https://private.invalid/123" }).result?.batchId, undefined);
+assert(!JSON.stringify(queued).includes("example-private-folder"), "queued operations do not expose path options");
 
 const uiRecord = await first.recordCompleted({
   capability: "ptpp.command.collections.clear",

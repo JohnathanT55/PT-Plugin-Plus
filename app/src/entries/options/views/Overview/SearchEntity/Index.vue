@@ -51,6 +51,7 @@ const showAdvanceFilterGenerateDialog = ref<boolean>(false);
 const showSearchStatusDialog = ref<boolean>(false);
 const showSaveSnapshotDialog = ref<boolean>(false);
 const presentationSort = ref<Array<{ key: string; order: "asc" | "desc" }> | undefined>();
+const tablePage = ref(1);
 let presentationTimer: ReturnType<typeof setTimeout> | undefined;
 let presentationGeneration = 0;
 
@@ -114,14 +115,14 @@ const selectedTorrentTitles = computed(() =>
     .filter((title): title is string => Boolean(title))
     .slice(0, 20),
 );
+
 // Keep AI context deliberately narrower than the table rows: links, ids and
 // downloader metadata must never leave the extension.  When nothing is
 // selected, use only the first page-sized slice so a large result set stays
 // responsive and bounded.
 const aiTorrentResults = computed(() => {
-  const source =
-    tableSelectedRaw.value.length > 0 ? tableSelectedRaw.value : runtimeStore.search.searchResult.slice(0, 30);
-  return source.map((item) => ({
+  const source = tableSelectedRaw.value.length > 0 ? tableSelectedRaw.value : runtimeStore.search.searchResult;
+  return source.slice(0, 30).map((item) => ({
     site: item.site,
     title: item.title,
     subTitle: item.subTitle,
@@ -137,8 +138,29 @@ const aiTorrentResults = computed(() => {
 
 const aiContextKey = "SearchEntity";
 const aiContextSession = createAiPageContextSession(aiContextKey);
+const mcpTableState = computed(() => {
+  const source = runtimeStore.search.mcpSource;
+  return {
+    route: "SearchEntity",
+    visible: true,
+    jobId: source?.jobId,
+    selectionIds: tableSelectedRaw.value.flatMap(({ uniqueId }) => {
+      if (!source) return [uniqueId];
+      const resultRef = source.refsByRow[uniqueId];
+      return resultRef ? [resultRef] : [];
+    }),
+    filters: tableFilterRef.value ? { query: tableFilterRef.value } : undefined,
+    sortBy: presentationSort.value ?? configStore.tableBehavior.SearchEntity.sortBy,
+    page: tablePage.value,
+    itemsPerPage: configStore.tableBehavior.SearchEntity.itemsPerPage,
+    columns: tableHeader.value.flatMap(({ key }) => (typeof key === "string" ? [key] : [])),
+  };
+});
+
+// These projections replace the whole registration. Publish them together
+// so table updates cannot hide the AI context (or vice versa).
 watch(
-  [() => runtimeStore.search.searchKey, selectedTorrentTitles, aiTorrentResults, () => configStore.lang],
+  [() => runtimeStore.search.searchKey, selectedTorrentTitles, aiTorrentResults, mcpTableState, () => configStore.lang],
   () => {
     aiContextSession.set({
       context: {
@@ -152,12 +174,12 @@ watch(
           : t("aiAssistant.suggestions.searchResults"),
         t("aiAssistant.suggestions.searchResources"),
       ],
-    });
+    }, mcpTableState.value);
   },
   { deep: true, immediate: true },
 );
-onBeforeUnmount(() => aiContextSession.clear());
 onBeforeUnmount(() => {
+  aiContextSession.clear();
   presentationGeneration++;
   if (presentationTimer) clearTimeout(presentationTimer);
 });
@@ -193,16 +215,18 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
   const payload = result as IMcpSearchPresentationPayload;
   beginSearchRun();
   clearTableFilterFn();
-  const searchResult = payload.searchResult.map((raw, index) => {
-    const item = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const refsByRow: Record<string, string> = {};
+  const searchResult = payload.searchResult.map(({ resultRef, ...item }, index) => {
     const site = typeof item.site === "string" ? item.site : "unknown";
     const id = typeof item.id === "string" || typeof item.id === "number" ? item.id : `${index}`;
+    const uniqueId = `${site}-${id}`;
     const solutionId = typeof item.solutionId === "string" ? item.solutionId : payload.solutionId;
+    refsByRow[uniqueId] = resultRef;
     return {
       ...item,
       site,
       id,
-      uniqueId: `${site}-${id}`,
+      uniqueId,
       solutionId,
       solutionKey: typeof item.solutionKey === "string" ? item.solutionKey : `${site}|$|${solutionId}`,
       status: item.status ?? ETorrentStatus.unknown,
@@ -216,9 +240,11 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
     searchPlanKey: payload.solutionId,
     searchPlan: (payload.searchPlan ?? {}) as any,
     searchResult: searchResult.map((item) => markRaw(item)),
+    mcpSource: { jobId: payload.jobId, refsByRow },
   };
   void persistCurrentTabSearchRuntimeSession(runtimeStore);
   tableSelectedRaw.value = [];
+  tablePage.value = 1;
   presentationSort.value = payload.sort?.field
     ? [{ key: payload.sort.field, order: payload.sort.direction ?? "desc" }]
     : undefined;
@@ -247,6 +273,7 @@ watch(
       if (presentationTimer) clearTimeout(presentationTimer);
       const snapshotRunId = beginSearchRun();
       tableSelectedRaw.value = [];
+      tablePage.value = 1;
       metadataStore.getSearchSnapshotData(newParams.snapshot as string).then((data) => {
         if (!data || !isCurrentSearchRun(snapshotRunId)) return;
         runtimeStore.search = { ...data, snapshot: newParams.snapshot as string };
@@ -268,6 +295,7 @@ watch(
         const searchPlanKey = (newParams.plan as string) ?? "default";
         // 清理已选择项 （ #622 ）
         tableSelectedRaw.value = [];
+        tablePage.value = 1;
         // 搜索词只用路由完成当次页面内交接。立即替换为无敏感参数的 URL，
         // 避免普通搜索词进入浏览器历史或会话恢复数据。快照 ID 属于用户主动持久化，不走此分支。
         void router.replace({ name: "SearchEntity" });
@@ -547,6 +575,7 @@ const hiddenTagNamesText = computed({
       :primary-keys="['site', 'title']"
       id="ptpp-search-entity-table"
       v-model="tableSelectedRaw"
+      v-model:page="tablePage"
       :custom-filter="tableFilterFn"
       density="compact"
       :filter-keys="['uniqueId']"

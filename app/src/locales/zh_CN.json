@@ -147,6 +147,7 @@
         "expired": "已过期",
         "rejected": "已拒绝",
         "running": "处理中",
+        "queued": "已加入队列",
         "unknown": "待核对",
         "pending": "待确认"
       }

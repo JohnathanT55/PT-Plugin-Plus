@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createMcpSearchCapabilities } from "../../app/src/entries/offscreen/utils/mcpSearchCapabilities.ts";
 import { resolveSearchSolution } from "../../app/src/entries/shared/searchPlan.ts";
 import { EResultParseStatus } from "../../app/src/packages/site/types/base.ts";
+import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 
 const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
@@ -30,7 +32,10 @@ const fixture = (id: number, title: string, seeders: number, size = 5 * 2 ** 30)
 
 function createHarness(options: Record<string, unknown> = {}, search?: (input: any) => Promise<unknown>) {
   const calls: Array<{ type: string; data: any }> = [];
-  const stored = metadata();
+  const stored = metadata() as ReturnType<typeof metadata> & { snapshots: Record<string, any> };
+  (stored as any).snapshots = {};
+  const confirmationStore = new McpConfirmationStore({ createToken: () => `confirmation-${calls.length}` });
+  const snapshotBodies = new Map<string, any>();
   let clock = 100;
   let id = 0;
   const registry = createMcpSearchCapabilities(async (type, data) => {
@@ -44,15 +49,26 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
     if (type === "getMovieSuggestionDetails") return { item: { ...(data as any).item, imdbId: "tt1234567", searchTerm: "imdb|tt1234567" } };
     if (type === "getMovieEntity") return { entity: { ids: { imdb: "tt1234567", douban: "1234567" }, title: { value: "Same Title", source: "douban" }, ratings: { imdb: { source: "imdb", score: 8, scale: 10, url: "https://fixture.invalid/secret" } }, poster: { value: "https://fixture.invalid/poster" } }, providers: { imdb: { provider: "imdb", state: "success", errorMessage: "cookie=secret" } } };
     if (type === "openOptionsPage") return true;
+    if (type === "executePtpCommand") {
+      assert.equal((data as any).command, "snapshots.create");
+      const { snapshotId, name, data: snapshotData } = (data as any).input;
+      assert.equal(snapshotData.mcpSource, undefined, "transient MCP search references are not stored in snapshots");
+      assert.equal(snapshotData.searchResult.some((item: any) => item.resultRef !== undefined || item.mcpResultRef !== undefined), false, "transient result refs are omitted from snapshot rows");
+      snapshotBodies.set(snapshotId, snapshotData);
+      stored.snapshots[snapshotId] = { id: snapshotId, name, createdAt: snapshotData.endAt, recordCount: snapshotData.searchResult.length };
+      return { status: "executed", snapshotId, createdAt: snapshotData.endAt, recordCount: snapshotData.searchResult.length };
+    }
     throw new Error(`Unexpected message ${type}`);
-  }, { now: () => clock, createId: () => `fixture-job-${++id}`, readSite, ...options });
+  }, { now: () => clock, createId: () => `fixture-job-${++id}`, readSite, confirmationStore, ...options });
   return {
     calls, stored, registry, advance: (ms: number) => { clock += ms; },
-    async call(name: string, input: any = {}): Promise<any> {
+    async call(name: string, input: any = {}, request?: any): Promise<any> {
       const handler = registry.handlers.get(name as any);
       assert(handler, `registered ${name}`);
-      return handler(input);
+      return handler(input, request);
     },
+    confirmationStore,
+    snapshotBodies,
   };
 }
 
@@ -119,8 +135,37 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   assert.equal((internal as any).searchResult.length, 2, "presentation applies the requested filter internally");
   assert.equal((internal as any).searchResult[0].link, "https://fixture.invalid/download?passkey=do-not-export");
   assert.equal((internal as any).searchResult[0].solutionKey, "alpha|$|default");
+  for (const row of (internal as any).searchResult) {
+    assert.equal(row.resultRef, reset.items.find((item: { id: number }) => item.id === row.id).resultRef, "presentation keeps the public download reference after filter and sort");
+  }
   assert.equal((internal as any).searchPlan["alpha|$|default"].status, EResultParseStatus.success);
   assert.deepEqual(await h.registry.consumePresentation!(staged.presentationId), { status: "expired" }, "presentation token is one-time");
+
+  await h.call("ptpp.search.results", { jobId: started.jobId, filters: { source: "蓝光", resolution: "1080p" } });
+  const snapshotProposal = await h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Fixture search snapshot" });
+  const snapshotDescriptor = h.registry.descriptors.find(({ id }) => id === "ptpp.snapshots.create");
+  assert.equal(snapshotDescriptor?.kind, "action");
+  assert.equal(snapshotDescriptor?.confirmation, "required");
+  assert.equal(snapshotProposal.status, "confirmation_required", "snapshot creation requires explicit approval");
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand").length, 0, "proposal does not persist before confirmation");
+  assert.equal(snapshotProposal.diff[1].after, 1, "confirmation count matches the active filtered results");
+  const snapshotToken = h.confirmationStore.approve(snapshotProposal.confirmationId);
+  assert.ok(snapshotToken);
+  const snapshotCreated = await h.call(
+    "ptpp.snapshots.create",
+    { jobId: started.jobId, name: "Fixture search snapshot" },
+    { confirmationToken: snapshotToken },
+  );
+  assert.equal(snapshotCreated.status, "executed");
+  assert.equal(snapshotCreated.snapshot.recordCount, 1);
+  assert.equal(h.stored.snapshots[snapshotCreated.snapshot.id].name, "Fixture search snapshot", "metadata is saved via the shared snapshot command");
+  const snapshotBody = h.snapshotBodies.get(snapshotCreated.snapshot.id);
+  assert.equal(snapshotBody.searchResult.length, 1);
+  assert.equal(snapshotBody.searchResult[0].link, "https://fixture.invalid/download?passkey=do-not-export", "full snapshot content stays inside the extension command/storage boundary");
+  assert(!JSON.stringify(snapshotCreated).includes("fixture.invalid"), "snapshot action response never returns torrent links");
+  const replay = await h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Fixture search snapshot" }, { confirmationToken: snapshotToken });
+  assert.equal(replay.status, "confirmation_required", "consumed confirmation cannot repeat the snapshot write");
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand").length, 1, "replaying approval does not create a second snapshot");
 }
 
 {
@@ -136,6 +181,8 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   assert.equal(result.failureCount, 1);
   assert.equal(result.failures[0].status, "needLogin", "parse failures are not misreported as empty success");
   assert.equal(result.total, 1);
+  const proposal = await h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Partial fixture" });
+  assert.equal(proposal.status, "confirmation_required", "non-empty partial results can be saved");
   const failedRetry = await h.call("ptpp.search.retry", { jobId: started.jobId, failedOnly: true });
   assert.equal(failedRetry.status, "restarted");
   assert.equal(failedRetry.scope, "failed");
@@ -147,6 +194,7 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   const h = createHarness({}, () => pending.promise);
   const started = await h.call("ptpp.search.start", { keyword: "Film" });
   await sleep();
+  await assert.rejects(h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Running fixture" }), /still running/);
   const staged = await h.call("ptpp.search.present", { jobId: started.jobId });
   assert.equal(staged.status, "staged", "presentation can open before a slow site search finishes");
   assert.deepEqual(await h.registry.consumePresentation!(staged.presentationId), { status: "pending" });
@@ -181,10 +229,36 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   const cancelled = await h.call("ptpp.search.cancel", { jobId: started.jobId });
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelled.inFlightMayComplete, true);
+  await assert.rejects(h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Cancelled fixture" }), /Only completed or partially completed/);
   pending.resolve({ status: EResultParseStatus.success, data: [fixture(1, "Late result", 20)] });
   await sleep();
   assert.equal(h.calls.filter((call) => call.type === "getSiteSearchResult").length, 1, "cancel prevents queued sites from starting");
   assert.equal((await h.call("ptpp.search.results", { jobId: started.jobId })).total, 0, "late in-flight results are discarded");
+}
+
+{
+  const h = createHarness({}, async () => ({ status: EResultParseStatus.noResults, data: [] }));
+  const started = await h.call("ptpp.search.start", { keyword: "No results" });
+  await sleep();
+  await assert.rejects(h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Empty fixture" }), /Cannot save an empty/);
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand").length, 0, "empty searches are never persisted");
+}
+
+{
+  const h = createHarness();
+  const started = await h.call("ptpp.search.start", { keyword: "Filtered empty" });
+  await sleep();
+  await h.call("ptpp.search.results", { jobId: started.jobId, filters: { text: "not present in any title" } });
+  await assert.rejects(h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Filtered empty fixture" }), /empty filtered search/);
+  assert.equal(h.confirmationStore.list().length, 0, "empty filtered results are rejected before generating an approval prompt");
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand").length, 0);
+}
+
+{
+  const metadataStoreSource = readFileSync("app/src/entries/options/stores/metadata.ts", "utf8");
+  const snapshotSaveMethod = metadataStoreSource.match(/async saveSearchSnapshotData\(name: string\) \{[\s\S]*?\r?\n    \},\r?\n\s+async editSearchSnapshotDataName/)?.[0];
+  assert(snapshotSaveMethod, "snapshot UI action remains present");
+  assert.doesNotMatch(snapshotSaveMethod, /this\.snapshots|\$save\(/, "UI leaves snapshot metadata persistence to the shared command");
 }
 
 {
@@ -249,6 +323,7 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   await assert.rejects(h.call("ptpp.search.status", { jobId: first.jobId }), /expired/);
   h.advance(101);
   await assert.rejects(h.call("ptpp.search.status", { jobId: second.jobId }), /expired/);
+  await assert.rejects(h.call("ptpp.snapshots.create", { jobId: second.jobId, name: "Expired fixture" }), /expired/);
 }
 
 {

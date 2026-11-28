@@ -147,6 +147,7 @@
         "expired": "Expired",
         "rejected": "Rejected",
         "running": "In progress",
+        "queued": "Queued",
         "unknown": "Needs review",
         "pending": "Awaiting confirmation"
       }

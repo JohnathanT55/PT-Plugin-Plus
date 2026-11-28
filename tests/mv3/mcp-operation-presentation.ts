@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { inspectMcpConfirmationOutcome, mcpOperationOutcomeKey } from "../../app/src/entries/shared/mcpOperationPresentation.ts";
 
 assert.equal(mcpOperationOutcomeKey({ status: "done" }), "success");
+assert.equal(mcpOperationOutcomeKey({ status: "done", result: { status: "queued" } }), "queued", "acceptance is not final download success");
 assert.equal(mcpOperationOutcomeKey({ status: "failed", error: { code: "cancelled" } }), "cancelled");
 assert.equal(mcpOperationOutcomeKey({ status: "failed", error: { code: "expired" } }), "expired");
 assert.equal(mcpOperationOutcomeKey({ status: "failed", error: { code: "partial_failure" } }), "partial");

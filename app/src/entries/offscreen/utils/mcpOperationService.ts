@@ -9,6 +9,7 @@ export type TMcpOperationSource = "mcp" | "ai" | "ui" | "scheduler";
 
 export interface IMcpOperationOutcome {
   status?: string;
+  batchId?: string;
   success?: boolean;
   totalCount?: number;
   successCount?: number;
@@ -137,6 +138,11 @@ function projectOutcome(value: unknown): IMcpOperationOutcome {
   if (!item) return {};
   const result: IMcpOperationOutcome = {};
   if (typeof item.status === "string" && (successStates.has(item.status) || failedStates.has(item.status) || incompleteStates.has(item.status))) result.status = item.status;
+  // Keep the safe handle needed to poll a queued download after UI approval.
+  // Do not persist arbitrary business output (including URLs and paths).
+  if (result.status === "queued" && typeof item.batchId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(item.batchId)) {
+    result.batchId = item.batchId;
+  }
   if (typeof item.success === "boolean") result.success = item.success;
   for (const key of countKeys) if (typeof item[key] === "number" && Number.isFinite(item[key]) && item[key] >= 0) result[key] = item[key];
   return result;

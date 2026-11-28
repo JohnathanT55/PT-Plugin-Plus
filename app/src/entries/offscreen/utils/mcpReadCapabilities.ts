@@ -199,11 +199,14 @@ function projectDownloadBatchStatus(input: unknown) {
   const results = Array.isArray(value.results)
     ? value.results.slice(0, 1_000).map((entry) => {
         const result = entry && typeof entry === "object" && !Array.isArray(entry) ? entry as JsonObject : {};
+        // Downloader messages can echo arbitrary paths or credentials that
+        // are not identifiable by key. Keep those details within PTPP.
+        const errorMessage = result.downloadStatus === "failed" ? "下载失败，请在 PTPP 下载历史中查看详情。" : undefined;
         return {
           ...(typeof result.index === "number" && Number.isSafeInteger(result.index) && result.index >= 0 ? { index: result.index } : {}),
           ...(typeof result.downloadId === "number" && Number.isSafeInteger(result.downloadId) && result.downloadId >= 0 ? { downloadId: result.downloadId } : {}),
           ...(typeof result.downloadStatus === "string" ? { downloadStatus: result.downloadStatus.slice(0, 40) } : {}),
-          ...(text(result.errorMessage, 240) ? { errorMessage: text(result.errorMessage, 240) } : {}),
+          ...(errorMessage ? { errorMessage } : {}),
         };
       })
     : [];

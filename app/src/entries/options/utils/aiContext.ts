@@ -37,14 +37,14 @@ export function createAiPageContextSession(key: string) {
   const page = key === "SearchEntity" ? "search" : key === "MyData" ? "my-data" : undefined;
   const instanceId = page ? sessionId : undefined;
   return {
-    set(value: IAiPageContext) {
+    set(value: IAiPageContext, state?: IMcpPageState) {
       activeAiPageKey.value = key;
       activeAiPageContext.value = page
         ? { ...value, context: { ...value.context, page, pageInstanceId: instanceId } }
         : value;
       if (page) {
         activeAiPageSessions.set(key, sessionId);
-        void pageContextLifecycle.set({ page, instanceId, context: activeAiPageContext.value.context });
+        void pageContextLifecycle.set({ page, instanceId, context: activeAiPageContext.value.context, state });
       }
     },
     clear() {

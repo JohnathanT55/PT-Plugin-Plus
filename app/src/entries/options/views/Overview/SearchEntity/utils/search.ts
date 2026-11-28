@@ -118,6 +118,8 @@ export async function doSearchEntity(
 ) {
   if (!searchRunGuard.isCurrent(runId)) return;
 
+  // A local requery can replace rows without updating the MCP job's result set.
+  delete runtimeStore.search.mcpSource;
   const solutionKey = `${siteId}|$|${searchEntryName}` as TSearchSolutionKey;
   let queuePriority = runtimeStore.search.searchPlan[solutionKey]?.queuePriority ?? 1;
 

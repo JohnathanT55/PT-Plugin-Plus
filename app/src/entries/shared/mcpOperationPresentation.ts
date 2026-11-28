@@ -1,4 +1,4 @@
-export type TMcpOperationOutcomeKey = "success" | "failed" | "partial" | "cancelled" | "expired" | "rejected" | "running" | "unknown" | "pending";
+export type TMcpOperationOutcomeKey = "success" | "failed" | "partial" | "cancelled" | "expired" | "rejected" | "running" | "unknown" | "pending" | "queued";
 
 const successStatuses = new Set(["applied", "executed", "success", "completed", "updated", "created", "deleted", "cleared", "queued", "no_change"]);
 const failedStatuses = new Set(["failed", "error", "conflict", "invalid", "not_found", "partial_failure", "cancelled", "canceled", "expired", "rejected"]);
@@ -22,6 +22,7 @@ export function mcpOperationOutcomeKey(item: {
   if (item.status === "unknown") return "unknown";
   if (item.status === "pending") return "pending";
   if (item.status === "running") return "running";
+  if (resultStatus === "queued") return "queued";
   if (resultStatus && successStatuses.has(resultStatus)) return "success";
   if (resultStatus === "pending" || resultStatus === "confirmation_required" || resultStatus === "proposal") return "pending";
   if (resultStatus === "running") return "running";

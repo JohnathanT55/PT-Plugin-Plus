@@ -86,6 +86,7 @@ export type TMcpCapabilityName =
   | "ptpp.content.toolbar_position"
   | "ptpp.browser.tabs"
   | "ptpp.browser.search_selection"
+  | "ptpp.browser.search_movie"
   | "ptpp.browser.open_options"
   | "ptpp.browser.push_link"
   | "ptpp.download_defaults.save"
@@ -167,6 +168,7 @@ export type TMcpCapabilityName =
   | "ptpp.search.status"
   | "ptpp.search.results"
   | "ptpp.search.cancel"
+  | "ptpp.snapshots.create"
   | "ptpp.signin.status"
   | "ptpp.signin.run"
   | "ptpp.backups.list"
@@ -177,7 +179,14 @@ export type TMcpCapabilityName =
   | "ptpp.settings.form"
   | "ptpp.settings.validate"
   | "ptpp.settings.propose_patch"
-  | "ptpp.settings.apply_patch";
+  | "ptpp.settings.apply_patch"
+  | "ptpp.logs.list"
+  | "ptpp.logs.get"
+  | "ptpp.about.info"
+  | "ptpp.help.open"
+  | "ptpp.ui.navigation"
+  | "ptpp.ui.theme"
+  | "ptpp.ui.theme.set";
 
 /**
  * Stable business commands shared by the options UI and MCP handlers.
@@ -317,7 +326,7 @@ export interface IMcpSearchPresentationPayload {
   createdAt: number;
   filters?: Record<string, unknown>;
   sort?: { field: "seeders" | "size" | "time" | "title"; direction: "asc" | "desc" };
-  searchResult: unknown[];
+  searchResult: Array<Record<string, unknown> & { resultRef: string }>;
   searchPlan: Record<string, unknown>;
   failures: unknown[];
 }
