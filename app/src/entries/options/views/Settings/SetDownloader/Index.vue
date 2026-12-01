@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { computedAsync } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { countBy } from "es-toolkit";
@@ -20,6 +20,7 @@ import DefaultDownloaderEditDialog from "./DefaultDownloaderEditDialog.vue";
 
 import DeleteDialog from "@/options/components/DeleteDialog.vue";
 import NavButton from "@/options/components/NavButton.vue";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 const { t } = useI18n();
 const metadataStore = useMetadataStore();
@@ -31,6 +32,7 @@ const showDefaultDownloaderEditDialog = ref<boolean>(false);
 const showSiteFilterDialog = ref<boolean>(false);
 const showPathAndTagSuggestDialog = ref<boolean>(false);
 const showDeleteDialog = ref<boolean>(false);
+const tablePage = ref(1);
 
 const downloaderTypeCount = computed(() => countBy(metadataStore.getDownloaders, (x) => x.type));
 
@@ -53,6 +55,30 @@ const fullTableHeader = [
   { title: t("common.action"), key: "action", sortable: false },
 ] as DataTableHeader[];
 const tableSelected = ref<TDownloaderKey[]>([]);
+
+function activeFormId() {
+  if (showAddDialog.value) return "downloader.add";
+  if (showEditDialog.value) return toEditDownloaderId.value ? `downloader.edit:${toEditDownloaderId.value}` : "downloader.edit";
+  if (showDefaultDownloaderEditDialog.value) return "downloader.default";
+  if (showSiteFilterDialog.value) return toEditDownloaderId.value ? `downloader.site-filter:${toEditDownloaderId.value}` : "downloader.site-filter";
+  if (showPathAndTagSuggestDialog.value) return toEditDownloaderId.value ? `downloader.path-tags:${toEditDownloaderId.value}` : "downloader.path-tags";
+  if (showDeleteDialog.value) return "downloader.delete";
+  return undefined;
+}
+
+function publishMcpState() {
+  setMcpPageState("settings-downloader", {
+    route: "SetDownloader",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableWaitFilterRef.value ? { query: tableWaitFilterRef.value } : undefined,
+    sortBy: configStore.tableBehavior.SetDownloader.sortBy,
+    page: tablePage.value,
+    itemsPerPage: configStore.tableBehavior.SetDownloader.itemsPerPage,
+    columns: fullTableHeader.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
+    ...(activeFormId() ? { formId: activeFormId() } : {}),
+  });
+}
 
 const booleanField = {
   "feature.DefaultAutoStart": "SetDownloader.index.table.autodl",
@@ -85,6 +111,14 @@ function editDownloader(downloaderId: TDownloaderKey) {
   toEditDownloaderId.value = downloaderId;
   showEditDialog.value = true;
 }
+
+onMounted(publishMcpState);
+watch(
+  [tableSelected, tableWaitFilterRef, tablePage, showAddDialog, showEditDialog, showDefaultDownloaderEditDialog, showSiteFilterDialog, showPathAndTagSuggestDialog, showDeleteDialog, toEditDownloaderId, () => configStore.tableBehavior.SetDownloader.sortBy, () => configStore.tableBehavior.SetDownloader.itemsPerPage],
+  publishMcpState,
+  { deep: true },
+);
+onBeforeUnmount(() => clearMcpPageState("settings-downloader"));
 
 function editDownloaderPathAndTag(downloaderId: TDownloaderKey) {
   toEditDownloaderId.value = downloaderId;
@@ -206,6 +240,7 @@ async function confirmDeleteDownloader(downloaderId: TDownloaderKey) {
       :headers="fullTableHeader"
       :items="metadataStore.getDownloaders"
       :items-per-page="configStore.tableBehavior.SetDownloader.itemsPerPage"
+      v-model:page="tablePage"
       :search="tableFilterRef"
       :sort-by="configStore.tableBehavior.SetDownloader.sortBy"
       class="table-stripe table-header-no-wrap"

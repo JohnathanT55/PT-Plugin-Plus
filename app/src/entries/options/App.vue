@@ -54,14 +54,22 @@ const routePageNames: Record<string, TMcpPageName> = {
 };
 
 let publishedPage: TMcpPageName | undefined;
+// Table and AI pages publish a complete snapshot from their own components.
+// A second route-only publisher would wipe their state on same-page navigation.
+const routeOnlyPages = new Set<TMcpPageName>(["settings-base", "about", "timeline", "statistic", "link-push"]);
 watch(
-  () => [String(route.name ?? ""), route.fullPath] as const,
-  ([name, fullPath]) => {
-    const page = routePageNames[name];
+  () => [String(route.name ?? ""), route.path] as const,
+  ([name, path]) => {
+    const mapped = routePageNames[name];
+    const page = routeOnlyPages.has(mapped) ? mapped : undefined;
     if (publishedPage && publishedPage !== page) clearMcpPageState(publishedPage);
     publishedPage = page;
-    if (page && page !== "search" && page !== "my-data") {
-      setMcpPageState(page, { route: fullPath, visible: true });
+    if (page) {
+      // SetBase is a family of direct-edit settings pages rather than a
+      // dialog-driven table. Publish only the allow-listed route name as a
+      // form identity; never include form values or query data.
+      const formId = page === "settings-base" ? `settings-base:${name}` : undefined;
+      setMcpPageState(page, { route: path, visible: true, ...(formId ? { formId } : {}) });
     }
   },
   { immediate: true },

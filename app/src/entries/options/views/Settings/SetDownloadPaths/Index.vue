@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { cloneDeep } from "es-toolkit";
 import { useI18n } from "vue-i18n";
-import type { DataTableHeader } from "vuetify";
+import type { DataTableHeader, DataTableSortItem } from "vuetify";
+import { projectMcpTableSort } from "@/shared/mcpPageState.ts";
 
 import type { ISiteDownloadTarget } from "@/shared/types.ts";
 import { hasConfiguredSiteDownloadTarget } from "@/shared/downloadTarget.ts";
@@ -12,6 +13,7 @@ import SiteName from "@/options/components/SiteName.vue";
 import NavButton from "@/options/components/NavButton.vue";
 import { allAddedSiteInfo } from "@/options/views/Settings/SetSite/utils.ts";
 import { getDownloaderIcon } from "@ptd/downloader";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 const { t } = useI18n();
 const metadataStore = useMetadataStore();
@@ -60,6 +62,9 @@ const headers = computed(
 );
 
 const showEditor = ref(false);
+const tablePage = ref(1);
+const tableItemsPerPage = ref(10);
+const tableSortBy = ref<DataTableSortItem[]>([]);
 const editingSiteId = ref("");
 const target = ref<ISiteDownloadTarget>({ directories: [], tags: [] });
 const useAsSiteDefault = ref(false);
@@ -73,6 +78,19 @@ const siteItems = computed(() =>
     title: site.userConfig.merge?.name ?? site.metadata.name,
   })),
 );
+
+function publishMcpState() {
+  setMcpPageState("settings-download-paths", {
+    route: "SetDownloadPaths",
+    visible: true,
+    filters: selectedDownloaderId.value ? { downloaderId: selectedDownloaderId.value } : undefined,
+    sortBy: projectMcpTableSort(tableSortBy.value),
+    page: tablePage.value,
+    itemsPerPage: tableItemsPerPage.value,
+    columns: headers.value.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
+    ...(showEditor.value ? { formId: editingSiteId.value ? `download-path.edit:${editingSiteId.value}` : "download-path.add" } : {}),
+  });
+}
 
 function unique(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -118,6 +136,10 @@ async function removeTarget(siteId: string) {
   if (profile.defaultDownloaderId === selectedDownloaderId.value) delete profile.defaultDownloaderId;
   await metadataStore.setSiteDownloadProfile(siteId, profile);
 }
+
+onMounted(publishMcpState);
+watch([selectedDownloaderId, showEditor, editingSiteId, tablePage, tableItemsPerPage, tableSortBy], publishMcpState, { deep: true });
+onBeforeUnmount(() => clearMcpPageState("settings-download-paths"));
 </script>
 
 <template>
@@ -156,8 +178,11 @@ async function removeTarget(siteId: string) {
     <v-data-table
       :headers="headers"
       :items="rows"
+      v-model:items-per-page="tableItemsPerPage"
+      v-model:sort-by="tableSortBy"
       item-value="id"
       class="ptpp-download-path-table table-stripe table-header-no-wrap"
+      v-model:page="tablePage"
     >
       <template #item.site="{ item }">
         <div class="ptpp-download-site">

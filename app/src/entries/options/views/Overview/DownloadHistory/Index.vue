@@ -50,6 +50,7 @@ const tableHeader = computed(
     ] as DataTableHeader[],
 );
 const tableSelected = ref<TTorrentDownloadKey[]>([]);
+const tablePage = ref(1);
 
 const showAdvanceFilterDialog = ref<boolean>(false);
 
@@ -79,7 +80,9 @@ function publishMcpState() {
     selectionIds: tableSelected.value.map(String),
     filters: tableWaitFilterRef.value ? { query: tableWaitFilterRef.value } : undefined,
     sortBy: configStore.tableBehavior.DownloadHistory.sortBy,
+    page: tablePage.value,
     itemsPerPage: configStore.tableBehavior.DownloadHistory.itemsPerPage,
+    columns: tableHeader.value.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
   });
 }
 
@@ -158,7 +161,7 @@ onUnmounted(() => {
   clearWatchingMap();
 });
 onBeforeUnmount(() => clearMcpPageState("download-history"));
-watch([tableSelected, tableWaitFilterRef, () => configStore.tableBehavior.DownloadHistory.sortBy, () => configStore.tableBehavior.DownloadHistory.itemsPerPage], publishMcpState, { deep: true });
+watch([tableSelected, tableWaitFilterRef, tablePage, () => configStore.tableBehavior.DownloadHistory.sortBy, () => configStore.tableBehavior.DownloadHistory.itemsPerPage], publishMcpState, { deep: true });
 </script>
 
 <template>
@@ -226,6 +229,7 @@ watch([tableSelected, tableWaitFilterRef, () => configStore.tableBehavior.Downlo
         :headers="tableHeader"
         :items="downloadHistoryList"
         :items-per-page="configStore.tableBehavior.DownloadHistory.itemsPerPage"
+        v-model:page="tablePage"
         :multi-sort="configStore.enableTableMultiSort"
         :search="tableFilterRef"
         :sort-by="configStore.tableBehavior.DownloadHistory.sortBy"

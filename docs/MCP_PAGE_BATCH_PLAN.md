@@ -19,7 +19,7 @@
 
 | 批次 | 页面/操作范围 | 主要交付 | 状态 |
 | --- | --- | --- | --- |
-| B0 | `ui.*`、`forms.*`、`operations.*`、文件引用 | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 固定内部路由、页面状态、pending 查询/取消和终态审计已接入；`outputRef` → `files.export` 已可经确认保存。完整表单/选择同步和更多页面本地文件引用仍待补；审计对外使用受限的 `operations.list/get/pending/cancel`，不新增原始日志导出或任意本机文件读取工具 |
+| B0 | `ui.*`、资源型表单、`operations.*`、文件引用 | 公共 command registry、页面状态、草稿/校验/确认、稳定 ID、文件引用 | 固定内部路由、主要生产页面状态、pending 查询/取消、状态过滤/分页和终态审计已接入；`operations.export` → `outputRef` → `files.export` 已可经确认保存。表单目前按设置/下载器/站点/搜索方案/备份资源分别提供 schema/草稿/校验，没有额外通用 `ptpp.forms.*` registry；更多页面文件输入仍待补。直接页面 store 写入的即时偏好不宣称已全部进入 operation journal；不开放原始日志或任意本机文件读取工具 |
 | B1 | 我的数据、历史、图表 | 用户数据刷新/取消、站点打开、历史查询/删除/导出、图表参数 | 已验收：MCP 刷新状态列、历史目标冲突与删除后选择同步、列显示确认保存和重载。折线/柱状 PNG 与 JSON/CSV 均验证了确认后本地落盘；历史时间线和统计汇总已交叉核对 |
 | B2 | 搜索、影片资料、下载提交 | 搜索控制、筛选/展示、影片候选、下载预检/批量提交、复制链接、快照创建、辅种校验 | 已完成：搜索结果页发布选中结果 ID、筛选词、排序和分页，并与 AI 上下文共用页面实例；搜索、影片候选、下载预检/确认/目标冲突、批次状态脱敏均有自动回归。真实 Chrome for Testing + 本地 MCP 合成站点已验证站点绑定下载器/目录优先级、Logger 确认、混合成功/失败批次终态（1 成功/1 失败）、逐项状态脱敏，以及快照创建、`list/get`、页面打开、改名后选择保持、删除后选择立即清理 |
 | B3 | 快照、下载历史、收藏、辅种、我的下载器 | 过滤、详情、批量选择同步、写入动作、任务发送与结果 | `reseed.get` 已提供最多 20 个成员的安全摘要；`reseed.copy_links` 已工具化并仅写入本机剪贴板；辅种/下载器批量删除均确认绑定完整目标集合，UI 删除按 100 项分批；My Downloader 暂停/继续按下载器和 100 项分批；下载器列表已兼容真实 `CTorrent` 字段并修复过滤前双重分页。真实 Chrome 已完成临时下载器任务的 push→pause→resume→delete 闭环并清理远端任务；辅种真实创建、更新、基准切换、删除及页面选择同步仍待补 |
@@ -33,9 +33,9 @@
 
 ### B0：公共基础
 
-`ui.routes/ui.open`、`ui.page_state`、`ui.selection/ui.table`、`forms.describe/forms.draft/forms.validate`、`operations.prepare/confirm/status`、`operations.list/get/pending/cancel`、本地暂存引用/`files.export`、`ai.session`。页面本地暂存文件不等于开放任意路径读取；审计不返回内部日志原文。脱敏操作记录的分页详情与受控本地导出仍保留为后续目标，不因收口公开接口而取消。
+`ui.routes/ui.open`、`ui.page_state`、`ui.selection/ui.table`、资源型表单的 describe/draft/validate、`operations.prepare/confirm/status`、`operations.list/get/pending/cancel/export`、本地暂存引用/`files.export`、`ai.session`。页面本地暂存文件不等于开放任意路径读取；审计不返回内部日志原文。`downloads.import`、任意页面 store 写入的全量审计，以及通用 `ptpp.forms.*` registry 均不属于本轮 B0。
 
-当前 B0 第一小批为页面上下文基础：`setMcpPageContext` 支持稳定 `instanceId` 与受限 route/selection/filter/sort/page/form 草稿状态；`ptpp.page_context` 可按实例读取并兼容旧的页面级调用。**`ptpp.ui.routes` 提供固定内部路由目录，`ptpp.ui.open` 只允许打开目录内页面；Options 根路由会发布并在离开时清理 `route/visible` 状态。`ptpp.operations.pending` 和 `ptpp.operations.cancel` 让确认提案可恢复、可取消，`recordCompleted` 只持久化终态与固定脱敏错误。** 非敏感设置表单和本地写操作已逐步收口到共享 command；它不开放 DOM、任意 storage 或凭据，具体表格仍需逐页发布稳定选择 ID。
+`ptpp.page_context` 可按实例读取页面快照，并兼容按页面读取。主要表格自行维护选择、筛选、排序、分页、列及适用的表单标识；通用路由只发布其自身页面的路由状态，离开时清理。**`ptpp.ui.routes` 和 `ptpp.ui.open` 只允许固定内部页面；`ptpp.operations.pending` 和 `ptpp.operations.cancel` 允许恢复或取消提案，终态保留固定脱敏错误。** 非敏感设置表单和本地写操作复用各资源的 command，不开放 DOM、任意 storage 或凭据。
 
 验收重点：稳定的页面/行/表单引用；取消草稿不写入；确认令牌绑定参数指纹、资源 revision 和 session；重复调用不重复执行。
 

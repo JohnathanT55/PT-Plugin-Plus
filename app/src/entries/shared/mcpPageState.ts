@@ -14,6 +14,11 @@ export interface IMcpPageState {
   draftRevision?: string;
 }
 
+/** Vuetify also accepts boolean sort flags; publish only effective directions. */
+export function projectMcpTableSort(items: readonly { key: string; order?: boolean | "asc" | "desc" }[]): NonNullable<IMcpPageState["sortBy"]> {
+  return items.filter(({ order }) => order !== false).map(({ key, order }) => ({ key, order: order === "desc" ? "desc" : "asc" }));
+}
+
 const unsafeKey = /(?:password|passwd|token|secret|cookie|authorization|api[_-]?key|url|address|path|headers?)/i;
 
 function safeId(value: unknown, max = 160): string | undefined {
@@ -74,8 +79,9 @@ export function sanitizeMcpPageState(value: unknown): IMcpPageState | undefined 
     if (columns.length) output.columns = [...new Set(columns)];
   }
   for (const key of ["page", "itemsPerPage"] as const) {
-    const numeric = Number(input[key]);
-    if (Number.isInteger(numeric) && numeric >= 0 && numeric <= 10_000) output[key] = numeric;
+    const numeric = input[key];
+    if (typeof numeric === "number" && Number.isInteger(numeric)
+      && ((key === "itemsPerPage" && numeric === -1) || (numeric >= 1 && numeric <= 10_000))) output[key] = numeric;
   }
   const formId = safeId(input.formId, 160);
   if (formId) output.formId = formId;

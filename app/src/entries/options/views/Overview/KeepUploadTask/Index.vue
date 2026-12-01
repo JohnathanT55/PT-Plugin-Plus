@@ -23,6 +23,9 @@ const tasks = ref<IKeepUploadTask[]>([]);
 const selectedTasks = ref<TKeepUploadTaskKey[]>([]);
 const expanded = ref<string[]>([]);
 const loading = ref(false);
+const tablePage = ref(1);
+const tableItemsPerPage = ref(10);
+const tableSortBy = ref<any[]>([]);
 const tableKey = ref(0); // 用于强制刷新表格
 const editDialog = ref(false);
 const editingTask = ref<IKeepUploadTask>();
@@ -38,7 +41,20 @@ function publishMcpState() {
     route: "KeepUploadTask",
     visible: true,
     selectionIds: selectedTasks.value.map(String),
+    filters: loading.value ? { refreshing: true } : { refreshing: false },
+    sortBy: tableSortBy.value,
+    page: tablePage.value,
+    itemsPerPage: tableItemsPerPage.value,
+    columns: headers.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
   });
+}
+
+function updateTableItemsPerPage(value: number) {
+  tableItemsPerPage.value = value;
+}
+
+function updateTableSortBy(value: any[]) {
+  tableSortBy.value = value;
 }
 
 const headers = [
@@ -76,7 +92,11 @@ onMounted(() => {
   loadTasks();
   publishMcpState();
 });
-watch(selectedTasks, publishMcpState, { deep: true });
+watch(
+  [selectedTasks, loading, tablePage, tableItemsPerPage, tableSortBy],
+  publishMcpState,
+  { deep: true },
+);
 onBeforeUnmount(() => clearMcpPageState("reseed"));
 
 async function deleteTask(task: IKeepUploadTask) {
@@ -306,11 +326,16 @@ async function copyLinksToClipboard(task: IKeepUploadTask) {
       v-model:expanded="expanded"
       :headers="headers"
       :items="tasks"
+      :items-per-page="tableItemsPerPage"
+      :sort-by="tableSortBy"
       :loading="loading"
       item-value="id"
       show-select
       show-expand
       class="keep-upload-table table-header-no-wrap elevation-1"
+      v-model:page="tablePage"
+      @update:itemsPerPage="updateTableItemsPerPage"
+      @update:sortBy="updateTableSortBy"
     >
       <template #item.site="{ item }">
         <div class="d-flex flex-column align-center">

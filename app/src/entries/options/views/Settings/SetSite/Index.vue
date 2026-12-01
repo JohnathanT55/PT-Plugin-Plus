@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { TSiteID } from "@ptd/site";
 import type { DataTableHeader } from "vuetify";
@@ -19,6 +19,7 @@ import RebuildMapDialog from "./RebuildMapDialog.vue";
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
 import DeleteDialog from "@/options/components/DeleteDialog.vue";
 import NavButton from "@/options/components/NavButton.vue";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 // 数据来源
 import { allAddedSiteInfo, type ISiteTableItem } from "./utils.ts";
@@ -39,6 +40,7 @@ const showEditDialog = ref<boolean>(false);
 const showDeleteDialog = ref<boolean>(false);
 const showOneClickImportDialog = ref<boolean>(false);
 const showRebuildMapDialog = ref<boolean>(false);
+const tablePage = ref(1);
 
 const tableHeader = computed(() => {
   const baseHeaders = [
@@ -100,6 +102,29 @@ const {
 
 const tableSelected = ref<TSiteID[]>([]);
 
+function activeFormId() {
+  if (showAddDialog.value) return "site.add";
+  if (showEditDialog.value) return "site.edit";
+  if (showDeleteDialog.value) return "site.delete";
+  if (showOneClickImportDialog.value) return "site.import";
+  if (showRebuildMapDialog.value) return "site.rebuild-map";
+  return undefined;
+}
+
+function publishMcpState() {
+  setMcpPageState("settings-site", {
+    route: "SetSite",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableWaitFilterRef.value ? { query: tableWaitFilterRef.value } : undefined,
+    sortBy: configStore.tableBehavior.SetSite.sortBy,
+    page: tablePage.value,
+    itemsPerPage: configStore.tableBehavior.SetSite.itemsPerPage,
+    columns: tableHeader.value.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
+    ...(activeFormId() ? { formId: activeFormId() } : {}),
+  });
+}
+
 const toEditId = ref<TSiteID | null>("");
 function editSite(siteId: TSiteID) {
   toEditId.value = siteId;
@@ -115,6 +140,14 @@ function deleteSite(siteId: TSiteID[]) {
 async function confirmDeleteSite(siteId: TSiteID) {
   return await metadataStore.removeSite(siteId);
 }
+
+onMounted(publishMcpState);
+watch(
+  [tableSelected, tableWaitFilterRef, tablePage, showAddDialog, showEditDialog, showDeleteDialog, showOneClickImportDialog, showRebuildMapDialog, () => configStore.tableBehavior.SetSite.sortBy, () => configStore.tableBehavior.SetSite.itemsPerPage],
+  publishMcpState,
+  { deep: true },
+);
+onBeforeUnmount(() => clearMcpPageState("settings-site"));
 
 const isFaviconFlushing = ref(false);
 async function flushSiteFavicon(siteId: TSiteID | TSiteID[]) {
@@ -238,6 +271,7 @@ async function flushSiteFavicon(siteId: TSiteID | TSiteID[]) {
       :headers="tableHeader"
       :items="allAddedSiteInfo"
       :items-per-page="configStore.tableBehavior.SetSite.itemsPerPage"
+      v-model:page="tablePage"
       :custom-filter="tableFilterFn"
       :filter-keys="['id'] /* 对每个item值只检索一次 */"
       :search="tableFilterRef"

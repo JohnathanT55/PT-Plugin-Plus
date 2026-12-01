@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, useTemplateRef, computed } from "vue";
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { saveAs } from "file-saver";
-import type { DataTableHeader } from "vuetify";
+import type { DataTableHeader, DataTableSortItem } from "vuetify";
+import { projectMcpTableSort } from "@/shared/mcpPageState.ts";
 
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
@@ -14,6 +15,7 @@ import EditDialog from "./EditDialog.vue";
 import SolutionLabel from "./SolutionLabel.vue";
 import DeleteDialog from "@/options/components/DeleteDialog.vue";
 import NavButton from "@/options/components/NavButton.vue";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 const { t } = useI18n();
 const configStore = useConfigStore();
@@ -25,6 +27,9 @@ const showDeleteDialog = ref(false);
 const solutionId = ref<TSolutionKey>("");
 
 const tableSelected = ref<TSolutionKey[]>([]);
+// Keep the existing defaults without persisting the page's custom sort order.
+const tableSortBy = ref<DataTableSortItem[]>([{ key: "enabled", order: "desc" }, { key: "sort", order: "desc" }]);
+const tablePage = ref(1);
 const tableHeader = [
   { title: "№", key: "sort", align: "center", width: 150 },
   { title: t("common.name"), key: "name", align: "start", width: 150 },
@@ -40,6 +45,25 @@ const tableHeader = [
   { title: t("common.action"), key: "action", sortable: false, width: 200 },
 ] as DataTableHeader[];
 const tableFilter = ref("");
+
+function activeFormId() {
+  if (!showEditDialog.value) return undefined;
+  return solutionId.value ? `search-solution.edit:${solutionId.value}` : "search-solution.add";
+}
+
+function publishMcpState() {
+  setMcpPageState("settings-search-solution", {
+    route: "SetSearchSolution",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableFilter.value ? { query: tableFilter.value } : undefined,
+    sortBy: projectMcpTableSort(tableSortBy.value),
+    page: tablePage.value,
+    itemsPerPage: configStore.tableBehavior.SetSearchSolution.itemsPerPage,
+    columns: tableHeader.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
+    ...(activeFormId() ? { formId: activeFormId() } : {}),
+  });
+}
 
 function addSearchSolution() {
   editSearchSolution("");
@@ -116,6 +140,10 @@ async function copySearchSolution(solutionId: TSolutionKey) {
     await metadataStore.copySearchSolution(solutionId, newSearchSolutionName);
   }
 }
+
+onMounted(publishMcpState);
+watch([tableSelected, tableFilter, tablePage, tableSortBy, showEditDialog, solutionId, () => configStore.tableBehavior.SetSearchSolution.itemsPerPage], publishMcpState, { deep: true });
+onBeforeUnmount(() => clearMcpPageState("settings-search-solution"));
 </script>
 
 <template>
@@ -183,12 +211,9 @@ async function copySearchSolution(solutionId: TSolutionKey) {
       :headers="tableHeader"
       :items="metadataStore.getSearchSolutions"
       :items-per-page="configStore.tableBehavior.SetSearchSolution.itemsPerPage"
+      v-model:page="tablePage"
       :search="tableFilter"
-      :sort-by="[
-        // 因为此处涉及到了搜索栏的显示，所以我们不接受用户 **保存** 自定义排序
-        { key: 'enabled', order: 'desc' },
-        { key: 'sort', order: 'desc' },
-      ]"
+      v-model:sort-by="tableSortBy"
       class="table-stripe table-header-no-wrap"
       hover
       item-value="id"

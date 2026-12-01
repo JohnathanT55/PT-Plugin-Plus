@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createMcpBackupCapabilities } from "../../app/src/entries/offscreen/utils/mcpBackupCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
-import { McpLocalReferenceStore } from "../../app/src/entries/offscreen/utils/mcpLocalReferences.ts";
+import { McpLocalReferenceStore, mcpLocalReferences } from "../../app/src/entries/offscreen/utils/mcpLocalReferences.ts";
 import { projectBackupFile } from "../../app/src/entries/offscreen/utils/mcpBackupProjection.ts";
 
 const metadata: any = {
@@ -44,8 +44,10 @@ const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
       return { status: "executed", backupServerId: "webdav" };
     }
     if (command === "backups.restore") return { status: "executed" };
+    if (command === "backups.export") return { status: "executed" };
     return { status: "executed" };
   }
+  if (type === "downloadFile") return 73;
   throw new Error(`unexpected message: ${type}`);
 };
 const confirmations = new McpConfirmationStore({ ttlMs: 60_000 });
@@ -143,4 +145,59 @@ const localLegacyPreview: any = await handler("ptpp.backups.restore_prepare")({ 
 assert.equal(localLegacyPreview.status, "ready");
 assert.equal(localLegacyPreview.format, "legacy");
 
-console.log("MCP backup form, opaque restore prepare, confirmation, and progress tests passed.");
+// A reference of the wrong kind must not be accepted as a local backup file.
+const wrongKind = references.put("secret", "not-a-backup");
+const wrongKindPreview: any = await handler("ptpp.backups.restore_prepare")({ fileRef: wrongKind.ref });
+assert.equal(wrongKindPreview.status, "expired", "wrong reference kind must be rejected as unavailable");
+references.remove(wrongKind.ref);
+
+// Expired local file references are rejected before attempting to parse their
+// payload.  This uses a controllable clock so the test does not rely on sleeps.
+let referenceNow = 1_000;
+const expiringReferences = new McpLocalReferenceStore(() => referenceNow, 8 * 1024 * 1024, 16);
+const expiringRegistry = createMcpBackupCapabilities(sendMessage, {
+  confirmationStore: new McpConfirmationStore({ ttlMs: 60_000 }),
+  serverTypes: ["WebDAV"],
+  getMetadata: async () => ({ requiredField: [] }),
+  references: expiringReferences,
+  now: () => referenceNow,
+});
+const expiringRef = expiringReferences.put("backup", restoreData, { ttlMs: 1_000 });
+referenceNow += 1_001;
+const expiredPreview: any = await expiringRegistry.handlers.get("ptpp.backups.restore_prepare" as any)!({ fileRef: expiringRef.ref });
+assert.equal(expiredPreview.status, "expired", "expired fileRef must be rejected");
+
+// `backups.export` stages a bounded receipt as outputRef.  The receipt can be
+// listed and then passed through the same confirmation-protected files.export
+// capability used by other B0 outputs; the ZIP itself remains browser-local.
+const exportInput = { fields: ["config", "userInfo"] };
+// Production uses the shared default store for both backup and file
+// capabilities. Recreate that wiring here so the outputRef can cross the
+// capability boundary exactly as it does in the extension.
+mcpLocalReferences.clear();
+const exportRegistry = createMcpBackupCapabilities(sendMessage, {
+  confirmationStore: confirmations,
+  serverTypes: ["WebDAV"],
+  getMetadata: async () => ({ requiredField: [] }),
+  references: mcpLocalReferences,
+});
+const exportHandler = (id: string) => exportRegistry.handlers.get(id as any)!;
+const exportProposal: any = await exportHandler("ptpp.backups.export")(exportInput, request("ptpp.backups.export", exportInput));
+assert.equal(exportProposal.status, "confirmation_required");
+const exportResult: any = await exportHandler("ptpp.backups.export")(exportInput, request("ptpp.backups.export", exportInput, confirmations.approve(exportProposal.confirmationId)));
+assert.equal(exportResult.status, "executed");
+assert.equal(exportResult.result.receiptOnly, true);
+assert.equal(typeof exportResult.result.outputRef, "string");
+const outputRef = exportResult.result.outputRef as string;
+assert.ok(mcpLocalReferences.list("output").some((item) => item.ref === outputRef));
+
+const fileRegistry = (await import("../../app/src/entries/offscreen/utils/mcpFileCapabilities.ts")).createMcpFileCapabilities(sendMessage, confirmations);
+const fileHandler = (id: string) => fileRegistry.handlers.get(id as any)!;
+const fileProposal: any = await fileHandler("ptpp.files.export")({ outputRef }, request("ptpp.files.export", { outputRef }));
+assert.equal(fileProposal.status, "confirmation_required");
+const fileResult: any = await fileHandler("ptpp.files.export")({ outputRef }, request("ptpp.files.export", { outputRef }, confirmations.approve(fileProposal.confirmationId)));
+assert.equal(fileResult.status, "queued");
+assert.equal(fileResult.downloadId, 73);
+assert.ok(calls.some((call) => call.type === "downloadFile"));
+
+console.log("MCP backup form, opaque restore prepare, fileRef expiry, export outputRef/files.export, confirmation, and progress tests passed.");

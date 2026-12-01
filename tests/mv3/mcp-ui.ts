@@ -27,7 +27,8 @@ assert.match(bridge, /registerCapability\("ptpp\.operations\.pending"/);
 assert.match(bridge, /registerCapability\("ptpp\.operations\.cancel"/);
 assert.match(bridge, /reuseExisting: true/);
 assert.match(app, /routePageNames/);
-assert.match(app, /setMcpPageState\(page, \{ route: fullPath, visible: true \}\)/);
+assert.match(app, /const formId = page === "settings-base" \? `settings-base:\$\{name\}` : undefined/);
+assert.match(app, /setMcpPageState\(page, \{ route: path, visible: true, \..*formId/);
 assert.match(app, /clearMcpPageState\(publishedPage\)/);
 
 console.log("MCP UI route/state coverage passed: fixed route catalog, safe page opening, and route lifecycle publication.");

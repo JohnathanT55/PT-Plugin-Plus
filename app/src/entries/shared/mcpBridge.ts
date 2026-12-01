@@ -148,6 +148,7 @@ export type TMcpCapabilityName =
   | "ptpp.operations.get"
   | "ptpp.operations.pending"
   | "ptpp.operations.cancel"
+  | "ptpp.operations.export"
   | "ptpp.ui.routes"
   | "ptpp.ui.open"
   | "ptpp.movies.search"

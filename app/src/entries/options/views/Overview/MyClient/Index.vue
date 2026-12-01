@@ -46,6 +46,7 @@ const loading = ref(false);
 const operationBusy = ref(false);
 
 const tableSelected = ref<CTorrent[]>([]);
+const tablePage = ref(1);
 const searchText = ref("");
 
 function publishMcpState() {
@@ -59,10 +60,11 @@ function publishMcpState() {
       ...(autoRefreshRunning.value ? { autoRefresh: true } : { autoRefresh: false }),
       ...(loading.value ? { refreshing: true } : { refreshing: false }),
       ...(operationBusy.value ? { operationBusy: true } : { operationBusy: false }),
-      columns: ((configStore.tableBehavior["MyClient"] as any)?.columns ?? []).join(","),
     },
     sortBy: configStore.tableBehavior["MyClient"]?.sortBy,
+    page: tablePage.value,
     itemsPerPage: configStore.tableBehavior["MyClient"]?.itemsPerPage ?? 25,
+    columns: (configStore.tableBehavior["MyClient"] as any)?.columns ?? [],
   });
 }
 
@@ -181,6 +183,7 @@ watch(
     () => configStore.tableBehavior["MyClient"]?.sortBy,
     () => configStore.tableBehavior["MyClient"]?.itemsPerPage,
     () => configStore.tableBehavior["MyClient"]?.columns,
+    tablePage,
   ],
   publishMcpState,
   { deep: true },
@@ -511,6 +514,7 @@ function torrentKey(torrent: CTorrent) {
         :loading="loading"
         :multi-sort="configStore.enableTableMultiSort"
         :sort-by="configStore.tableBehavior['MyClient']?.sortBy"
+        v-model:page="tablePage"
         class="table-stripe table-header-no-wrap table-td-p4"
         hover
         return-object

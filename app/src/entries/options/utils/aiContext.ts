@@ -37,6 +37,9 @@ export function createAiPageContextSession(key: string) {
   const page = key === "SearchEntity" ? "search" : key === "MyData" ? "my-data" : undefined;
   const instanceId = page ? sessionId : undefined;
   return {
+    setState(state: IMcpPageState) {
+      if (page) void pageContextLifecycle.set({ page, instanceId, state });
+    },
     set(value: IAiPageContext, state?: IMcpPageState) {
       activeAiPageKey.value = key;
       activeAiPageContext.value = page
@@ -81,5 +84,8 @@ export function setMcpPageState(page: TMcpPageName, state: IMcpPageState) {
 }
 
 export function clearMcpPageState(page: TMcpPageName) {
-  void pageContextLifecycle.clear({ page, instanceId: pageStateInstanceId(page) });
+  const instanceId = pageStateInstanceIds.get(page);
+  if (!instanceId) return;
+  pageStateInstanceIds.delete(page);
+  void pageContextLifecycle.clear({ page, instanceId });
 }

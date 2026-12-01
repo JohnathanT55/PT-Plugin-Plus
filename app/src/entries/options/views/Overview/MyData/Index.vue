@@ -37,6 +37,7 @@ const configStore = useConfigStore();
 const runtimeStore = useRuntimeStore();
 const metadataStore = useMetadataStore();
 const tableSelected = ref<TSiteID[]>([]);
+const tablePage = ref(1);
 const historySiteId = ref<TSiteID | null>(null);
 const showHistory = ref(false);
 const aiContextSession = createAiPageContextSession("MyData");
@@ -180,12 +181,38 @@ async function refreshAiSiteSummaries() {
   }
 }
 
+function publishMcpState() {
+  aiContextSession.setState({
+    route: "MyData",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableWaitFilterRef.value ? { query: tableWaitFilterRef.value } : undefined,
+    sortBy: configStore.tableBehavior.MyData.sortBy,
+    page: tablePage.value,
+    itemsPerPage: configStore.tableBehavior.MyData.itemsPerPage,
+    columns: configStore.tableBehavior.MyData.columns,
+  });
+}
+
 watch(
   [tableSelected, tableData, locale],
   () => {
     void refreshAiSiteSummaries();
   },
   { deep: true, immediate: true },
+);
+
+watch(
+  [
+    tableSelected,
+    tableWaitFilterRef,
+    () => configStore.tableBehavior.MyData.sortBy,
+    () => configStore.tableBehavior.MyData.itemsPerPage,
+    () => configStore.tableBehavior.MyData.columns,
+    tablePage,
+  ],
+  publishMcpState,
+  { deep: true },
 );
 
 onBeforeUnmount(() => {
@@ -208,7 +235,10 @@ async function initPtppTable() {
   await initTableData();
 }
 
-onMounted(() => void initPtppTable());
+onMounted(() => {
+  void initPtppTable();
+  publishMcpState();
+});
 
 // MCP and scheduled refreshes update the same metadata as the UI queue.
 watchDebounced(
@@ -403,6 +433,7 @@ function viewHistory(siteId: TSiteID) {
       :multi-sort="configStore.enableTableMultiSort"
       :search="tableFilterRef"
       :sort-by="configStore.tableBehavior.MyData.sortBy"
+      v-model:page="tablePage"
       class="ptpp-my-data-table table-stripe table-header-no-wrap"
       hover
       item-selectable="selectable"

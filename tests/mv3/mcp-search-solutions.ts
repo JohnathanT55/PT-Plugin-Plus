@@ -99,6 +99,15 @@ const imported: any = await handler("ptpp.search_solutions.import")(importInput,
 assert.equal(imported.status, "executed");
 assert.equal(imported.result.importedCount, 1);
 
+// A fileRef from another capability namespace must never be accepted as a
+// search-solution import, even when its payload happens to be an array.
+const wrongKindRef = mcpLocalReferences.put("backup", [{ name: "not a solution" }]);
+await assert.rejects(
+  () => handler("ptpp.search_solutions.import")({ fileRef: wrongKindRef.ref }),
+  /expired or does not match/,
+);
+mcpLocalReferences.remove(wrongKindRef.ref);
+
 const exportInput = { solutionIds: ["solution-1"] };
 const exportProposal: any = await handler("ptpp.search_solutions.export")(exportInput, request("ptpp.search_solutions.export", exportInput));
 assert.equal(exportProposal.status, "confirmation_required");

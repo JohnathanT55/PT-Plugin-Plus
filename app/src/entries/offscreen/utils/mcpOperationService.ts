@@ -49,6 +49,23 @@ export interface IMcpOperationResult {
   error?: IMcpOperationError;
 }
 
+/** A deliberately narrow, export-safe projection of the operation journal. */
+export interface IMcpOperationExport {
+  version: 1;
+  exportedAt: number;
+  total: number;
+  items: Array<{
+    operationId: string;
+    capability: string;
+    source: TMcpOperationSource;
+    createdAt: number;
+    updatedAt: number;
+    status: TMcpOperationStatus;
+    result?: IMcpOperationOutcome;
+    error?: IMcpOperationError;
+  }>;
+}
+
 export interface IMcpOperationRequest {
   confirmationId: string;
   capability: string;
@@ -75,6 +92,9 @@ export interface McpOperationOptions {
 }
 
 const statuses = new Set<TMcpOperationStatus>(["pending", "running", "done", "failed", "unknown"]);
+export function parseMcpOperationStatus(value: unknown): TMcpOperationStatus | undefined {
+  return typeof value === "string" && statuses.has(value as TMcpOperationStatus) ? value as TMcpOperationStatus : undefined;
+}
 const sources = new Set<TMcpOperationSource>(["mcp", "ai", "ui", "scheduler"]);
 // `queued` is a successful acceptance of a durable background task. It is
 // not the task's final business result, but reporting it as a failed
@@ -126,6 +146,25 @@ export function redactOperationSummary(value: string): string {
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "[地址已隐藏]")
     .replace(/\b[A-Z]:[\\/][^\r\n"<>]*/gi, "[路径已隐藏]")
     .trim().slice(0, 300);
+}
+
+/** Keep confirmation diffs useful while stripping paths, URLs and secrets. */
+export function redactOperationDiff(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === "boolean" || typeof value === "number") return value;
+  if (typeof value === "string") return redactOperationSummary(value);
+  if (depth >= 4) return undefined;
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => redactOperationDiff(item, depth + 1));
+  if (value && typeof value === "object") {
+    const sensitiveField = /^(?:(?:bridge|base|download)?url|serverAddress|address|host|endpoint|folder|directories|directory|username|password|passwd|passkey|(?:bridge|access|auth|refresh)?token|secret|cookies?|authorization|api[_-]?key|encryptionKey|(?:file|save)path)$/i;
+    const record = value as Record<string, unknown>;
+    const privateChange = typeof record.path === "string" && record.path.split(".").some((part) => sensitiveField.test(part));
+    return Object.fromEntries(Object.entries(record).slice(0, 30).flatMap(([key, item]) => {
+      // Property names are normally schema fields but can also be dynamic.
+      if (!/^[\w.-]{1,80}$/.test(key) || sensitiveField.test(key)) return [];
+      return [[key, privateChange && /^(?:before|after|value)$/.test(key) ? "[已隐藏]" : redactOperationDiff(item, depth + 1)]];
+    }));
+  }
+  return undefined;
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -434,4 +473,26 @@ export class McpOperationService {
       .sort((a, b) => b.createdAt - a.createdAt);
     return { items: structuredClone(records.slice(offset, offset + limit)), total: records.length, offset, limit };
   }
+}
+
+/**
+ * Build a local-only export without summaries, inputs, scopes, confirmation
+ * IDs or any other potentially identifying operation details.
+ */
+export function createMcpOperationExport(
+  records: IMcpOperationRecord[],
+  exportedAt = Date.now(),
+): IMcpOperationExport {
+  return {
+    version: 1,
+    exportedAt,
+    total: records.length,
+    items: records.map(({ operationId, capability, source, createdAt, updatedAt, status, result, error: operationError }) => {
+      const safeError = safeOperationError(operationError);
+      return { operationId, capability, source, createdAt, updatedAt, status,
+        ...(result ? { result: projectOutcome(result) } : {}),
+        ...(safeError ? { error: safeError } : {}),
+      };
+    }),
+  };
 }

@@ -64,6 +64,7 @@ const loading = ref(false);
 const activeGroupId = ref(ALL_GROUP);
 const selectedLinks = ref<string[]>([]);
 const filter = ref("");
+const tablePage = ref(1);
 
 const headers = computed(
   () =>
@@ -160,8 +161,10 @@ function publishMcpState() {
     visible: true,
     selectionIds: selectedIds,
     filters: { group: activeGroupId.value, ...(filter.value ? { query: filter.value } : {}) },
+    page: tablePage.value,
     itemsPerPage: configStore.tableBehavior.MyCollection?.itemsPerPage ?? 10,
     sortBy: configStore.tableBehavior.MyCollection?.sortBy,
+    columns: headers.value.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
   });
 }
 const cards = computed(() => {
@@ -395,7 +398,7 @@ onMounted(async () => {
   await loadCollection();
   publishMcpState();
 });
-watch([selectedLinks, activeGroupId, filter, () => configStore.tableBehavior.MyCollection?.itemsPerPage, () => configStore.tableBehavior.MyCollection?.sortBy], publishMcpState, { deep: true });
+watch([selectedLinks, activeGroupId, filter, tablePage, () => configStore.tableBehavior.MyCollection?.itemsPerPage, () => configStore.tableBehavior.MyCollection?.sortBy], publishMcpState, { deep: true });
 onBeforeUnmount(() => clearMcpPageState("collection"));
 </script>
 
@@ -461,6 +464,7 @@ onBeforeUnmount(() => clearMcpPageState("collection"));
       :headers="headers"
       :items="visibleItems"
       :items-per-page="configStore.tableBehavior.MyCollection?.itemsPerPage ?? 10"
+      v-model:page="tablePage"
       :loading="loading"
       :multi-sort="configStore.enableTableMultiSort"
       :sort-by="configStore.tableBehavior.MyCollection?.sortBy ?? [{ key: 'time', order: 'desc' }]"

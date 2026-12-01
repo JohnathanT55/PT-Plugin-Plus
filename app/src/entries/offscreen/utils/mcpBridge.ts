@@ -41,7 +41,7 @@ import { createMcpSearchSolutionCapabilities } from "./mcpSearchSolutionCapabili
 import { createMcpUserDataHistoryCapabilities } from "./mcpUserDataHistoryCapabilities.ts";
 import { createMcpBackupCapabilities } from "./mcpBackupCapabilities.ts";
 import { executeStoredMcpConfirmation, McpConfirmationStore } from "./mcpConfirmation.ts";
-import { classifyMcpOperationOutcome, McpOperationService } from "./mcpOperationService.ts";
+import { classifyMcpOperationOutcome, createMcpOperationExport, McpOperationService, parseMcpOperationStatus, redactOperationDiff, type IMcpOperationRecord } from "./mcpOperationService.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import { createMcpFileCapabilities } from "./mcpFileCapabilities.ts";
 import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
@@ -245,7 +245,7 @@ capabilityDescriptors.push(
     sensitivity: "private",
     description: "分页读取 MCP 写操作的安全结果摘要，不返回原始参数、凭据或完整业务响应。",
     confirmation: "none",
-    inputSchema: { type: "object", properties: { scope: { type: "string", maxLength: 200 }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { scope: { type: "string", maxLength: 200 }, status: { enum: ["pending", "running", "done", "failed", "unknown"] }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
     outputSchema: { type: "object" },
     maxResultBytes: 65_536,
   },
@@ -279,6 +279,17 @@ capabilityDescriptors.push(
     description: "取消一个尚未执行的确认提案；取消不会触发业务副作用。",
     confirmation: "none",
     inputSchema: { type: "object", properties: { confirmationId: { type: "string", minLength: 1, maxLength: 200 } }, required: ["confirmationId"], additionalProperties: false },
+    outputSchema: { type: "object" },
+    maxResultBytes: 8_192,
+  },
+  {
+    id: "ptpp.operations.export",
+    version: 1,
+    kind: "query",
+    sensitivity: "private",
+    description: "生成不含原始参数、确认 ID、作用域或摘要文本的操作审计导出引用；需另行使用 files.export 确认保存到本机。",
+    confirmation: "none",
+    inputSchema: { type: "object", properties: { scope: { type: "string", maxLength: 200 }, status: { enum: ["pending", "running", "done", "failed", "unknown"] }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
     outputSchema: { type: "object" },
     maxResultBytes: 8_192,
   },
@@ -363,13 +374,16 @@ registerCapability("ptpp.ui.open", async (input) => {
 });
 registerCapability("ptpp.operations.list", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return await operationService.list({ scope: typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined, offset: Number(value.offset), limit: Number(value.limit) });
+  const status = parseMcpOperationStatus(value.status);
+  const page = await operationService.list({ scope: typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined, status, offset: Number(value.offset), limit: Number(value.limit) });
+  return { ...page, items: page.items.map(publicOperation) };
 });
 registerCapability("ptpp.operations.get", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
   const operationId = typeof value.operationId === "string" ? value.operationId.trim().slice(0, 200) : "";
   if (!operationId) throw safeError("operationId is required");
-  return { operation: await operationService.get(operationId, typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined) };
+  const operation = await operationService.get(operationId, typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined);
+  return { operation: operation ? publicOperation(operation) : undefined };
 });
 registerCapability("ptpp.operations.pending", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
@@ -377,8 +391,8 @@ registerCapability("ptpp.operations.pending", async (input) => {
   const operations = await operationService.list({ status: "pending", scope, offset: Number(value.offset), limit: Number(value.limit) });
   const confirmations = confirmationStore.list(scope ?? "")
     .filter((item) => operations.items.some((operation) => operation.confirmationId === item.confirmationId))
-    .map((item) => ({ confirmationId: item.confirmationId, capability: item.capability, summary: item.summary, diff: item.diff, expiresAt: item.expiresAt }));
-  return { ...operations, confirmations };
+    .map((item) => ({ confirmationId: item.confirmationId, capability: item.capability, summary: item.summary, diff: redactOperationDiff(item.diff), expiresAt: item.expiresAt }));
+  return { ...operations, items: operations.items.map(publicOperation), confirmations };
 });
 registerCapability("ptpp.operations.cancel", async (input) => {
   const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
@@ -391,6 +405,11 @@ registerCapability("ptpp.operations.cancel", async (input) => {
 
 function safeError(message: string): Error {
   return new Error(message);
+}
+
+function publicOperation(record: IMcpOperationRecord) {
+  const { operationId, capability, source, summary, createdAt, updatedAt, status, result, error } = record;
+  return { operationId, capability, source, summary, createdAt, updatedAt, status, result, error };
 }
 
 function normalizeBridgeUrl(input: string): string {
@@ -438,6 +457,24 @@ const operationService = new McpOperationService({
   save: async (snapshot) => { await sendMessage("setExtStorage", { key: "mcpOperations", value: snapshot }); },
   retentionDays: 30,
   maxRecords: 2_000,
+});
+
+registerCapability("ptpp.operations.export", async (input) => {
+  const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const status = parseMcpOperationStatus(value.status);
+  const page = await operationService.list({
+    scope: typeof value.scope === "string" ? value.scope.trim().slice(0, 200) : undefined,
+    status,
+    offset: Number(value.offset),
+    limit: Number(value.limit),
+  });
+  const exported = createMcpOperationExport(page.items);
+  const output = mcpLocalReferences.put("output", {
+    text: JSON.stringify(exported),
+    mimeType: "application/json",
+    filename: "ptpp-operation-audit.json",
+  });
+  return { status: "preview", outputRef: output.ref, outputExpiresAt: output.expiresAt, total: page.total, offset: page.offset, limit: page.limit, itemCount: exported.items.length, localFileRequired: true };
 });
 
 const commandSummaries: Record<TMcpCommandName, string> = {
@@ -1029,6 +1066,7 @@ async function observeMcpProposal(
       summary: executionDescriptor?.description ?? descriptor.description,
       expiresAt: typeof item.expiresAt === "number" ? item.expiresAt : undefined,
     });
+    if (item.diff !== undefined) return { ...item, diff: redactOperationDiff(item.diff) };
   }
   return result;
 }
@@ -1226,7 +1264,7 @@ async function requestAiAssistant(data: IAiAssistRequest): Promise<IAiAssistResp
           capability: typeof item.capability === "string" ? item.capability.slice(0, 100) : "",
           input: item.input && typeof item.input === "object" && !Array.isArray(item.input) ? item.input as Record<string, unknown> : {},
           summary: typeof item.summary === "string" ? item.summary.slice(0, 500) : "",
-          diff: item.diff,
+          diff: redactOperationDiff(item.diff),
           expiresAt: typeof item.expiresAt === "number" ? item.expiresAt : 0,
         }))
         .filter((item) => item.confirmationId && item.capability && (!item.expiresAt || item.expiresAt > Date.now()))
@@ -1270,11 +1308,11 @@ onMessage("getMcpPendingConfirmations", async () => confirmationStore.listForUi(
 onMessage("getMcpOperations", async ({ data }) => {
   const requested = Number(data?.limit);
   const limit = Number.isFinite(requested) ? Math.min(100, Math.max(1, Math.floor(requested))) : 10;
-  const page = await operationService.list({ limit });
-  return page.items.map(({ operationId, capability, source, summary, createdAt, updatedAt, status, result, error }) => ({
-    operationId, capability, source, summary, createdAt, updatedAt, status,
-    ...(result ? { result } : {}), ...(error ? { error } : {}),
-  }));
+  const requestedOffset = Number(data?.offset);
+  const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.floor(requestedOffset)) : 0;
+  const status = parseMcpOperationStatus(data?.status);
+  const page = await operationService.list({ limit, offset, status });
+  return page.items.map(publicOperation);
 });
 onMessage("getMcpBridgeStatus", async () => handshake(false));
 onMessage("testMcpBridge", async () => handshake(true));
@@ -1287,8 +1325,11 @@ onMessage("setMcpPageContext", async ({ data }) => {
   const instanceId = typeof registration.instanceId === "string" && registration.instanceId.trim() ? registration.instanceId.trim().slice(0, 160) : "legacy";
   const key = pageContextKey(registration.page, instanceId);
   if (registration.context || registration.state) {
-    const context = registration.context ? sanitizeAiContext(registration.context) : undefined;
-    const state = sanitizeMcpPageState(registration.state);
+    // A page can publish its table snapshot and AI summary independently.
+    // Preserve the other channel, but replace snapshots to clear closed forms.
+    const previous = pageContexts.get(key);
+    const context = registration.context !== undefined ? sanitizeAiContext(registration.context) : previous?.context;
+    const state = registration.state !== undefined ? sanitizeMcpPageState(registration.state) : previous?.state;
     if (context || state) {
       pageContexts.set(key, { page: registration.page, instanceId, context, state, updatedAt: Date.now() });
       prunePageContexts();

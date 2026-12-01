@@ -47,6 +47,7 @@ const tableHeader = [
   },
 ] as DataTableHeader[];
 const tableSelected = ref<TSearchSnapshotKey[]>([]);
+const tablePage = ref(1);
 const tableWaitFilter = ref("");
 const tableFilter = refDebounced(tableWaitFilter, 500); // 延迟搜索过滤词的生成
 
@@ -57,7 +58,9 @@ function publishMcpState() {
     selectionIds: tableSelected.value.map(String),
     filters: tableWaitFilter.value ? { query: tableWaitFilter.value } : undefined,
     sortBy: configStore.tableBehavior.SearchResultSnapshot.sortBy,
+    page: tablePage.value,
     itemsPerPage: configStore.tableBehavior.SearchResultSnapshot.itemsPerPage,
+    columns: tableHeader.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
   });
 }
 
@@ -126,6 +129,7 @@ watch(
   [
     tableSelected,
     tableWaitFilter,
+    tablePage,
     () => configStore.tableBehavior.SearchResultSnapshot.sortBy,
     () => configStore.tableBehavior.SearchResultSnapshot.itemsPerPage,
   ],
@@ -178,6 +182,7 @@ onBeforeUnmount(() => clearMcpPageState("snapshot"));
       :headers="tableHeader"
       :items="metadataStore.getSearchSnapshotList"
       :items-per-page="configStore.tableBehavior.SearchResultSnapshot.itemsPerPage"
+      v-model:page="tablePage"
       :search="tableFilter"
       :sort-by="configStore.tableBehavior.SearchResultSnapshot.sortBy"
       class="table-stripe table-header-no-wrap"

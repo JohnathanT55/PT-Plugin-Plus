@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { getBackupServerIcon } from "@ptd/backupServer";
-import type { DataTableHeader } from "vuetify";
+import type { DataTableHeader, DataTableSortItem } from "vuetify";
+import { projectMcpTableSort } from "@/shared/mcpPageState.ts";
 
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
@@ -17,6 +18,7 @@ import EditDialog from "./EditDialog.vue";
 import LocalExportConfirmDialog from "./LocalExportConfirmDialog.vue";
 import HistoryDialog from "./HistoryDialog.vue";
 import RestoreDialog from "./RestoreDialog.vue";
+import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 
 const { t } = useI18n();
 const runtimeStore = useRuntimeStore();
@@ -28,6 +30,9 @@ const showHistoryDialog = ref<boolean>(false);
 const showEditDialog = ref<boolean>(false);
 const showRestoreDialog = ref<boolean>(false);
 const showDeleteDialog = ref<boolean>(false);
+const tablePage = ref(1);
+const tableItemsPerPage = ref(10);
+const tableSortBy = ref<DataTableSortItem[]>([]);
 
 const fullTableHeader = [
   { title: t("common.type"), key: "type", align: "center" },
@@ -47,6 +52,34 @@ const fullTableHeader = [
 ] as DataTableHeader[];
 const tableSelected = ref<TBackupServerKey[]>([]);
 const tableSearch = ref("");
+
+function activeFormId() {
+  if (showAddDialog.value) return "backup.add";
+  if (showEditDialog.value) return "backup.edit";
+  if (showRestoreDialog.value) return "backup.restore";
+  if (showHistoryDialog.value) return "backup.history";
+  if (showDeleteDialog.value) return "backup.delete";
+  if (showLocalExportConfirmDialog.value) return "backup.local-export";
+  return undefined;
+}
+
+function publishMcpState() {
+  setMcpPageState("settings-backup", {
+    route: "SetBackup",
+    visible: true,
+    selectionIds: tableSelected.value.map(String),
+    filters: tableSearch.value ? { query: tableSearch.value } : undefined,
+    sortBy: projectMcpTableSort(tableSortBy.value),
+    page: tablePage.value,
+    itemsPerPage: tableItemsPerPage.value,
+    columns: fullTableHeader.flatMap((header) => (typeof header.key === "string" ? [header.key] : [])),
+    ...(activeFormId() ? { formId: activeFormId() } : {}),
+  });
+}
+
+function updateTableItemsPerPage(value: number) {
+  tableItemsPerPage.value = value;
+}
 
 function triggerLabel(trigger: TBackupTrigger) {
   return t(`SetBackup.trigger.${trigger}`);
@@ -108,6 +141,10 @@ async function confirmDeleteBackupServer(id: TBackupServerKey) {
   if (result?.status !== "executed") throw new Error("backup server deletion failed");
   return;
 }
+
+onMounted(publishMcpState);
+watch([tableSelected, tableSearch, tablePage, tableItemsPerPage, tableSortBy, showAddDialog, showEditDialog, showRestoreDialog, showHistoryDialog, showDeleteDialog, showLocalExportConfirmDialog], publishMcpState, { deep: true });
+onBeforeUnmount(() => clearMcpPageState("settings-backup"));
 </script>
 
 <template>
@@ -160,10 +197,14 @@ async function confirmDeleteBackupServer(id: TBackupServerKey) {
       :headers="fullTableHeader"
       :filter-keys="['id', 'name', 'type']"
       :items="metadataStore.getBackupServers"
+      :items-per-page="tableItemsPerPage"
       :search="tableSearch"
       item-value="id"
       class="table-stripe table-header-no-wrap"
       show-select
+      v-model:page="tablePage"
+      v-model:sort-by="tableSortBy"
+      @update:itemsPerPage="updateTableItemsPerPage"
     >
       <template #item.type="{ item }">
         <v-avatar :image="getBackupServerIcon(item.type)" :alt="item.type" :title="item.type" />

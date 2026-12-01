@@ -237,7 +237,7 @@ interface ProtocolMap extends TMessageMap {
   confirmMcpAction(data: { confirmationId: string; capability: string; input: Record<string, unknown> }): { ok: boolean; result?: unknown; error?: string };
   cancelMcpAction(data: { confirmationId: string }): boolean;
   getMcpPendingConfirmations(): IMcpConfirmationExecution[];
-  getMcpOperations(data?: { limit?: number }): Array<{
+  getMcpOperations(data?: { limit?: number; offset?: number; status?: "pending" | "running" | "done" | "failed" | "unknown" }): Array<{
     operationId: string; capability: string; source: string; summary: string; createdAt: number; updatedAt: number;
     status: string; result?: { status?: string; success?: boolean; totalCount?: number; successCount?: number; failedCount?: number; skippedCount?: number }; error?: { code: string; message: string };
   }>;
