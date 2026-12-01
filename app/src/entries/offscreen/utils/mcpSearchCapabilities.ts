@@ -35,6 +35,8 @@ interface SearchOptions {
   ttlMs?: number;
   maxJobs?: number;
   maxResults?: number;
+  /** Maximum rows handed to the options page during search.present. */
+  maxPresentationResults?: number;
   requestTimeoutMs?: number;
   confirmationStore?: McpConfirmationStore;
 }
@@ -209,6 +211,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   const ttl = options.ttlMs ?? 30 * 60_000;
   const maxJobs = options.maxJobs ?? 8;
   const maxResults = options.maxResults ?? 2_000;
+  const maxPresentationResults = options.maxPresentationResults ?? 500;
   const presentations = new Map<string, { jobId: string; filters: SearchFilters; sort: SearchSort; createdAt: number; expiresAt: number }>();
   // One request queue across all assistant jobs: starting another conversation
   // must not multiply the user's configured per-site request concurrency.
@@ -693,7 +696,9 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
       createdAt: job.createdAt,
       filters: presentation.filters,
       sort: presentation.sort,
-      searchResult: sorted.slice(0, maxResults),
+      totalResults: sorted.length,
+      presentationTruncated: sorted.length > maxPresentationResults,
+      searchResult: sorted.slice(0, maxPresentationResults),
       searchPlan,
       failures: job.failures,
     };

@@ -327,6 +327,8 @@ export interface IMcpSearchPresentationPayload {
   createdAt: number;
   filters?: Record<string, unknown>;
   sort?: { field: "seeders" | "size" | "time" | "title"; direction: "asc" | "desc" };
+  totalResults?: number;
+  presentationTruncated?: boolean;
   searchResult: Array<Record<string, unknown> & { resultRef: string }>;
   searchPlan: Record<string, unknown>;
   failures: unknown[];

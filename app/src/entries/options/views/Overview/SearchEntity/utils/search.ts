@@ -36,6 +36,10 @@ export const searchQueue = new PQueue({ concurrency: 1 }); // 默认设置为 1�
 /** Cancel queued work and invalidate responses that are already in flight. */
 export function beginSearchRun(): number {
   const runId = searchRunGuard.begin();
+  // A previous page instance may have paused the module-level queue. Every
+  // new search run owns a fresh queue lifecycle; an explicit pause can still
+  // be applied after the run is started from the current page.
+  searchQueue.start();
   searchQueue.clear();
   globalExistingIds.clear();
   return runId;

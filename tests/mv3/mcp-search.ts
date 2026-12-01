@@ -327,6 +327,17 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
 }
 
 {
+  const h = createHarness({ maxPresentationResults: 2 });
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await sleep();
+  const staged = await h.call("ptpp.search.present", { jobId: started.jobId });
+  const presented = await h.registry.consumePresentation!(staged.presentationId);
+  assert.equal((presented as any).totalResults, 3);
+  assert.equal((presented as any).presentationTruncated, true);
+  assert.equal((presented as any).searchResult.length, 2);
+}
+
+{
   const h = createHarness({}, async () => ({ status: EResultParseStatus.success, data: [
     { ...fixture(1, "Matched Film", 5), ext_imdb: "tt1234567" }, { ...fixture(2, "Other Film", 5), ext_imdb: "tt7654321" },
     { ...fixture(1, "Duplicate", 10), ext_imdb: "tt1234567" },

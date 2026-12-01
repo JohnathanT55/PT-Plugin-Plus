@@ -59,7 +59,7 @@
 | 稳定 ID / 操作族 | 按钮与字段 | 源文件 / 共用入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
 | `search.start` / `search.plans` | 关键词、默认/全站/单站/自定义方案、确认搜索 | `Layout/Topbar.vue`、`SearchEntity/utils/search.ts` | 已注册 | 不自动带入旧条件；同一请求的词与方案固定；显式搜索意图 |
-| `search.status` / `search.results` / `search.present` | 搜索状态、站点错误、筛选结果、在页面展示 | `SearchEntity/Index.vue`、`SearchStatusDialog.vue` | 已注册 | 页面对接准确；当前实现完成后载入，不把 pending 描述为增量呈现 |
+| `search.status` / `search.results` / `search.present` | 搜索状态、站点错误、筛选结果、在页面展示 | `SearchEntity/Index.vue`、`SearchStatusDialog.vue` | 已注册；`search.present` 默认最多向页面交接 500 条，返回总数与截断标记；新搜索会恢复跨页面遗留的暂停队列 | 页面对接准确；当前实现完成后载入，不把 pending 描述为增量呈现；大结果集不阻塞主视图 |
 | `search.pause` / `search.resume` / `search.cancel` / `search.retry` | 暂停、继续、取消、重新搜索、失败站点重试 | `Index.vue` 的队列控制、`retrySearch` | pause/resume/cancel/retry 已注册；前台按钮和失败站点精细重试仍待统一 | 区分暂停队列与取消；已经发出的请求不伪装为可撤回；不混入旧任务结果 |
 | `search.filter` | 普通过滤、包含/排除文字、站点、标签、状态、时间/大小/做种/下载/完成数范围；重置/应用 | `AdvanceFilterGenerateDialog.vue`、`utils/filter.ts` | 结果接口有部分筛选；完整 UI 条件与状态待统一 | MCP 与 UI 结果一致；切换页面保持约定；不能只改屏幕不改结果引用 |
 | `search.display` | 列选择、多排序、标签隐藏/分组、显示选项、选中条目 | `Index.vue`、`searchEntifyControl`、tableBehavior | 待接入 | 固定操作列与分页规则不变；按 ID 选择而非显示序号 |

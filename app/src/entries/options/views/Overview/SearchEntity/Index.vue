@@ -242,6 +242,9 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
     searchResult: searchResult.map((item) => markRaw(item)),
     mcpSource: { jobId: payload.jobId, refsByRow },
   };
+  if (payload.presentationTruncated) {
+    runtimeStore.showSnakebar(`结果较多，当前页面展示前 ${searchResult.length} 条（共 ${payload.totalResults ?? searchResult.length} 条）`, { color: "info" });
+  }
   void persistCurrentTabSearchRuntimeSession(runtimeStore);
   tableSelectedRaw.value = [];
   tablePage.value = 1;
