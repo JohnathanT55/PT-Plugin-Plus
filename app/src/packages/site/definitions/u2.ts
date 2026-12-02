@@ -36,7 +36,7 @@ export const siteMetadata: ISiteMetadata = {
     cooldownMinutes: 24 * 60,
   },
 
-  favicon: "./dmhy.ico",
+  favicon: "./dmhy.png",
 
   category: [
     {

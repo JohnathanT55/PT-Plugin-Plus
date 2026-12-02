@@ -12,7 +12,7 @@ export const siteMetadata: ISiteMetadata = {
 
   urls: ["https://dxdhd.com/"],
 
-  favicon: "./_default_unit3d.ico",
+  favicon: "./_default_unit3d.png",
 
   // refs: https://github.com/pt-plugins/PT-Plugin-Plus/commit/ff7e7266e4f6d1d3f6a8b883e6b15691cfedae91
   isDead: true,

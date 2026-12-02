@@ -7,7 +7,7 @@ export const siteMetadata: ISiteMetadata = {
   version: 1,
   id: "torrentseeds",
   name: "TorrentSeeds",
-  favicon: "./_default_unit3d.ico",
+  favicon: "./_default_unit3d.png",
 
   collaborator: ["ian"],
 

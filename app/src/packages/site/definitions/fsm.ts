@@ -37,7 +37,7 @@ const levelRequirements: (ILevelRequirement & { levelId?: number })[] = [
 export const siteMetadata: ISiteMetadata = {
   // refs: https://t.me/Ptfxq/892 https://t.me/FsmNotify/292
   isDead: true,
-  favicon: "./fsm.jpg",
+  favicon: "./fsm.png",
 
   version: 1,
   id: "fsm",

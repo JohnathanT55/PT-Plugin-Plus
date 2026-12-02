@@ -14,7 +14,7 @@ export const siteMetadata: ISiteMetadata = {
   type: "private",
   schema: "NexusPHP",
   urls: ["uggcf://pp.zlcg.pp/"],
-  favicon: "./mypt.ico",
+  favicon: "./mypt.png",
 
   userInfo: {
     ...SchemaMetadata.userInfo!,
