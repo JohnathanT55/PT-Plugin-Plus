@@ -16,6 +16,7 @@
 
 import axios from "axios";
 import type { ISiteMetadata } from "../types";
+import { blobToDataUrl } from "../../../entries/shared/blob.ts";
 
 // from: https://stackoverflow.com/a/9967193/8824471
 // from: http://proger.i-forge.net/%D0%9A%D0%BE%D0%BC%D0%BF%D1%8C%D1%8E%D1%82%D0%B5%D1%80/[20121112]%20The%20smallest%20transparent%20pixel.html
@@ -85,22 +86,6 @@ const remoteBetterFaviconOrder = [
     },
   },
 ].reverse();
-
-// FIXME 转成公共函数 BlobToBase64
-function transformBlob(blob: Blob): Promise<any> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("loadend", () => {
-      if (reader.result) {
-        resolve(reader.result);
-      } else {
-        reject(new Error("Error when parse favicon Blob"));
-      }
-    });
-
-    reader.readAsDataURL(blob);
-  });
-}
 
 async function getFaviconFromUrl(url: string): Promise<Blob> {
   const baseUrl = new URL(url);
@@ -254,7 +239,7 @@ export async function getFavicon(site: getFaviconMetadata): Promise<string> {
   // 将请求结果转为 base64
   let faviconBase64;
   if (typeof faviconMeta !== "undefined") {
-    faviconBase64 = await transformBlob(faviconMeta); // 将 faviconMeta 转成 base64，并缓存
+    faviconBase64 = await blobToDataUrl(faviconMeta); // 将 faviconMeta 转成 base64，并缓存
   }
 
   // 3. fallback 使用 NO_IMAGE 替代

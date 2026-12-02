@@ -1,6 +1,6 @@
 import CryptoJS from "crypto-js";
 import JSZip from "jszip";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { backupDataToJSZipBlob, jsZipBlobToBackupData } from "../../app/src/packages/backupServer/utils.ts";
 import { parsePtppBackup } from "../../app/src/entries/shared/ptppBackup.ts";
@@ -127,7 +127,12 @@ assert(
   "current MV3 encrypted archives retain settings without embedding the local recovery secret",
 );
 
-const offscreenBackupSource = readFileSync("app/src/entries/offscreen/utils/backup.ts", "utf8");
+const offscreenBackupSource = [
+  readFileSync("app/src/entries/offscreen/utils/backup.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/backup")
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/backup/${f}`, "utf8")),
+].join("\n");
 const backgroundLegacyImportSource = readFileSync("app/src/entries/background/utils/legacyBackup.ts", "utf8");
 const restoreDialogSource = readFileSync("app/src/entries/options/views/Settings/SetBackup/RestoreDialog.vue", "utf8");
 assert(

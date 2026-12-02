@@ -1,5 +1,14 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+
+function readModuleWithSubdir(filePath: string): string {
+  const dirPath = filePath.replace(/\.ts$/, "");
+  const parts = [readFileSync(filePath, "utf8")];
+  for (const name of readdirSync(dirPath).filter((f) => f.endsWith(".ts")).sort()) {
+    parts.push(readFileSync(`${dirPath}/${name}`, "utf8"));
+  }
+  return parts.join("\n");
+}
 
 const searchPage = readFileSync("app/src/entries/options/views/Overview/SearchEntity/Index.vue", "utf8");
 const movieCard = readFileSync("app/src/entries/options/views/Overview/SearchEntity/MovieInfoCard.vue", "utf8");
@@ -9,9 +18,9 @@ const movieSettings = readFileSync(
   "utf8",
 );
 const socialCache = readFileSync("app/src/entries/offscreen/utils/socialInformation.ts", "utf8");
-const backupSource = readFileSync("app/src/entries/offscreen/utils/backup.ts", "utf8");
+const backupSource = readModuleWithSubdir("app/src/entries/offscreen/utils/backup.ts");
 const configSource = readFileSync("app/src/entries/options/stores/config.ts", "utf8");
-const movieService = readFileSync("app/src/entries/offscreen/utils/movieEntity.ts", "utf8");
+const movieService = readModuleWithSubdir("app/src/entries/offscreen/utils/movieEntity.ts");
 const snapshotStore = readFileSync("app/src/entries/options/stores/metadata.ts", "utf8");
 const runtimeTypes = readFileSync("app/src/entries/shared/types/storages/runtime.ts", "utf8");
 const mcpBridge = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");

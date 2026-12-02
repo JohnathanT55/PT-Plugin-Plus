@@ -197,14 +197,26 @@ const collectionWorkerSource = fs.readFileSync(
   "utf8",
 );
 const collectionSearchContextSource = fs.readFileSync(path.join(root, "src/collection/searchContext.ts"), "utf8");
-const backupSource = fs.readFileSync(path.join(root, "app/src/entries/offscreen/utils/backup.ts"), "utf8");
-const alarmsSource = fs.readFileSync(path.join(root, "app/src/entries/background/utils/alarms.ts"), "utf8");
+function readModuleTree(relativeFile) {
+  const absFile = path.join(root, relativeFile);
+  const subDir = absFile.replace(/\.ts$/, "");
+  const parts = [fs.readFileSync(absFile, "utf8")];
+  if (fs.existsSync(subDir) && fs.statSync(subDir).isDirectory()) {
+    for (const entry of fs.readdirSync(subDir).filter((f) => f.endsWith(".ts")).sort()) {
+      parts.push(fs.readFileSync(path.join(subDir, entry), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
+
+const backupSource = readModuleTree("app/src/entries/offscreen/utils/backup.ts");
+const alarmsSource = readModuleTree("app/src/entries/background/utils/alarms.ts");
 const backupRetentionSource = fs.readFileSync(path.join(root, "src/backup/retention.ts"), "utf8");
 const backupCleanupDialogSource = fs.readFileSync(
   path.join(root, "app/src/entries/options/views/Settings/SetBackup/CleanupPreviewDialog.vue"),
   "utf8",
 );
-const offscreenDownloadSource = fs.readFileSync(path.join(root, "app/src/entries/offscreen/utils/download.ts"), "utf8");
+const offscreenDownloadSource = readModuleTree("app/src/entries/offscreen/utils/download.ts");
 const downloadDispatchSource = fs.readFileSync(
   path.join(root, "app/src/entries/options/components/SentToDownloaderDialog/utils.ts"),
   "utf8",

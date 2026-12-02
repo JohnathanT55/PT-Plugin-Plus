@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { inspectAiConfirmationResult, sanitizeAiContext } from "../../app/src/entries/shared/aiAssistant.ts";
 import { projectLevelStats, redactMcpText } from "../../app/src/entries/shared/mcpRedaction.ts";
@@ -183,7 +183,12 @@ assert.deepEqual(
 assert.equal(redactMcpText("蓝光 1080p HDR 10bit", 120), "蓝光 1080p HDR 10bit", "ordinary search terms are unchanged");
 
 const storage = readFileSync("app/src/entries/storage.ts", "utf8");
-const backup = readFileSync("app/src/entries/offscreen/utils/backup.ts", "utf8");
+const backup = [
+  readFileSync("app/src/entries/offscreen/utils/backup.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/backup")
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/backup/${f}`, "utf8")),
+].join("\n");
 const bridgeHandler = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
 const bridgeTypes = readFileSync("app/src/entries/shared/mcpBridge.ts", "utf8");
 const pageContextPublisher = readFileSync("app/src/entries/options/utils/aiContext.ts", "utf8");

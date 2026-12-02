@@ -31,10 +31,14 @@ assert.match(structuredMessage, /Connection refused/);
 
 assert.equal(sanitizeDownloadErrorMessage("x".repeat(2500)).length, 2000);
 
-const offscreenDownloadSource = fs.readFileSync(
-  path.resolve("app/src/entries/offscreen/utils/download.ts"),
-  "utf8",
-);
+const downloadDir = path.resolve("app/src/entries/offscreen/utils/download");
+const offscreenDownloadSource = [
+  fs.readFileSync(path.resolve("app/src/entries/offscreen/utils/download.ts"), "utf8"),
+  ...fs
+    .readdirSync(downloadDir)
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => fs.readFileSync(path.join(downloadDir, f), "utf8")),
+].join("\n");
 assert.match(
   offscreenDownloadSource,
   /onMessage\(\s*["']setDownloadHistoryStatus["'][\s\S]*?setDownloadStatus\(\s*downloadId\s*,\s*status\s*\)/,

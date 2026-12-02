@@ -88,20 +88,7 @@ async function getSocialInformationSafely(item: ISocialRecommendationItem) {
   }
 }
 
-function transformBlob(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("loadend", () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-      } else {
-        reject(new Error("Error when parse recommendation poster Blob"));
-      }
-    });
-
-    reader.readAsDataURL(blob);
-  });
-}
+import { blobToDataUrl } from "../../shared/blob.ts";
 
 export async function fetchPosterDataUrl(
   enrichment: TRecommendationEnrichmentMode,
@@ -134,7 +121,7 @@ export async function fetchPosterDataUrl(
         typeof contentType === "string" ? contentType.split(";")[0] : response.data.type || undefined;
 
       if (normalizedContentType?.startsWith("image/") && response.data.size > 1024) {
-        const poster = await transformBlob(response.data);
+        const poster = await blobToDataUrl(response.data);
         setPosterDataUrlCache(cacheKey, poster);
         return poster;
       }
