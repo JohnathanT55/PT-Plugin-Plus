@@ -2,7 +2,7 @@
 
 PT-Plugin-Plus（PTPP）是面向 PT 用户的 Chrome 扩展：把多个站点的搜索、用户数据、下载、收藏、辅种、备份和站点页面工具集中到一个界面中。
 
-这是归档版 PT-Plugin-Plus 的 Manifest V3 独立延续版。旧版代码完整保存在 [`legacy-mv2/`](./legacy-mv2/) 中，方便迁移旧数据和核对旧功能。
+这是归档版 PT-Plugin-Plus 的 Manifest V3 独立延续版。历史 MV2 版本代码保留在 Git 历史标签（如 `v1.6.1.2886`、`v2.1.0`）中，主工作树仅保留当前 Manifest V3 实现。
 
 > [!NOTE]
 > PTPP 与 [PT-depiler](https://github.com/pt-plugins/PT-depiler) 使用了部分相同的 MV3 底层和站点定义，但产品定位不同。PT-depiler 不计划实现“站点绑定下载器与下载目录”的设计（见 [issue #454](https://github.com/pt-plugins/PT-depiler/issues/454)），而这是 PTPP 必须保留的核心功能。因此 PTPP 继续作为独立项目维护，在保留 PTPP 交互和下载规则的同时，选择性吸收 PT-depiler 的底层改进。

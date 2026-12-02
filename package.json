@@ -35,7 +35,6 @@
     "format": "prettier --write app vite.config.ts scripts tests src"
   },
   "dependencies": {
-    "@vueuse/components": "^14.3.0",
     "@vueuse/core": "^14.3.0",
     "@webext-core/job-scheduler": "^1.1.0",
     "@webext-core/messaging": "^3.0.2",
@@ -54,7 +53,6 @@
     "p-queue": "^9.3.1",
     "parse-torrent": "^11.0.21",
     "pinia": "^3.0.4",
-    "pinia-plugin-state-persistence": "^1.11.0",
     "search-query-parser": "^1.6.0",
     "sizzle": "^2.3.10",
     "url-join": "^5.0.0",

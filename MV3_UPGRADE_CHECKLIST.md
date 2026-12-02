@@ -2,7 +2,7 @@
 
 更新日期：2026-11-04
 
-依据：`usable_function/`、本仓库 `legacy-mv2/` 中的归档版 PTPP、[pt-plugins/PT-Plugin-Plus](https://github.com/pt-plugins/PT-Plugin-Plus)，以及 PT-depiler 中与 PTPP 原有功能重合的实现。
+依据：`usable_function/`、Git 历史标签（如 `v1.6.1.2886`、`v2.1.0`）中的归档版 PTPP、[pt-plugins/PT-Plugin-Plus](https://github.com/pt-plugins/PT-Plugin-Plus)，以及 PT-depiler 中与 PTPP 原有功能重合的实现。
 
 状态说明：
 
@@ -41,7 +41,7 @@
 
 ### 2.1 MV3 架构与构建
 
-- [x] 根项目采用 Manifest V3；旧 MV2 项目完整保存在 `legacy-mv2/`，Chrome 产物输出到 `dist-chrome/`。
+- [x] 根项目采用 Manifest V3；旧 MV2 项目归档于 Git 历史标签（`v2.1.0` 及以前），Chrome 产物输出到 `dist-chrome/`。
 - [x] Chrome background 改为 service worker，监听器在顶层同步注册；DOMParser、剪贴板等能力通过幂等 offscreen document 提供。
 - [x] 建立类型化消息、版本化数据模型、结构校验、分域 storage envelope、不可变 revision 分片和显式迁移注册表。
 - [x] PTPP 运行时迁移已经升级到 bridge v4；storage 与 IndexedDB 全部成功后才提交完成标记，失败可安全重试。
