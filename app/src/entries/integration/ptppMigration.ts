@@ -1,10 +1,12 @@
 import { MV3Repository } from "@foundation/storage/repository";
-import type {
-  BackupServerRecord,
-  DownloadTarget,
-  DownloaderRecord,
-  MV3State,
-  SiteRecord,
+import { LEGACY_IMPORT_KEYS, MV3_STORAGE_KEYS } from "@foundation/storage/keys";
+import {
+  MV3_SCHEMA_VERSION,
+  type BackupServerRecord,
+  type DownloadTarget,
+  type DownloaderRecord,
+  type MV3State,
+  type SiteRecord,
 } from "@foundation/model/schema";
 
 import type {
@@ -447,7 +449,66 @@ export async function persistPtppRuntimeMigration(
   await persistence.setStorage({ metadata: result.metadata });
 }
 
+/**
+ * Fast-path gate evaluated before constructing `MV3Repository` or scanning all
+ * 14 versioned MV3 partitions on every service-worker wake-up.
+ */
+export function canSkipPtppRuntimeMigration(stored: Record<string, unknown>): IPtppMigrationMetadata | null {
+  const metadata = stored.metadata as Partial<IMetadataPiniaStorageSchema> | undefined;
+  const marker = metadata?.ptppMigration;
+  if (!marker || marker.bridgeVersion !== PTPP_RUNTIME_BRIDGE_VERSION || !marker.sourceRevision) {
+    return null;
+  }
+
+  const config = stored.config as Partial<IConfigPiniaStorageSchema> | undefined;
+  const backup = config?.backup;
+  if (
+    !backup ||
+    typeof backup.encryptionEnabled !== "boolean" ||
+    !backup.autoUploadUserData ||
+    !backup.retry
+  ) {
+    return null;
+  }
+
+  const mv3Metadata = stored[MV3_STORAGE_KEYS.metadata] as
+    | { schemaVersion?: unknown; storageRevision?: unknown; data?: { storageRevision?: unknown } }
+    | undefined;
+
+  if (mv3Metadata !== undefined) {
+    if (
+      !mv3Metadata ||
+      typeof mv3Metadata !== "object" ||
+      Array.isArray(mv3Metadata) ||
+      mv3Metadata.schemaVersion !== MV3_SCHEMA_VERSION ||
+      typeof mv3Metadata.storageRevision !== "string" ||
+      marker.sourceRevision !== mv3Metadata.storageRevision ||
+      mv3Metadata.data?.storageRevision !== mv3Metadata.storageRevision
+    ) {
+      return null;
+    }
+    return marker;
+  }
+
+  if (LEGACY_IMPORT_KEYS.some((key) => stored[key] !== undefined)) {
+    return null;
+  }
+
+  return marker;
+}
+
 export async function initializePtppRuntimeMigration(): Promise<IPtppMigrationMetadata> {
+  const fastCheck = (await chrome.storage.local.get([
+    "config",
+    "metadata",
+    MV3_STORAGE_KEYS.metadata,
+    ...LEGACY_IMPORT_KEYS,
+  ])) as Record<string, unknown>;
+  const skippedReport = canSkipPtppRuntimeMigration(fastCheck);
+  if (skippedReport) {
+    return skippedReport;
+  }
+
   const repository = new MV3Repository();
   const state = await repository.initialize();
   const current = await chrome.storage.local.get([

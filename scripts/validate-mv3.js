@@ -49,6 +49,7 @@ assert(manifestText.indexOf("unsafe-eval") === -1, "Manifest contains unsafe-eva
 requireOutput(manifest.background.service_worker);
 requireOutput(manifest.options_ui.page);
 manifest.content_scripts.forEach((entry) => entry.js.forEach(requireOutput));
+requireOutput("src/entries/content-script/app/entry.js");
 requireOutput("src/entries/offscreen/offscreen.html");
 requireOutput("_locales/en/messages.json");
 requireOutput("_locales/zh_CN/messages.json");
@@ -57,6 +58,10 @@ requireOutput("pt-plugin-plus-mv3.css");
 
 const accessibleResources = manifest.web_accessible_resources.flatMap((entry) => entry.resources ?? []);
 assert(accessibleResources.includes("pt-plugin-plus-mv3.css"), "Content-script stylesheet is not web accessible");
+assert(
+  accessibleResources.includes("src/entries/content-script/app/entry.js"),
+  "Content-script UI entry is not web accessible",
+);
 
 const files = walk(output);
 for (const file of files.filter((candidate) => /\.css$/i.test(candidate))) {

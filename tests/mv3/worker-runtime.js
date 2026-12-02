@@ -18,6 +18,8 @@ function read(relativePath) {
 const manifest = JSON.parse(read("manifest.json"));
 const worker = read(manifest.background.service_worker);
 const contentScript = read(manifest.content_scripts[0].js[0]);
+const contentScriptBytes = Buffer.byteLength(contentScript, "utf8");
+const contentAppEntry = read("src/entries/content-script/app/entry.js");
 const optionsHtml = read(manifest.options_ui.page);
 const offscreenHtml = read("src/entries/offscreen/offscreen.html");
 const offscreenModuleReference = offscreenHtml.match(/<script[^>]+src="([^"]+)"/)?.[1];
@@ -52,7 +54,14 @@ assert(
   !offscreenModule.includes("getMediaServerSearchResult"),
   "offscreen module excludes PTD-only media-server search",
 );
-assert(contentScript.includes("pt-plugin-plus-mv3.css"), "content script loads the generated shadow-DOM stylesheet");
+assert(
+  contentScriptBytes < 20_000 && !contentScript.includes("pt-plugin-plus-mv3.css") && !contentScript.includes("vuetify"),
+  `content script probe must stay thin without UI bundles (got ${contentScriptBytes} bytes)`,
+);
+assert(
+  contentAppEntry.includes("pt-plugin-plus-mv3.css"),
+  "deferred content-script UI entry loads the generated shadow-DOM stylesheet",
+);
 assert(optionsHtml.includes('type="module"'), "options page loads its module entry");
 assert(offscreenHtml.includes('type="module"'), "offscreen page loads its module entry");
 

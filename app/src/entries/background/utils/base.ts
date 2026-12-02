@@ -4,8 +4,8 @@ import { extStorage } from "@/storage.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
 import { chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
 import { MCP_USER_DATA_REFRESH_PROGRESS_KEY } from "@/shared/mcpUserDataRefreshProgress.ts";
+import { PAGE_CAPTURE_MESSAGE } from "@/shared/pageCapture.ts";
 
-const PAGE_CAPTURE_MESSAGE = "PTPP_CAPTURE_NAVIGATION_DOCUMENT";
 let captureQueue = Promise.resolve();
 
 function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {

@@ -145,7 +145,7 @@ export default defineConfig({
 
         web_accessible_resources: [
           {
-            resources: ["icons/*", "pt-plugin-plus-mv3.css"],
+            resources: ["icons/*", "pt-plugin-plus-mv3.css", "src/entries/content-script/app/entry.js"],
             matches: ["*://*/*"],
           },
         ],
@@ -159,7 +159,10 @@ export default defineConfig({
         });
         return manifest;
       },
-      additionalInputs: target == "chrome" ? ["src/entries/offscreen/offscreen.html"] : undefined,
+      additionalInputs:
+        target == "chrome"
+          ? ["src/entries/offscreen/offscreen.html", "src/entries/content-script/app/entry.ts"]
+          : ["src/entries/content-script/app/entry.ts"],
       watchFilePaths: [path.resolve(__dirname, "package.json")],
       htmlViteConfig: {
         plugins: [

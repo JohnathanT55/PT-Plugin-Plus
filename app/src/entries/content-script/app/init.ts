@@ -75,7 +75,10 @@ export function mountApp(document: Document, data: any = {}) {
     }
   });
 
-  mutationObserver.observe(document, { childList: true, subtree: true });
+  const mutationTarget = document.body ?? document.documentElement;
+  if (mutationTarget) {
+    mutationObserver.observe(mutationTarget, { childList: true });
+  }
 
   return { contentRoot, shadowRoot, appMountElement, app };
 }
