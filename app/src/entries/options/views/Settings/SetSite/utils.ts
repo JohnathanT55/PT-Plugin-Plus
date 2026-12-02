@@ -1,14 +1,17 @@
 import { computedAsync } from "@vueuse/core";
-import { definitionList, ISiteMetadata, type ISiteUserConfig, TSiteID } from "@ptd/site";
+import { ISiteMetadata, type ISiteUserConfig, TSiteID } from "@ptd/site";
+import { siteCatalog } from "virtual:ptpp-site-catalog";
 
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 
 export async function getCanAddedSiteMetadata() {
   const canAddedSiteMetadata: Record<TSiteID, ISiteMetadata> = {};
   const metadataStore = useMetadataStore();
-  const canAddedSiteList = definitionList.filter((x) => !metadataStore.getAddedSiteIds.includes(x));
-  for (const siteId of canAddedSiteList) {
-    canAddedSiteMetadata[siteId] = await metadataStore.getSiteMetadata(siteId);
+  const addedIds = new Set(metadataStore.getAddedSiteIds);
+  for (const [siteId, entry] of Object.entries(siteCatalog)) {
+    if (!addedIds.has(siteId)) {
+      canAddedSiteMetadata[siteId] = entry as unknown as ISiteMetadata;
+    }
   }
   return canAddedSiteMetadata;
 }

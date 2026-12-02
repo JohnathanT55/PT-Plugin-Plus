@@ -12,7 +12,7 @@ export const siteMetadata: ISiteMetadata = {
   description: "七星图，始于天枢",
   tags: ["综合", "影视"],
   timezoneOffset: "+0800",
-  favicon: "./dubhe.ico",
+  favicon: "./dubhe.png",
 
   type: "private",
   schema: "NexusPHP",

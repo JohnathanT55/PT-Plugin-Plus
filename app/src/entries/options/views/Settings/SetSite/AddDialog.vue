@@ -84,7 +84,6 @@ async function saveSite() {
               :messages="canAddSites.find((i) => i.id === selectedSiteId)?.description ?? ''"
               :multiple="false"
               :placeholder="selectedSiteId ? '' : t('SetSite.add.selectSitePlaceholder')"
-              autofocus
               item-title="name"
               item-value="id"
               persistent-hint

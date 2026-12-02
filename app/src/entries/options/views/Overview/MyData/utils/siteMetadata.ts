@@ -1,6 +1,7 @@
 import { shallowReactive } from "vue";
 
 import { definitionList, ISiteMetadata, NO_IMAGE, TSiteID } from "@ptd/site";
+import { siteCatalog } from "virtual:ptpp-site-catalog";
 
 import { sendMessage } from "@/messages.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
@@ -27,7 +28,8 @@ export async function loadAllAddedSiteMetadata(sites?: string[]): Promise<TOptio
     loadSites.map((siteId) => {
       return new Promise<void>(async (resolve) => {
         if (!allAddedSiteMetadata[siteId]) {
-          const siteMetadata = await metadataStore.getSiteMetadata(siteId);
+          const catalogEntry = siteCatalog[siteId];
+          const siteMetadata = catalogEntry ?? (await metadataStore.getSiteMetadata(siteId));
           const siteFaviconUrl = await sendMessage("getSiteFavicon", { site: siteId });
 
           const siteName = await metadataStore.getSiteName(siteId);
@@ -47,7 +49,7 @@ export async function loadAllAddedSiteMetadata(sites?: string[]): Promise<TOptio
             combinedSiteName: Array.from(
               new Set([siteName, siteMetadata.name, ...(siteMetadata.aka ?? [])].filter(Boolean)),
             ).join("|$|"),
-            hasUserInfo: Boolean(siteMetadata.userInfo),
+            hasUserInfo: catalogEntry ? catalogEntry.hasUserInfo : Boolean((siteMetadata as ISiteMetadata).userInfo),
             isDead: siteMetadata.isDead ?? false,
             isOffline: metadataStore.sites[siteId]?.isOffline ?? false,
             faviconSrc: siteFaviconUrl,

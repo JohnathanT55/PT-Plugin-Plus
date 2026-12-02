@@ -37,7 +37,7 @@ export const siteMetadata: ISiteMetadata = {
     notLoggedIn: { responseTextIncludes: ["login.php"] },
   },
 
-  favicon: "./btschool.ico",
+  favicon: "./btschool.png",
 
   category: [
     {

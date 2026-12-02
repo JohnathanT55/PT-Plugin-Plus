@@ -20,7 +20,7 @@ export const siteMetadata: ISiteMetadata = {
   isDead: true,
 
   urls: ["uggcf://ebhfv.mvc/"],
-  favicon: "./rousi.ico",
+  favicon: "./rousi.png",
 
   /*
   category: [

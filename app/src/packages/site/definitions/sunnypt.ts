@@ -36,7 +36,7 @@ export const siteMetadata: ISiteMetadata = {
   description: "The Ultimate File Sharing Experience",
   tags: ["影视", "综合"],
   timezoneOffset: "+0800",
-  favicon: "./sunnypt.ico",
+  favicon: "./sunnypt.png",
 
   collaborator: ["yanleichang"],
 

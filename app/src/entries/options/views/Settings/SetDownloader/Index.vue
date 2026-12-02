@@ -193,7 +193,13 @@ async function confirmDeleteDownloader(downloaderId: TDownloaderKey) {
           <template #prepend-inner>
             <v-menu min-width="100">
               <template v-slot:activator="{ props }">
-                <v-icon icon="mdi-filter" v-bind="props" variant="plain" />
+                <v-icon
+                  :aria-label="t('common.filter')"
+                  :title="t('common.filter')"
+                  icon="mdi-filter"
+                  v-bind="props"
+                  variant="plain"
+                />
               </template>
               <v-list class="pa-0">
                 <v-list-item v-for="(transKey, filterKey) in booleanField">

@@ -10,7 +10,7 @@ export const siteMetadata: ISiteMetadata = {
   tags: ["影视", "音乐", "纪录片", "综合"],
   timezoneOffset: "+0800",
   collaborator: ["IITII"],
-  favicon: "./hdchina.jpg",
+  favicon: "./hdchina.png",
 
   type: "private",
   schema: "NexusPHP",

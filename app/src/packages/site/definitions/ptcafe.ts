@@ -10,7 +10,7 @@ export const siteMetadata: ISiteMetadata = {
   aka: ["PTCafe", "咖啡PT"],
   description: "热爱生活·享受咖啡",
   timezoneOffset: "+0800",
-  favicon: "./ptcafe.ico",
+  favicon: "./ptcafe.png",
 
   collaborator: ["yanleichang"],
 

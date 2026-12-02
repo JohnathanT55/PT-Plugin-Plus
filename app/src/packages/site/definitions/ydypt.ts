@@ -7,7 +7,7 @@ export const siteMetadata: ISiteMetadata = {
   description: "这里是伊甸园 让我们赤裸坦诚相见",
   tags: ["综合", "XXX"],
 
-  favicon: "./ydypt.jpg",
+  favicon: "./ydypt.png",
 
   type: "private",
   schema: "NexusPHP",

@@ -14,7 +14,7 @@ export const siteMetadata: ISiteMetadata = {
   schema: "Rousi",
 
   urls: ["uggcf://ebhfv.ceb/"],
-  favicon: "./rousipro.ico",
+  favicon: "./rousipro.png",
 
   category: [
     {

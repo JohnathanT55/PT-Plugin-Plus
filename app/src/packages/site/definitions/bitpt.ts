@@ -74,7 +74,7 @@ export const siteMetadata: ISiteMetadata = {
 
   urls: ["uggcf://ovgcg.pa/"],
 
-  favicon: "./bitpt.ico",
+  favicon: "./bitpt.png",
 
   category: [
     {

@@ -45,7 +45,7 @@ export const siteMetadata: ISiteMetadata = {
   schema: "NexusPHP",
 
   urls: ["uggcf://bcra.pq/", "uggcf://jjj.bcra.pq/"],
-  favicon: "./opencd.ico",
+  favicon: "./opencd.png",
 
   category: [
     {

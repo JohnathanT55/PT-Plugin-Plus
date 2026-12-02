@@ -5,6 +5,7 @@ import {
   getFavicon,
   getFaviconMetadata,
   getSite as createSiteInstance,
+  isValidCachedSiteFavicon,
   NO_IMAGE,
   type ISiteUserConfig,
   type TSiteID,
@@ -122,7 +123,8 @@ export async function getSiteInstance<TYPE extends "private" | "public">(
 
 export async function getSiteFavicon(site: TSiteID | getFaviconMetadata, flush: boolean = false): Promise<string> {
   const siteId = typeof site === "string" ? site : site.id;
-  let siteFavicon = (await (await ptdIndexDb).get("favicon", siteId)) ?? false;
+  const cachedFavicon = await (await ptdIndexDb).get("favicon", siteId);
+  let siteFavicon: string | false = isValidCachedSiteFavicon(cachedFavicon) ? cachedFavicon : false;
   if (flush || !siteFavicon) {
     const siteInstance = await getSiteInstance(siteId);
     if (siteInstance) {

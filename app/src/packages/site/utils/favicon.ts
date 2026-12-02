@@ -199,11 +199,22 @@ async function getFaviconFromUrl(url: string): Promise<Blob> {
 
 export type getFaviconMetadata = Required<Pick<ISiteMetadata, "id" | "urls">> & Pick<ISiteMetadata, "favicon">;
 
+export function isValidCachedSiteFavicon(
+  cached: unknown,
+  resourceSiteIcons: readonly string[] = typeof __RESOURCE_SITE_ICONS__ !== "undefined" ? __RESOURCE_SITE_ICONS__ : [],
+): cached is string {
+  if (typeof cached !== "string" || !cached) return false;
+  if (cached.startsWith("/icons/site/")) {
+    return resourceSiteIcons.includes(cached.slice("/icons/site/".length));
+  }
+  return true;
+}
+
 export async function getFavicon(site: getFaviconMetadata): Promise<string> {
   const { id: siteId, urls: siteUrls, favicon: siteFavicon } = site;
 
   // 1. 检查本地icons目录是否存在对应文件
-  let checkLocalIconPaths = [`${siteId}.png`, `${siteId}.ico`, `${siteId}.svg`];
+  let checkLocalIconPaths = [`${siteId}.png`, `${siteId}.webp`, `${siteId}.ico`, `${siteId}.svg`];
 
   if (siteFavicon) {
     if (siteFavicon.startsWith("data:image/")) {

@@ -11,7 +11,7 @@ export const siteMetadata: ISiteMetadata = {
   schema: "Unit3D",
 
   urls: ["https://jptv.club/"],
-  favicon: "./_default_unit3d.ico",
+  favicon: "./_default_unit3d.png",
 
   isDead: true,
 };

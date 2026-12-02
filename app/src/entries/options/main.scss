@@ -535,3 +535,8 @@ body,
     padding-inline: 8px;
   }
 }
+
+.mdi-rotate-45 svg,
+.mdi-rotate-45 .v-icon__svg {
+  transform: rotate(45deg);
+}
