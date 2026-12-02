@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { sanitizeDownloadErrorMessage } from "../../app/src/entries/shared/downloadError.ts";
 
@@ -28,5 +30,15 @@ assert.equal(structuredMessage.includes("api-token"), false);
 assert.match(structuredMessage, /Connection refused/);
 
 assert.equal(sanitizeDownloadErrorMessage("x".repeat(2500)).length, 2000);
+
+const offscreenDownloadSource = fs.readFileSync(
+  path.resolve("app/src/entries/offscreen/utils/download.ts"),
+  "utf8",
+);
+assert.match(
+  offscreenDownloadSource,
+  /onMessage\(\s*["']setDownloadHistoryStatus["'][\s\S]*?setDownloadStatus\(\s*downloadId\s*,\s*status\s*\)/,
+  "offscreen download module must handle setDownloadHistoryStatus RPCs",
+);
 
 console.log("Download error sanitization tests passed.");

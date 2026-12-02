@@ -471,6 +471,10 @@ async function setDownloadStatus(
   return downloadStatus;
 }
 
+onMessage("setDownloadHistoryStatus", async ({ data: { downloadId, status } }) => {
+  await setDownloadStatus(downloadId, status);
+});
+
 export async function deleteDownloadHistoryById(downloadId: TTorrentDownloadKey) {
   return await (await ptdIndexDb).delete("download_history", downloadId);
 }
