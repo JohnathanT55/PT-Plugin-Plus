@@ -221,7 +221,7 @@ async function dialogLeave() {
         </v-card>
 
         <v-tabs v-model="activeView" color="primary" grow>
-          <v-tab prepend-icon="mdi-folder-cloud" value="files">{{ t("SetBackup.HistoryDialog.tabs.files") }}</v-tab>
+          <v-tab prepend-icon="mdi-folder-network" value="files">{{ t("SetBackup.HistoryDialog.tabs.files") }}</v-tab>
           <v-tab prepend-icon="mdi-timeline-clock" value="runs">
             {{ t("SetBackup.HistoryDialog.tabs.runs") }}
             <v-badge class="ml-2" :content="server?.backupHistory?.length ?? 0" inline />

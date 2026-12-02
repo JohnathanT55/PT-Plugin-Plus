@@ -1,18 +1,18 @@
-import { Buffer } from "buffer";
 import axios, { AxiosRequestConfig } from "axios";
-import parseTorrent, { Instance as TorrentInstance } from "parse-torrent";
 import isValidFilename from "valid-filename";
 import { decode } from "urlencode";
+
+import { parseTorrentBuffer, uint8ArrayToBase64, type ParsedTorrentInfo } from "./bencode";
 
 export interface ParsedTorrent {
   name: string;
   metadata: {
     arraybuffer: ArrayBuffer;
-    buffer: Buffer;
+    buffer: Uint8Array;
     blob: () => Blob;
     base64: () => string;
   };
-  info: TorrentInstance;
+  info: ParsedTorrentInfo;
 }
 
 export interface TorrentInfoForVerification {
@@ -71,9 +71,8 @@ export async function getRemoteTorrentFile(options: AxiosRequestConfig = {}): Pr
     throw new Error("Invalid Torrent From Server");
   }
 
-  // 将获取到的 ArrayBuffer 转成 Buffer
-  const metaDataBuffer = Buffer.from(req.data, "binary");
-  const parsedInfo = (await parseTorrent(metaDataBuffer)) as TorrentInstance;
+  const metaDataBytes = new Uint8Array(req.data);
+  const parsedInfo = await parseTorrentBuffer(metaDataBytes);
 
   /**
    * 设置种子名字
@@ -117,8 +116,8 @@ export async function getRemoteTorrentFile(options: AxiosRequestConfig = {}): Pr
     name: torrentName,
     metadata: {
       arraybuffer: req.data,
-      buffer: metaDataBuffer,
-      base64: () => metaDataBuffer.toString("base64"),
+      buffer: metaDataBytes,
+      base64: () => uint8ArrayToBase64(metaDataBytes),
       blob: () => new Blob([req.data], { type: "application/x-bittorrent" }),
     },
     info: parsedInfo,

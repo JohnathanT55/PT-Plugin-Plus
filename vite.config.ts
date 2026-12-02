@@ -12,6 +12,8 @@ import webExtension from "vite-plugin-web-extension";
 
 // @ts-ignore
 import { vitePluginGenerateWebextLocales } from "./app/vite/plugin/generateWebextLocales.ts";
+import { vitePluginMdiSvgIcons } from "./app/vite/plugin/mdiSvgIcons.ts";
+import { vitePluginSiteCatalog } from "./app/vite/plugin/siteCatalog.ts";
 
 import git from "git-rev-sync";
 import pkg from "./package.json";
@@ -53,8 +55,10 @@ export default defineConfig({
   },
   plugins: [
     vitePluginGenerateWebextLocales(),
+    vitePluginMdiSvgIcons(),
+    vitePluginSiteCatalog(),
     nodePolyfills({
-      include: ["buffer", "path"],
+      include: ["buffer"],
       globals: {
         Buffer: true,
       },
@@ -141,7 +145,7 @@ export default defineConfig({
 
         web_accessible_resources: [
           {
-            resources: ["icons/*", "lib/*", "pt-plugin-plus-mv3.css"],
+            resources: ["icons/*", "pt-plugin-plus-mv3.css"],
             matches: ["*://*/*"],
           },
         ],

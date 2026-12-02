@@ -3,6 +3,15 @@
 import { saveAs } from "file-saver";
 import { computed, onMounted, reactive, ref, shallowRef, useTemplateRef } from "vue";
 import Konva from "konva";
+import {
+  Group as VkGroup,
+  Image as VkImage,
+  Layer as VkLayer,
+  Line as VkLine,
+  Rect as VkRect,
+  Stage as VkStage,
+  Text as VkText,
+} from "vue-konva";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useElementSize } from "@vueuse/core";

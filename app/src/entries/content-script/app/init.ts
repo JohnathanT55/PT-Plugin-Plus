@@ -28,26 +28,6 @@ export function mountApp(document: Document, data: any = {}) {
   baseStyleElement.textContent = (appCss + "\n" + vuetifyCss).replaceAll(":root", ":host");
   shadowRoot.appendChild(baseStyleElement);
 
-  // 使用 FontFace API方法 添加 mdi 的样式
-  new FontFace(
-    "Material Design Icons For PTD",
-    `url("${chrome.runtime.getURL("/lib/mdi/webfont.woff2")}") format("woff2")`,
-    {
-      weight: "normal",
-      style: "normal",
-      stretch: "normal",
-    },
-  )
-    .load()
-    .then((font) => {
-      document.fonts.add(font); // 将mdi字体添加到Document中
-      const mdiCssElement = document.createElement("link");
-      mdiCssElement.id = "ptd-content-script-style-mdi";
-      mdiCssElement.rel = "stylesheet";
-      mdiCssElement.href = chrome.runtime.getURL("lib/mdi/icons.css");
-      shadowRoot.appendChild(mdiCssElement);
-    });
-
   // 将构造过程中产生的样式 pt-plugin-plus-mv3.css 添加到 shadow DOM 中
   const buildStyleElement = document.createElement("link");
   buildStyleElement.id = "ptd-content-script-style-build";
