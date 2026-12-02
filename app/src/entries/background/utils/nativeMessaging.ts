@@ -24,7 +24,6 @@ const ALLOWED_METHODS = new Set([
   "clearSiteFaviconCache",
   // Search
   "getSiteSearchResult",
-  "getMediaServerSearchResult",
   // Download and downloader
   "getDownloaderList",
   "getDownloaderConfig",

@@ -74,11 +74,7 @@ const allowedDeferredSendTargets = new Set([
   "nativeBridgeReconnect",
 ]);
 
-// Temporary allowance until Step 4 removes MediaServerEntity.
-const legacyUnwiredRpcs = new Set(["getMediaServerSearchResult"]);
-
 for (const [rpcName, callers] of sendCalls.entries()) {
-  if (legacyUnwiredRpcs.has(rpcName)) continue;
   if (allowedDeferredSendTargets.has(rpcName)) {
     assert(
       deferredNativeHandlers.has(rpcName),

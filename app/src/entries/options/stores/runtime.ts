@@ -27,13 +27,6 @@ const initialSearchData: () => ISearchData = () => ({
   searchResult: [],
 });
 
-const initialMediaServerSearchData = () => ({
-  isSearching: false,
-  searchKey: "",
-  searchStatus: {},
-  searchResult: [],
-});
-
 export const useRuntimeStore = defineStore("runtime", {
   persistWebExt: false,
   state: (): IRuntimePiniaStorageSchema => ({
@@ -41,7 +34,6 @@ export const useRuntimeStore = defineStore("runtime", {
     userInfo: {
       flushPlan: {},
     },
-    mediaServerSearch: initialMediaServerSearchData(),
     uiGlobalSnakebar: [],
   }),
 
@@ -71,10 +63,6 @@ export const useRuntimeStore = defineStore("runtime", {
   actions: {
     resetSearchData() {
       this.search = initialSearchData();
-    },
-
-    resetMediaServerSearchData() {
-      this.mediaServerSearch = initialMediaServerSearchData();
     },
 
     prepareMovieSearch(identity?: IMovieSearchIdentity) {

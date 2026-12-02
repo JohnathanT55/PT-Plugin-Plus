@@ -8,10 +8,9 @@
 import type { VNodeProps } from "vue";
 import type { VSnackbar } from "vuetify/components";
 import type { ISearchResult, ITorrent, TSiteID } from "@ptd/site";
-import type { IMediaServerItem, IMediaServerSearchResult } from "@ptd/mediaServer";
 import type { IMovieSearchIdentity } from "@ptd/social";
 
-import type { TMediaServerKey, TSearchSnapshotKey, TSolutionKey } from "./metadata.ts";
+import type { TSearchSnapshotKey, TSolutionKey } from "./metadata.ts";
 
 export type TSearchSolutionKey = `${TSiteID}|$|${TSolutionKey}`;
 
@@ -78,12 +77,6 @@ export interface IRuntimePiniaStorageSchema {
   pendingMovieIdentity?: IMovieSearchIdentity;
   userInfo: {
     flushPlan: Record<TSiteID, boolean>;
-  };
-  mediaServerSearch: {
-    isSearching: boolean; // 是否正在搜索
-    searchKey: string;
-    searchStatus: Record<TMediaServerKey, Omit<IMediaServerSearchResult, "items"> & { canLoadMore?: boolean }>; // 搜索状态
-    searchResult: IMediaServerItem[];
   };
   uiGlobalSnakebar: SnackbarMessageOptions[]; // https://vuetifyjs.com/en/components/snackbar-queue/#props-model-value
 }

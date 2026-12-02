@@ -10,7 +10,6 @@ import type {
 import type { TSelectSearchCategoryValue } from "@ptd/site";
 import type { ISiteSignInHistoryEntry } from "@/shared/siteSignIn.ts";
 import type { CAddTorrentOptions, DownloaderBaseConfig } from "@ptd/downloader";
-import type { IMediaServerBaseConfig } from "@ptd/mediaServer";
 import type { IBackupConfig } from "@ptd/backupServer";
 import type {
   IBackupCleanupFileResult,
@@ -107,13 +106,6 @@ export interface IPtppMigrationMetadata {
   importedCounts: Record<string, number>;
   skippedSiteIds: string[];
   skippedDownloaderIds: string[];
-}
-
-export type TMediaServerKey = string;
-export interface IMediaServerMetadata extends IMediaServerBaseConfig {
-  id: TMediaServerKey;
-  enabled: boolean;
-  [key: string]: any; // 其他配置项
 }
 
 export const BackupFields = [
@@ -215,9 +207,6 @@ export interface IMetadataPiniaStorageSchema {
 
   // 下载器配置
   downloaders: Record<TDownloaderKey, IDownloaderMetadata>;
-
-  // 媒体服务器配置
-  mediaServers: Record<TMediaServerKey, IMediaServerMetadata>;
 
   // 备份服务器配置
   backupServers: Record<TBackupServerKey, IBackupServerMetadata>;

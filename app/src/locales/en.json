@@ -3,43 +3,6 @@
     "invalidLink": "Invalid download link",
     "keywordWarning": "When pushing links via right-click, some keyword features for download paths or labels may not work correctly!"
   },
-  "Debugger": {
-    "addServerFirst": "Please add a server on the Set{serverType} page first",
-    "confirmReset": "Are you sure you want to reset?",
-    "consoleOutput": "All output is in the console panel!!!",
-    "dangerWarning": "EXTREMELY DANGEROUS!!!!",
-    "debug": "Debug {serverType}",
-    "debugBuiltinSite": "Debug Built-in Site",
-    "debugPinia": "Debug Pinia",
-    "enableLibrary": "Enable Dev Library",
-    "libraryList": "Enable sendMessage, axios, Sizzle, es-toolkit (as _), datefns in console",
-    "mergeUserConfig": "Merge User Config",
-    "outputConfig": "Output User Config",
-    "outputFavicon": "Output Favicon",
-    "outputInstance": "Output {serverType} Instance",
-    "outputPinia": "Output Pinia Info",
-    "outputSiteDefinition": "Output Site Definition",
-    "outputSiteInstance": "Output Site Instance",
-    "outputUserConfig": "Output User Config",
-    "pluginReset": "Plugin Reset",
-    "resetItems": {
-      "clearDownloadHistory": "Clear Download History",
-      "clearFaviconCache": "Clear Site Favicon Cache",
-      "clearMediaCache": "Clear media summary cache from Douban, IMDb, etc.",
-      "clearSearchSnapshot": "Clear Search Snapshots",
-      "clearSearchSnapshotDesc": "Clear all search snapshot data",
-      "clearSiteData": "Clear Site Data",
-      "clearSiteDataDesc": "Clear user-fetched site data (including user info history and latest user info)",
-      "clearUserConfig": "Clear User Config",
-      "clearUserConfigDesc": "Clear all user configs (including sites, downloaders, search plans, snapshot metadata, latest user info)",
-      "resetSystemSettings": "Reset System Settings",
-      "resetSystemSettingsDesc": "Reset all system settings (including language, theme, table display, image style, etc.) to defaults"
-    },
-    "resetSuccess": "Reset successful",
-    "selectSite": "Select Site",
-    "siteAll": "All",
-    "title": "Debug Page!!!!"
-  },
   "DownloadHistory": {
     "AdvanceFilterGenerateDialog": {
       "downloader": "Downloader"
@@ -152,19 +115,6 @@
         "pending": "Awaiting confirmation"
       }
     }
-  },
-  "MediaServerEntity": {
-    "ItemInformationDialog": {
-      "duration": "Duration: ",
-      "mediaInfo": "Media Info: ",
-      "size": "Size: ",
-      "title": "Media Details",
-      "type": "Type: "
-    },
-    "detail": "Details",
-    "loadMore": "Load More",
-    "noItems": "No Items, use Search Input or Load More Button to Load",
-    "searchPlaceholder": "Search term"
   },
   "MyClient": {
     "action": {
@@ -824,18 +774,12 @@
     "searchEntity": {
       "allowSingleSiteSearch": "Allow single-site search",
       "autoDetectOfficialGroupFromTitle": "Auto Detect Official Tag From Torrent Title",
-      "autoLoadInitialMediaWall": "Automatically load the initial media wall",
-      "autoLoadMoreMediaOnScroll": "Automatically load more media when scrolling to the bottom of the page",
       "filterLabel": "Result Filter",
       "forceImdbIdMatchFilter": "When searching by IMDb, filter out results whose IMDb ID returned by the site does not match",
       "hiddenTagNames": "Hidden tags (one per line)",
       "hiddenTagNamesMessage": "Closing tags on the search page is temporary. Save here to make it permanent.",
       "imdbTip": "When disabled, you need to use the `imdb|tt12345678` format for IMDb searches.",
       "maxTagCountBeforeGroup": "Max tags shown before grouping (0 = unlimited)",
-      "mediaQueueConcurrency": "Request Queue Concurrency",
-      "mediaSearchLimit": "Number of search results per request",
-      "mediaSearchLimitMessage": "Please do not load too many search results at once. It's not optimized with virtual-scroll, which may cause the browser to freeze and affect the performance of the media server.",
-      "mediaServerSearchConfig": "Media Server Search Configuration",
       "movieSuggestionCount": "Maximum movie suggestions",
       "movieSuggestionDescription": "Restores the archived PTPP pre-search movie list. Details and ratings use the compatible media cache; Enter still performs a direct search when providers fail.",
       "movieSuggestionEnabled": "Show movie suggestions while typing",
@@ -1056,14 +1000,6 @@
       "excludedSitesHint": "If a site is excluded, this downloader will not be shown on the site page (does not apply to the aggregated search page)",
       "noSites": "No sites added yet",
       "title": "Set site filter for downloader [{0}] (exclusion)"
-    }
-  },
-  "SetMediaServer": {
-    "Editor": {
-      "authInfo": "Authentication Info"
-    },
-    "add": {
-      "title": "Add Media Server"
     }
   },
   "SetNativeBridge": {
@@ -1572,18 +1508,6 @@
     "backupRetryInterval": "Backup retry interval",
     "backupRetryMax": "Maximum backup retries",
     "unifiedImportNotice": "Complete legacy PT-Plugin-Plus ZIP backups are now handled by the normal restore flow. Sites no longer need to be added first, and migration is not limited to user history.",
-    "RestorePtppUserDataDialog": {
-      "importCancelled": "Import operation cancelled.",
-      "importFailure": "Import failed.",
-      "importSuccess": "Import successful. The window will close automatically in 5s. Please refresh the page.",
-      "noSiteWarning": "You don't seem to have added any sites, which may cause import issues. Continue?",
-      "notSupported": "This site is not supported",
-      "overwriteExisting": "Overwrite existing data",
-      "pendingImportData": "Data to Import",
-      "recordCount": "{0} records",
-      "selected": "Selected",
-      "title": "Restore PT-Plugin-Plus User History Data"
-    },
     "basicConfig": "Basic Configuration",
     "encryptionDisabledHint": "Backup encryption is off. The saved key remains in this browser but is not used for new backups.",
     "encryptionEnabledLabel": "Encrypt backups (AES)",
@@ -1624,14 +1548,12 @@
       "default": "About"
     },
     "Devtools": {
-      "Debugger": "Debugger",
       "SystemLog": "System Log",
       "default": "Devtools"
     },
     "Overview": {
       "DownloadHistory": "Download History",
       "KeepUploadTask": "Reseed Task",
-      "MediaServerEntity": "Media Library",
       "MyClient": "My Downloader",
       "MyCollection": "Collection",
       "MyData": "My Data",
@@ -1644,7 +1566,6 @@
       "SetBase": "General",
       "SetDownloader": "Download Server",
       "SetDownloadPaths": "Download Paths",
-      "SetMediaServer": "Media Server",
       "SetSearchSolution": "Search Solution",
       "SetSite": "Sites",
       "default": "Settings"

@@ -3,43 +3,6 @@
     "invalidLink": "无效的下载链接",
     "keywordWarning": "右键推送链接时，部分 下载路径或标签的 关键字功能可能无法正常工作！"
   },
-  "Debugger": {
-    "addServerFirst": "请先在 Set{serverType} 页面添加服务器",
-    "confirmReset": "确定要重置吗？",
-    "consoleOutput": "所有输出均在console面板！！！",
-    "dangerWarning": "极其危险！！！！",
-    "debug": "调试{serverType}",
-    "debugBuiltinSite": "调试内置站点",
-    "debugPinia": "调试Pinia",
-    "enableLibrary": "启用开发库",
-    "libraryList": "在console中启用 sendMessage, axios, Sizzle, es-toolkit ( as _ ）, datefns 等方法",
-    "mergeUserConfig": "合并用户配置",
-    "outputConfig": "输出用户配置信息",
-    "outputFavicon": "输出Favicon",
-    "outputInstance": "输出 {serverType} 实例",
-    "outputPinia": "输出Pinia信息",
-    "outputSiteDefinition": "输出站点定义",
-    "outputSiteInstance": "输出站点实例",
-    "outputUserConfig": "输出用户配置信息",
-    "pluginReset": "插件重置",
-    "resetItems": {
-      "clearDownloadHistory": "清空历史下载记录",
-      "clearFaviconCache": "清空站点 Favicon 缓存",
-      "clearMediaCache": "清空来自豆瓣、IMDb等信息站点的媒体简介缓存",
-      "clearSearchSnapshot": "清空搜索快照",
-      "clearSearchSnapshotDesc": "清空所有搜索快照数据",
-      "clearSiteData": "清空站点数据",
-      "clearSiteDataDesc": "清空用户获取的站点数据（包括用户信息历史记录和最近一次用户信息）",
-      "clearUserConfig": "清空用户配置",
-      "clearUserConfigDesc": "清空所有用户配置（包括但不限于站点、下载器、搜索方案及默认值、搜索快照元数据、最近一次用户信息）",
-      "resetSystemSettings": "重置系统设置",
-      "resetSystemSettingsDesc": "重置所有系统设置（包括但不限于语言、主题、表格展示、图片样式等常规设置）为默认值"
-    },
-    "resetSuccess": "重置成功",
-    "selectSite": "选择站点",
-    "siteAll": "全部",
-    "title": "调试页面！！！！"
-  },
   "DownloadHistory": {
     "AdvanceFilterGenerateDialog": {
       "downloader": "下载器"
@@ -152,19 +115,6 @@
         "pending": "待确认"
       }
     }
-  },
-  "MediaServerEntity": {
-    "ItemInformationDialog": {
-      "duration": "时长：",
-      "mediaInfo": "媒体信息：",
-      "size": "大小：",
-      "title": "媒体详情",
-      "type": "类型："
-    },
-    "detail": "详情",
-    "loadMore": "加载更多",
-    "noItems": "暂无内容，请使用搜索框或点击加载更多按钮",
-    "searchPlaceholder": "搜索词"
   },
   "MyClient": {
     "action": {
@@ -824,18 +774,12 @@
     "searchEntity": {
       "allowSingleSiteSearch": "是否允许单一站点搜索",
       "autoDetectOfficialGroupFromTitle": "自动识别种子标题中的官方组信息，并形成标签",
-      "autoLoadInitialMediaWall": "自动加载首屏媒体墙",
-      "autoLoadMoreMediaOnScroll": "当滚动到页面底部时，自动加载新的媒体墙",
       "filterLabel": "结果筛选",
       "forceImdbIdMatchFilter": "使用 IMDb 搜索时，在搜索结果中滤去站点返回的IMDb号不匹配的结果",
       "hiddenTagNames": "隐藏标签（每行一个）",
       "hiddenTagNamesMessage": "在搜索页面手动关闭的为临时关闭，需要在本页面保存后才为永久保存。",
       "imdbTip": "关闭后，你需要使用 `imdb|tt12345678` 的格式来进行 IMDb 搜索。",
       "maxTagCountBeforeGroup": "标签分组显示上限（0表示不限制）",
-      "mediaQueueConcurrency": "请求队列长度",
-      "mediaSearchLimit": "单次搜索结果数量",
-      "mediaSearchLimitMessage": "请不要一次性加载过多的搜索结果，未作 virtual‑scroll 优化，可能会导致浏览器卡死，同时也会影响媒体服务器的性能",
-      "mediaServerSearchConfig": "媒体服务器搜索配置",
       "movieSuggestionCount": "最多显示的影片候选数量",
       "movieSuggestionDescription": "恢复归档版 PTPP 的搜索前影片候选；候选资料与评分使用兼容的媒体信息缓存，外部服务失败时仍可按 Enter 直接搜索。",
       "movieSuggestionEnabled": "输入关键词时显示影片候选",
@@ -1058,14 +1002,6 @@
       "title": "设置下载器 [{0}] 的站点过滤（排除方式）"
     }
   },
-  "SetMediaServer": {
-    "Editor": {
-      "authInfo": "认证信息"
-    },
-    "add": {
-      "title": "添加媒体服务器"
-    }
-  },
   "SetNativeBridge": {
     "bridge": {
       "enabled": "启用原生通信桥",
@@ -1213,7 +1149,10 @@
       "flushFaviconFinish": "所选站点的图标已成功刷新！",
       "oneClickImport": "一键导入站点",
       "reBuildMap": "重建站点映射",
-      "settingNote": ["只有配置过的站点才会显示插件图标及相应的功能；", "已离线的站点不再参与搜索和信息获取；"],
+      "settingNote": [
+        "只有配置过的站点才会显示插件图标及相应的功能；",
+        "已离线的站点不再参与搜索和信息获取；"
+      ],
       "table": {
         "flushFavicon": "刷新站点图标",
         "searchEntries": "搜索入口"
@@ -1569,18 +1508,6 @@
     "backupRetryInterval": "备份失败重试间隔",
     "backupRetryMax": "备份失败最大重试次数",
     "unifiedImportNotice": "旧版 PT-Plugin-Plus 完整 ZIP 备份已经并入普通恢复入口，无需预先手动添加站点，也不再只导入用户历史。",
-    "RestorePtppUserDataDialog": {
-      "importCancelled": "导入操作已取消。",
-      "importFailure": "导入失败。",
-      "importSuccess": "导入成功，窗口将在 5s 后自动关闭，请刷新页面。",
-      "noSiteWarning": "你似乎还没有添加任何站点，这可能导致导入异常，是否继续？",
-      "notSupported": "该站点暂不支持",
-      "overwriteExisting": "是否覆盖已有数据",
-      "pendingImportData": "待导入数据",
-      "recordCount": "{0}条",
-      "selected": "已选择",
-      "title": "恢复 PT-Plugin-Plus 的用户历史数据信息"
-    },
     "basicConfig": "基本配置",
     "encryptionDisabledHint": "备份加密已关闭；已保存的密钥会保留在当前浏览器，但不会用于新备份。",
     "encryptionEnabledLabel": "启用备份加密（AES）",
@@ -1621,14 +1548,12 @@
       "default": "插件相关"
     },
     "Devtools": {
-      "Debugger": "调试信息",
       "SystemLog": "系统日志",
       "default": "开发工具"
     },
     "Overview": {
       "DownloadHistory": "下载历史",
       "KeepUploadTask": "辅种任务",
-      "MediaServerEntity": "媒体库",
       "MyClient": "我的下载器",
       "MyCollection": "收藏列表",
       "MyData": "我的数据",
@@ -1641,7 +1566,6 @@
       "SetBase": "常规设置",
       "SetDownloader": "下载服务器",
       "SetDownloadPaths": "下载目录设置",
-      "SetMediaServer": "媒体服务器设置",
       "SetSearchSolution": "搜索方案定义",
       "SetSite": "站点设置",
       "default": "参数设置"

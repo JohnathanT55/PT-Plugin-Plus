@@ -17,11 +17,9 @@ import {
   IDefaultDownloaderConfig,
   IBackupServerMetadata,
   IDownloaderMetadata,
-  IMediaServerMetadata,
   IMetadataPiniaStorageSchema,
   ISearchSolution,
   TDownloaderKey,
-  TMediaServerKey,
   TSearchSnapshotKey,
   TSolutionKey,
   ISearchSolutionMetadata,
@@ -41,7 +39,7 @@ import { normalizeSiteSignInRecord } from "@/shared/siteSignIn.ts";
 
 type TSimplePatchFieldKey = keyof Pick<
   IMetadataPiniaStorageSchema,
-  "sites" | "solutions" | "snapshots" | "downloaders" | "mediaServers" | "backupServers"
+  "sites" | "solutions" | "snapshots" | "downloaders" | "backupServers"
 >;
 
 export const useMetadataStore = defineStore("metadata", {
@@ -85,7 +83,6 @@ export const useMetadataStore = defineStore("metadata", {
     solutions: {},
     snapshots: {},
     downloaders: {},
-    mediaServers: {},
     backupServers: {},
 
     defaultSolutionId: "default",
@@ -382,18 +379,6 @@ export const useMetadataStore = defineStore("metadata", {
         state.siteDownloadProfiles[siteId] ?? { siteId, byDownloader: {} };
     },
 
-    getMediaServerIds(state) {
-      return Object.keys(state.mediaServers);
-    },
-
-    getMediaServers(state) {
-      return Object.values(state.mediaServers);
-    },
-
-    getEnabledMediaServers(state) {
-      return Object.values(state.mediaServers).filter((mediaServer) => mediaServer.enabled);
-    },
-
     getBackupServerIds(state) {
       return Object.keys(state.backupServers);
     },
@@ -631,16 +616,6 @@ export const useMetadataStore = defineStore("metadata", {
 
     async setLastDownloader(downloader: IMetadataPiniaStorageSchema["lastDownloader"]) {
       this.lastDownloader = downloader;
-      await this.$save();
-    },
-
-    async addMediaServer(mediaServerConfig: IMediaServerMetadata) {
-      this.mediaServers[mediaServerConfig.id] = mediaServerConfig;
-      await this.$save();
-    },
-
-    async removeMediaServer(mediaServerId: TMediaServerKey) {
-      delete this.mediaServers[mediaServerId];
       await this.$save();
     },
 

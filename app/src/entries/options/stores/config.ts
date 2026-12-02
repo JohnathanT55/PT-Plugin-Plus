@@ -537,13 +537,6 @@ export const useConfigStore = defineStore("config", {
       timeoutMs: 30_000,
     },
 
-    mediaServerEntity: {
-      queueConcurrency: 5,
-      searchLimit: 50,
-      autoSearchWhenMount: true,
-      autoSearchMoreWhenScroll: true,
-    },
-
     backup: {
       encryptionKey: "",
       encryptionEnabled: false,

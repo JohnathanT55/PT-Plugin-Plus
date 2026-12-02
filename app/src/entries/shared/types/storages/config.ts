@@ -277,18 +277,6 @@ export interface IConfigPiniaStorageSchema {
   // Legacy field retained only for reading old backups; it is removed during config migration.
   aiAssistant?: IAiAssistantConfig;
 
-  // 配置同样在 searchEntity 页面（偷懒下）
-  mediaServerEntity: {
-    // 搜索时的最大并发数
-    queueConcurrency: number;
-    // 单次搜索的最大数量
-    searchLimit: number;
-    // 是否在 onMount 时自动搜索
-    autoSearchWhenMount: boolean;
-    // 是否在搜索结果中自动加载更多
-    autoSearchMoreWhenScroll: boolean;
-  };
-
   backup: {
     // 用于备份文件加密、解密的密钥
     encryptionKey: string;

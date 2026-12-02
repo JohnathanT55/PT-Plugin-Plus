@@ -19,7 +19,6 @@ import type {
   IMovieEntityCacheStats,
   TSupportSocialSite$1,
 } from "@ptd/social";
-import type { IMediaServerId, IMediaServerSearchOptions, IMediaServerSearchResult } from "@ptd/mediaServer";
 import type { IBackupData } from "@ptd/backupServer";
 import type { CollectionGroupRecord, CollectionItemRecord, CollectionState } from "@foundation/model/schema";
 import type { IAiAssistRequest, IAiAssistResponse } from "@/shared/aiAssistant.ts";
@@ -149,11 +148,6 @@ interface ProtocolMap extends TMessageMap {
     keyword?: string;
     searchEntry?: IAdvancedSearchRequestConfig;
   }): ISearchResult;
-  getMediaServerSearchResult(data: {
-    mediaServerId: IMediaServerId;
-    keywords?: string;
-    options?: IMediaServerSearchOptions;
-  }): IMediaServerSearchResult;
   getSearchResultSnapshotData(snapshotId: TSearchSnapshotKey): ISearchData;
   saveSearchResultSnapshotData(data: { snapshotId: TSearchSnapshotKey; data: ISearchData }): void;
   removeSearchResultSnapshotData(snapshotId: TSearchSnapshotKey): void;

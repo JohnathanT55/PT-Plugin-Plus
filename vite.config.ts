@@ -183,7 +183,7 @@ export default defineConfig({
 
                   // 我们自己的 @pkg 下分包，使用 vendor/packages 前缀
                   if (
-                    /[\\/]src[\\/]packages[\\/](downloader|backupServer|site|social|mediaServer).+\.ts/.test(chunkName)
+                    /[\\/]src[\\/]packages[\\/](downloader|backupServer|site|social).+\.ts/.test(chunkName)
                   ) {
                     const name = chunkName.replace(/^.+?[\\/]src[\\/]/, "").replace(/\..+?$/, "");
                     return `vendor/${name}-[hash].js`;

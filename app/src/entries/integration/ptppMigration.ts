@@ -131,7 +131,6 @@ function createEmptyMetadata(): IMetadataPiniaStorageSchema {
     solutions: {},
     snapshots: {},
     downloaders: {},
-    mediaServers: {},
     backupServers: {},
     defaultSolutionId: "default",
     defaultDownloader: {},
