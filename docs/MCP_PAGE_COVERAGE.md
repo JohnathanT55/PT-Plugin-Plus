@@ -58,11 +58,11 @@
 
 | 稳定 ID / 操作族 | 按钮与字段 | 源文件 / 共用入口 | 基线状态 / 缺口 | 验收重点 |
 | --- | --- | --- | --- | --- |
-| `search.start` / `search.plans` | 关键词、默认/全站/单站/自定义方案、确认搜索 | `Layout/Topbar.vue`、`SearchEntity/utils/search.ts` | 已注册 | 不自动带入旧条件；同一请求的词与方案固定；显式搜索意图 |
-| `search.status` / `search.results` / `search.present` | 搜索状态、站点错误、筛选结果、在页面展示 | `SearchEntity/Index.vue`、`SearchStatusDialog.vue` | 已注册；`search.present` 默认最多向页面交接 500 条，返回总数与截断标记；新搜索会恢复跨页面遗留的暂停队列 | 页面对接准确；当前实现完成后载入，不把 pending 描述为增量呈现；大结果集不阻塞主视图 |
+| `search.start` / `search.plans` | 关键词、默认/全站/单站/自定义方案、确认搜索 | `Layout/Topbar.vue`、`SearchEntity/utils/search.ts` | 可按关键词或明确选择的影片候选启动，候选的影片身份随结果展示和重试保留 | 不自动带入旧条件；同一请求的词与方案固定；显式搜索意图 |
+| `search.status` / `search.results` / `search.present` | 搜索状态、站点错误、筛选结果、在页面展示 | `SearchEntity/Index.vue`、`SearchStatusDialog.vue` | AI 搜索由桥接接续进度、结果和页面展示；`search.present` 默认最多向页面交接 500 条，返回总数与截断标记；新搜索会恢复跨页面遗留的暂停队列 | 等待期间明确提示下方可能是上一轮结果，完成后载入；大结果集不阻塞主视图 |
 | `search.pause` / `search.resume` / `search.cancel` / `search.retry` | 暂停、继续、取消、重新搜索、失败站点重试 | `Index.vue` 的队列控制、`retrySearch` | pause/resume/cancel/retry 已注册；前台按钮和失败站点精细重试仍待统一 | 区分暂停队列与取消；已经发出的请求不伪装为可撤回；不混入旧任务结果 |
-| `search.filter` | 普通过滤、包含/排除文字、站点、标签、状态、时间/大小/做种/下载/完成数范围；重置/应用 | `AdvanceFilterGenerateDialog.vue`、`utils/filter.ts` | 结果接口有部分筛选；完整 UI 条件与状态待统一 | MCP 与 UI 结果一致；切换页面保持约定；不能只改屏幕不改结果引用 |
-| `search.display` | 列选择、多排序、标签隐藏/分组、显示选项、选中条目 | `Index.vue`、`searchEntifyControl`、tableBehavior | 待接入 | 固定操作列与分页规则不变；按 ID 选择而非显示序号 |
+| `search.filter` | 文字、站点、标签、状态、发布时间、大小与做种/下载/完成数；清除条件 | `SearchEntity/Index.vue`、`searchView.ts`、`mcpSearchCapabilities.ts` | **已接入**：结构化条件可应用到已打开页面，或仅更新未展示的搜索任务；`filters: {}` 清空 MCP 条件；页面原有高级查询可叠加 | 过滤现有结果，不重新请求站点；时间为毫秒时间戳，数值和时间区间包含边界；结果引用不变 |
+| `search.display` | 当前实例的列显示、排序、分页、截断状态 | `SearchEntity/Index.vue`、`mcpSearchViewRegistry.ts` | **已接入**：支持指定 `instanceId` 或唯一匹配的打开页面；操作后回传实际页面状态，列、页码和排序只影响该页 | 保留站点、标题、操作列；每页 10/25/50 条；并列实例不猜目标；不写全局偏好 |
 | `movies.search` / `movies.get` | 候选影片、选择候选后搜索、影片详情、provider 重试、折叠 | `Topbar.vue`、`MovieInfoCard.vue` | search/get 已注册；重试/显示状态待接入 | 切换影片不串旧响应；provider 失败不阻断种子搜索 |
 | `movies.recommendations` | 热门推荐、刷新推荐、选择推荐搜索 | `Layout/RecommendationMenu.vue`、`getSocialRecommendations` / `getSocialRecommendationItem` | 待接入 | 刷新与缓存语义一致；结果可关联稳定影片 ID |
 | `downloads.status` | 查看批量下载队列进度、成功/失败数量和逐项状态 | `background/utils/alarms.ts`、`downloadBatchResults`、`mcpReadCapabilities.ts` | 已接入安全状态投影；不返回种子选项、链接、请求头或保存路径；真实后台重启/失败回归待补 | 排队接受与最终完成分开；失败详情脱敏；过期批次返回明确 `not_found` |

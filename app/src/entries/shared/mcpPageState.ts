@@ -10,6 +10,10 @@ export interface IMcpPageState {
   page?: number;
   itemsPerPage?: number;
   columns?: string[];
+  resultCount?: number;
+  totalResults?: number;
+  presentationTruncated?: boolean;
+  jobTruncated?: boolean;
   formId?: string;
   draftRevision?: string;
 }
@@ -82,6 +86,15 @@ export function sanitizeMcpPageState(value: unknown): IMcpPageState | undefined 
     const numeric = input[key];
     if (typeof numeric === "number" && Number.isInteger(numeric)
       && ((key === "itemsPerPage" && numeric === -1) || (numeric >= 1 && numeric <= 10_000))) output[key] = numeric;
+  }
+  if (route === "SearchEntity") {
+    for (const key of ["resultCount", "totalResults"] as const) {
+      const numeric = input[key];
+      if (typeof numeric === "number" && Number.isSafeInteger(numeric) && numeric >= 0) output[key] = numeric;
+    }
+    for (const key of ["presentationTruncated", "jobTruncated"] as const) {
+      if (typeof input[key] === "boolean") output[key] = input[key];
+    }
   }
   const formId = safeId(input.formId, 160);
   if (formId) output.formId = formId;

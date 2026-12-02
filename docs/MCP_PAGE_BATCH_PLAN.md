@@ -51,6 +51,10 @@
 
 验收重点：搜索任务使用稳定 job ID；AI 指定条件在扩展内部应用；搜索结果表格的选择/筛选/排序/分页与 AI 上下文挂在同一页面实例；站点绑定下载目标高于默认下载器；批量下载先预检再一次确认，并可读取最终逐项状态；详情链接、磁链和凭据只在扩展内部消费。自动回归与真实隔离 Chrome/MCP 均已覆盖搜索、影片、下载终态、批次逐项脱敏和快照页面同步。
 
+S3 已完成搜索高级筛选和显示：`search.filter` 支持状态、标签、毫秒时间范围和做种/下载/完成数上下限；`search.display` 支持指定搜索页实例的列、排序和 10/25/50 分页。隔离 Chrome + 本地合成站点已验证清除条件、页面状态回读、过期实例拒绝及全局偏好保持不变；操作复用已加载结果，不重新请求站点。
+
+S4 AI 搜索验收（已完成）：明确选择的影片候选以 `candidateRef` 绑定至搜索，保留影片身份并避免同名误选。桥接在搜索启动后接续进度、结果和页面展示；运行中不当作空结果，空结果/失败不自动打开空页面，搜索引用不跨对话复用。按当前对话的明确指令控制搜索任务，下载预检只读取结果和下载目标，不提交下载。自动测试与隔离 Chrome + 本地合成站点端到端测试均已通过。
+
 ### B3：快照、历史、收藏、辅种和下载器
 
 `snapshots.list/get/open`、`snapshots.rename/delete/clear`、`download_history.list/get`、`download_history.retry`、`download_history.delete/clear`、`collections.list/get/search`、`collections.update`、`collections.delete/clear`、`collection_groups.save/delete/default/assign`、`reseed.list/get`、`reseed.update/set_base`、`reseed.send/copy_links`、`reseed.delete/clear`、`downloaders.list/status/torrents`、`downloaders.pause/resume/delete`、`downloads.import`、`downloaders.display`。

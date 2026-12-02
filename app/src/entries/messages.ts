@@ -247,6 +247,7 @@ interface ProtocolMap extends TMessageMap {
   setMcpPageContext(data: import("@/shared/mcpBridge.ts").IMcpPageContextRegistration): void;
   setMcpUserDataRefreshProgress(data: IMcpUserDataRefreshProgress | null): void;
   consumeMcpSearchPresentation(token: string): IMcpSearchPresentationPayload | { status: "pending" | "expired" } | undefined;
+  clearMcpSearchViewFilter(data: { instanceId: string }): boolean;
   /** Execute a stable business command shared by UI and MCP. */
   executePtpCommand(data: IMcpCommandRequest): unknown;
 

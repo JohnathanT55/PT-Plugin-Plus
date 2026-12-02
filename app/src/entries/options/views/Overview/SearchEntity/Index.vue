@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, markRaw, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useDisplay, type DataTableHeader } from "vuetify";
@@ -12,6 +12,7 @@ import { sendMessage } from "@/messages.ts";
 import { formatDate, formatSize, formatTimeAgo } from "@/options/utils.ts";
 import type { ISearchResultTorrent } from "@/shared/types.ts";
 import type { IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
+import { compareSearchValues, matchesSearchFilters, type SearchFilters, type SearchPageSize, type SearchSort } from "@/shared/searchView.ts";
 
 import SiteName from "@/options/components/SiteName.vue";
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
@@ -27,6 +28,7 @@ import AdvanceFilterGenerateDialog from "./AdvanceFilterGenerateDialog.vue";
 import MovieInfoCard from "./MovieInfoCard.vue";
 import { createAiPageContextSession } from "@/options/utils/aiContext.ts";
 import { persistCurrentTabSearchRuntimeSession } from "@/shared/searchRuntimeSession.ts";
+import { createMcpSearchViewClient } from "@/options/utils/mcpSearchViewClient.ts";
 
 // 主要助手方法
 import { tableCustomFilter } from "./utils/filter";
@@ -51,9 +53,18 @@ const showAdvanceFilterGenerateDialog = ref<boolean>(false);
 const showSearchStatusDialog = ref<boolean>(false);
 const showSaveSnapshotDialog = ref<boolean>(false);
 const presentationSort = ref<Array<{ key: string; order: "asc" | "desc" }> | undefined>();
+const mcpViewColumns = ref<string[] | undefined>();
+const mcpViewItemsPerPage = ref<SearchPageSize | undefined>();
+const mcpViewFilters = ref<SearchFilters>({});
+const ordinaryViewActive = ref(false);
+const searchItemsPerPage = computed<SearchPageSize>(() => {
+  const value = mcpViewItemsPerPage.value ?? configStore.tableBehavior.SearchEntity.itemsPerPage ?? 10;
+  return value >= 50 ? 50 : value >= 25 ? 25 : 10;
+});
 const tablePage = ref(1);
 let presentationTimer: ReturnType<typeof setTimeout> | undefined;
 let presentationGeneration = 0;
+const waitingForMcpPresentation = ref(false);
 
 const fullTableHeader = computed(
   () =>
@@ -92,8 +103,9 @@ const fullTableHeader = computed(
 );
 
 const tableHeader = computed(() => {
+  const selectedColumns = mcpViewColumns.value;
   return fullTableHeader.value.filter(
-    (item) => item?.props?.disabled || configStore.tableBehavior.SearchEntity.columns!.includes(item.key!),
+    (item) => item?.props?.disabled || (selectedColumns ?? configStore.tableBehavior.SearchEntity.columns!).includes(item.key!),
   ) as DataTableHeader[];
 });
 
@@ -115,13 +127,32 @@ const selectedTorrentTitles = computed(() =>
     .filter((title): title is string => Boolean(title))
     .slice(0, 20),
 );
+const effectiveSearchResults = computed(() => {
+  const results = runtimeStore.search.searchResult;
+  if (runtimeStore.search.mcpSource || !ordinaryViewActive.value) return results;
+  const structured = results.filter((item) => matchesSearchFilters(item, mcpViewFilters.value));
+  return structured;
+});
+const visibleMcpResults = computed(() => {
+  const results = effectiveSearchResults.value;
+  if (!tableFilterRef.value) return results;
+  return results.filter((item) => {
+    try {
+      return tableFilterFn(undefined, tableFilterRef.value ?? "", { raw: item });
+    } catch {
+      return false;
+    }
+  });
+});
 
 // Keep AI context deliberately narrower than the table rows: links, ids and
 // downloader metadata must never leave the extension.  When nothing is
 // selected, use only the first page-sized slice so a large result set stays
 // responsive and bounded.
 const aiTorrentResults = computed(() => {
-  const source = tableSelectedRaw.value.length > 0 ? tableSelectedRaw.value : runtimeStore.search.searchResult;
+  const source = tableSelectedRaw.value.length > 0
+    ? tableSelectedRaw.value
+    : runtimeStore.search.mcpSource || ordinaryViewActive.value ? visibleMcpResults.value : runtimeStore.search.searchResult;
   return source.slice(0, 30).map((item) => ({
     site: item.site,
     title: item.title,
@@ -138,8 +169,26 @@ const aiTorrentResults = computed(() => {
 
 const aiContextKey = "SearchEntity";
 const aiContextSession = createAiPageContextSession(aiContextKey);
+const mcpViewInstanceId = aiContextSession.instanceId;
+const mcpStructuredFilterKeys = [
+  "statuses", "minTime", "maxTime", "minCompleted", "maxCompleted",
+  "minSeeders", "maxSeeders", "minLeechers", "maxLeechers", "minSize", "maxSize",
+  "siteIds", "tags", "resolution", "source", "codec", "subtitle", "year", "season",
+  "text", "excludeText",
+] as const;
+function projectViewFilters(filters: SearchFilters) {
+  const projected: Record<string, string | number | boolean | null> = {};
+  for (const key of mcpStructuredFilterKeys) {
+    const value = filters[key];
+    if (value === undefined) continue;
+    projected[key] = Array.isArray(value) ? JSON.stringify(value) : value as string | number | boolean | null;
+  }
+  return projected;
+}
 const mcpTableState = computed(() => {
   const source = runtimeStore.search.mcpSource;
+  const filters = { ...projectViewFilters(source?.filters ?? mcpViewFilters.value) };
+  if (tableFilterRef.value) filters.query = tableFilterRef.value;
   return {
     route: "SearchEntity",
     visible: true,
@@ -149,12 +198,102 @@ const mcpTableState = computed(() => {
       const resultRef = source.refsByRow[uniqueId];
       return resultRef ? [resultRef] : [];
     }),
-    filters: tableFilterRef.value ? { query: tableFilterRef.value } : undefined,
-    sortBy: presentationSort.value ?? configStore.tableBehavior.SearchEntity.sortBy,
+    filters: Object.keys(filters).length ? filters : undefined,
+    sortBy: presentationSort.value ?? (source?.sort ? [{ key: source.sort.field, order: source.sort.direction }] : configStore.tableBehavior.SearchEntity.sortBy),
     page: tablePage.value,
-    itemsPerPage: configStore.tableBehavior.SearchEntity.itemsPerPage,
+    itemsPerPage: searchItemsPerPage.value,
     columns: tableHeader.value.flatMap(({ key }) => (typeof key === "string" ? [key] : [])),
+    resultCount: runtimeStore.search.mcpSource || ordinaryViewActive.value ? visibleMcpResults.value.length : runtimeStore.search.searchResult.length,
+    totalResults: source?.totalResults ?? runtimeStore.search.searchResult.length,
+    presentationTruncated: source?.presentationTruncated,
+    jobTruncated: source?.jobTruncated,
   };
+});
+
+function installMcpPresentation(payload: IMcpSearchPresentationPayload, preserveSelection = true) {
+  ordinaryViewActive.value = false;
+  const sameJob = runtimeStore.search.mcpSource?.jobId === payload.jobId;
+  const previouslySelected = preserveSelection ? new Set(tableSelectedRaw.value.map(({ uniqueId }) => uniqueId)) : new Set<string>();
+  const refsByRow: Record<string, string> = {};
+  const searchResult = payload.searchResult.map(({ resultRef, ...item }) => {
+    const site = typeof item.site === "string" ? item.site : "unknown";
+    const id = typeof item.id === "string" || typeof item.id === "number" ? item.id : resultRef;
+    const uniqueId = typeof item.uniqueId === "string" ? item.uniqueId : `${site}-${id}`;
+    const solutionId = typeof item.solutionId === "string" ? item.solutionId : payload.solutionId;
+    refsByRow[uniqueId] = resultRef;
+    return {
+      ...item,
+      site,
+      id,
+      uniqueId,
+      solutionId,
+      solutionKey: typeof item.solutionKey === "string" ? item.solutionKey : `${site}|$|${solutionId}`,
+      status: item.status ?? ETorrentStatus.unknown,
+    } as ISearchResultTorrent;
+  });
+  runtimeStore.search = {
+    ...(sameJob ? runtimeStore.search : {}),
+    isSearching: false,
+    startAt: sameJob ? runtimeStore.search.startAt : payload.createdAt,
+    endAt: sameJob ? runtimeStore.search.endAt : Date.now(),
+    searchKey: payload.keyword,
+    searchPlanKey: payload.solutionId,
+    movieIdentity: payload.movieIdentity ?? (sameJob ? runtimeStore.search.movieIdentity : undefined),
+    searchPlan: (payload.searchPlan ?? {}) as any,
+    searchResult: searchResult.map((item) => markRaw(item)),
+    mcpSource: {
+      jobId: payload.jobId,
+      refsByRow,
+      filters: payload.filters ?? {},
+      sort: payload.sort,
+      totalResults: payload.totalResults,
+      presentationTruncated: payload.presentationTruncated,
+      jobTruncated: payload.jobTruncated,
+    },
+  };
+  tableSelectedRaw.value = searchResult.filter(({ uniqueId }) => previouslySelected.has(uniqueId));
+  tablePage.value = Math.max(1, Math.min(tablePage.value, Math.ceil(searchResult.length / searchItemsPerPage.value) || 1));
+  mcpViewFilters.value = payload.filters ?? {};
+  presentationSort.value = payload.sort?.field
+    ? [{ key: payload.sort.field, order: payload.sort.direction ?? "desc" }]
+    : undefined;
+  buildAdvanceItemPropsFn();
+  void persistCurrentTabSearchRuntimeSession(runtimeStore);
+}
+
+const mcpSearchViewClient = createMcpSearchViewClient(mcpViewInstanceId, async (patch, expectedJobId) => {
+  const source = runtimeStore.search.mcpSource;
+  if (expectedJobId ? source?.jobId !== expectedJobId : Boolean(source)) return undefined;
+  if (source && patch.filters && !patch.presentation) return undefined;
+  if (patch.presentation) {
+    if (!source || patch.presentation.jobId !== source.jobId || patch.presentation.jobId !== expectedJobId) return undefined;
+    const previousSourceSort = source.sort;
+    const previousSortBy = presentationSort.value;
+    installMcpPresentation(patch.presentation);
+    if (!patch.sort) {
+      runtimeStore.search.mcpSource!.sort = previousSourceSort;
+      presentationSort.value = previousSortBy;
+    }
+  }
+  if (patch.filters) {
+    mcpViewFilters.value = patch.filters;
+    ordinaryViewActive.value = !source;
+    if (source) source.filters = patch.filters;
+    if (!source) tablePage.value = patch.page ?? 1;
+  }
+  if (patch.sort) {
+    if (source) source.sort = patch.sort;
+    presentationSort.value = [{ key: patch.sort.field, order: patch.sort.direction }];
+  }
+  if (patch.columns) mcpViewColumns.value = patch.columns;
+  if (patch.itemsPerPage) mcpViewItemsPerPage.value = patch.itemsPerPage;
+  if (patch.page) tablePage.value = Math.min(patch.page, Math.max(1, Math.ceil(effectiveSearchResults.value.length / searchItemsPerPage.value)));
+  if (patch.filters && !source) {
+    const visibleIds = new Set(effectiveSearchResults.value.map(({ uniqueId }) => uniqueId));
+    tableSelectedRaw.value = tableSelectedRaw.value.filter(({ uniqueId }) => visibleIds.has(uniqueId));
+  }
+  await nextTick();
+  return mcpTableState.value;
 });
 
 // These projections replace the whole registration. Publish them together
@@ -178,8 +317,13 @@ watch(
   },
   { deep: true, immediate: true },
 );
+watch(mcpTableState, (state) => {
+  const privateFilters = runtimeStore.search.mcpSource?.filters ?? mcpViewFilters.value;
+  mcpSearchViewClient.publishState(state, privateFilters);
+}, { deep: true, immediate: true });
 onBeforeUnmount(() => {
   aiContextSession.clear();
+  mcpSearchViewClient.dispose();
   presentationGeneration++;
   if (presentationTimer) clearTimeout(presentationTimer);
 });
@@ -187,6 +331,7 @@ onBeforeUnmount(() => {
 async function consumeMcpPresentation(token: string, attempt = 0) {
   const generation = attempt === 0 ? ++presentationGeneration : presentationGeneration;
   if (attempt === 0) {
+    waitingForMcpPresentation.value = true;
     if (presentationTimer) clearTimeout(presentationTimer);
   }
   let result;
@@ -194,6 +339,7 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
     result = await sendMessage("consumeMcpSearchPresentation", token);
   } catch {
     if (generation !== presentationGeneration) return;
+    waitingForMcpPresentation.value = false;
     runtimeStore.showSnakebar("无法读取 AI 搜索结果，请重试", { color: "warning" });
     await router.replace({ name: "SearchEntity" });
     return;
@@ -202,11 +348,13 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
   if (result && typeof result === "object" && "status" in result && result.status === "pending") {
     if (attempt < 580) presentationTimer = setTimeout(() => void consumeMcpPresentation(token, attempt + 1), 500);
     else {
+      waitingForMcpPresentation.value = false;
       runtimeStore.showSnakebar("AI 搜索尚未完成，请稍后重新展示结果", { color: "warning" });
       await router.replace({ name: "SearchEntity" });
     }
     return;
   }
+  waitingForMcpPresentation.value = false;
   if (!result || typeof result !== "object" || !Array.isArray((result as IMcpSearchPresentationPayload).searchResult)) {
     runtimeStore.showSnakebar("AI 搜索结果已过期或已展示，请重新搜索", { color: "warning" });
     await router.replace({ name: "SearchEntity" });
@@ -215,43 +363,14 @@ async function consumeMcpPresentation(token: string, attempt = 0) {
   const payload = result as IMcpSearchPresentationPayload;
   beginSearchRun();
   clearTableFilterFn();
-  const refsByRow: Record<string, string> = {};
-  const searchResult = payload.searchResult.map(({ resultRef, ...item }, index) => {
-    const site = typeof item.site === "string" ? item.site : "unknown";
-    const id = typeof item.id === "string" || typeof item.id === "number" ? item.id : `${index}`;
-    const uniqueId = `${site}-${id}`;
-    const solutionId = typeof item.solutionId === "string" ? item.solutionId : payload.solutionId;
-    refsByRow[uniqueId] = resultRef;
-    return {
-      ...item,
-      site,
-      id,
-      uniqueId,
-      solutionId,
-      solutionKey: typeof item.solutionKey === "string" ? item.solutionKey : `${site}|$|${solutionId}`,
-      status: item.status ?? ETorrentStatus.unknown,
-    } as ISearchResultTorrent;
-  });
-  runtimeStore.search = {
-    isSearching: false,
-    startAt: payload.createdAt,
-    endAt: Date.now(),
-    searchKey: payload.keyword,
-    searchPlanKey: payload.solutionId,
-    searchPlan: (payload.searchPlan ?? {}) as any,
-    searchResult: searchResult.map((item) => markRaw(item)),
-    mcpSource: { jobId: payload.jobId, refsByRow },
-  };
-  if (payload.presentationTruncated) {
-    runtimeStore.showSnakebar(`结果较多，当前页面展示前 ${searchResult.length} 条（共 ${payload.totalResults ?? searchResult.length} 条）`, { color: "info" });
-  }
-  void persistCurrentTabSearchRuntimeSession(runtimeStore);
+  mcpViewColumns.value = undefined;
+  mcpViewItemsPerPage.value = undefined;
   tableSelectedRaw.value = [];
   tablePage.value = 1;
-  presentationSort.value = payload.sort?.field
-    ? [{ key: payload.sort.field, order: payload.sort.direction ?? "desc" }]
-    : undefined;
-  buildAdvanceItemPropsFn();
+  installMcpPresentation(payload, false);
+  if (payload.presentationTruncated || payload.jobTruncated) {
+    runtimeStore.showSnakebar(`结果较多，当前页面展示 ${runtimeStore.search.searchResult.length} 条（匹配 ${payload.totalResults ?? runtimeStore.search.searchResult.length} 条${payload.jobTruncated ? "，搜索任务自身也已截断" : ""}）`, { color: "info" });
+  }
   // Clear the one-time token only after the in-memory result is installed.
   // The route watcher may invalidate the presentation generation while the
   // URL changes, but it must not race the state assignment above.
@@ -271,6 +390,11 @@ watch(
     if (newParams.mcpPresentation) {
       void consumeMcpPresentation(String(newParams.mcpPresentation));
     } else if (newParams.snapshot) {
+      waitingForMcpPresentation.value = false;
+      ordinaryViewActive.value = false;
+      mcpViewColumns.value = undefined;
+      mcpViewItemsPerPage.value = undefined;
+      mcpViewFilters.value = {};
       presentationSort.value = undefined;
       presentationGeneration++;
       if (presentationTimer) clearTimeout(presentationTimer);
@@ -286,6 +410,7 @@ watch(
         }
       });
     } else {
+      waitingForMcpPresentation.value = false;
       presentationGeneration++;
       if (presentationTimer) clearTimeout(presentationTimer);
       if (
@@ -294,6 +419,10 @@ watch(
         (newParams.plan && newParams.plan != oldParams?.plan)
       ) {
         const searchKey = (newParams.search as string) ?? "";
+        ordinaryViewActive.value = false;
+        mcpViewColumns.value = undefined;
+        mcpViewItemsPerPage.value = undefined;
+        mcpViewFilters.value = {};
         presentationSort.value = undefined;
         const searchPlanKey = (newParams.plan as string) ?? "default";
         // 清理已选择项 （ #622 ）
@@ -338,6 +467,19 @@ function cancelSearchQueue() {
   runtimeStore.search.isSearching = false;
 }
 
+function resetSearchViewOverrides() {
+  mcpViewColumns.value = undefined;
+  mcpViewItemsPerPage.value = undefined;
+  mcpViewFilters.value = {};
+  ordinaryViewActive.value = false;
+  presentationSort.value = undefined;
+}
+
+function retryCurrentSearch() {
+  resetSearchViewOverrides();
+  void doSearch(null as unknown as string, null as unknown as string, true);
+}
+
 const tableNonBooleanControlKey = ["maxTagCountBeforeGroup", "hiddenTagNames"];
 
 // 过滤出表格控制中非布尔类型的键
@@ -348,8 +490,44 @@ const filteredTableBooleanControlKeys = computed(() => {
 });
 
 function updateSearchSort(value: any[]) {
+  if (runtimeStore.search.mcpSource || ordinaryViewActive.value) {
+    const first = value.find((item) => item.order !== false);
+    if (first && ["title", "site", "category", "size", "seeders", "leechers", "completed", "comments", "time"].includes(first.key)) {
+      presentationSort.value = [{ key: first.key, order: first.order === "asc" ? "asc" : "desc" }];
+      if (runtimeStore.search.mcpSource) runtimeStore.search.mcpSource.sort = { field: first.key, direction: first.order === "asc" ? "asc" : "desc" } as SearchSort;
+    }
+    return;
+  }
   presentationSort.value = undefined;
   configStore.updateTableBehavior("SearchEntity", "sortBy", value);
+}
+
+async function clearMcpFilters() {
+  const instanceId = mcpViewInstanceId;
+  if (!instanceId) return;
+  try {
+    const cleared = await sendMessage("clearMcpSearchViewFilter", { instanceId });
+    if (!cleared) runtimeStore.showSnakebar(t("SearchEntity.index.mcpView.clearFailed"), { color: "warning" });
+  } catch {
+    runtimeStore.showSnakebar(t("SearchEntity.index.mcpView.clearFailed"), { color: "warning" });
+  }
+}
+
+function onItemsPerPageUpdate(value: number) {
+  if (runtimeStore.search.mcpSource || ordinaryViewActive.value) {
+    mcpViewItemsPerPage.value = value <= 10 ? 10 : value <= 25 ? 25 : 50;
+    tablePage.value = 1;
+    return;
+  }
+  configStore.updateTableBehavior("SearchEntity", "itemsPerPage", value);
+}
+
+function onColumnsUpdate(value: string[]) {
+  if (runtimeStore.search.mcpSource || ordinaryViewActive.value) {
+    mcpViewColumns.value = value;
+    return;
+  }
+  configStore.updateTableBehavior("SearchEntity", "columns", value);
 }
 
 const hiddenTagNamesText = computed({
@@ -361,6 +539,42 @@ const hiddenTagNamesText = computed({
       .filter(Boolean);
   },
 });
+
+const activeMcpFilterSummary = computed(() => {
+  const filters = runtimeStore.search.mcpSource?.filters ?? (ordinaryViewActive.value ? mcpViewFilters.value : undefined);
+  if (!filters) return [];
+  const entries: string[] = [];
+  const range = (label: string, min?: number, max?: number, format: (value: number) => string = String) => {
+    if (min === undefined && max === undefined) return;
+    entries.push(`${label}: ${min === undefined ? t("SearchEntity.index.mcpView.unbounded") : format(min)} – ${max === undefined ? t("SearchEntity.index.mcpView.unbounded") : format(max)}`);
+  };
+  const keyLabel = (key: string) => t(`SearchEntity.index.mcpView.${key}`);
+  for (const key of ["text", "excludeText", "resolution", "source", "codec", "subtitle", "year", "season"] as const) {
+    if (filters[key]) entries.push(`${keyLabel(key === "text" ? "includeText" : key)}: ${filters[key]}`);
+  }
+  for (const key of ["siteIds", "statuses", "tags"] as const) {
+    const values = filters[key];
+    if (values?.length) entries.push(`${keyLabel(key === "statuses" ? "status" : key)}: ${values.join("、")}`);
+  }
+  range(keyLabel("time"), filters.minTime, filters.maxTime, (value) => formatDate(value));
+  range(keyLabel("size"), filters.minSize, filters.maxSize, (value) => String(formatSize(value)));
+  range(keyLabel("completed"), filters.minCompleted, filters.maxCompleted);
+  range(keyLabel("seeders"), filters.minSeeders, filters.maxSeeders);
+  range(keyLabel("leechers"), filters.minLeechers, filters.maxLeechers);
+  return entries;
+});
+
+const mcpCustomKeySort = computed(() => {
+  const order = runtimeStore.search.mcpSource?.sort ?? (ordinaryViewActive.value && presentationSort.value?.[0]
+    ? { field: presentationSort.value[0].key as SearchSort["field"], direction: presentationSort.value[0].order }
+    : undefined);
+  if (!order) return {};
+  return {
+    [order.field]: (left: unknown, right: unknown) => order.direction === "desc"
+      ? compareSearchValues(right, left, "desc")
+      : compareSearchValues(left, right, "asc"),
+  };
+});
 </script>
 <template>
   <MovieInfoCard
@@ -371,7 +585,10 @@ const hiddenTagNamesText = computed({
   <v-alert class="ptpp-search-status" type="info">
     <div class="ptpp-search-status-content">
       <div class="ptpp-search-status-text">
-        <template v-if="runtimeStore.search.startAt === 0">
+        <template v-if="waitingForMcpPresentation">
+          {{ t("SearchEntity.index.alert.waitingForMcpPresentation") }}
+        </template>
+        <template v-else-if="runtimeStore.search.startAt === 0">
           {{ t("SearchEntity.index.alert.enterKeyword") }}
         </template>
         <template v-else-if="runtimeStore.search.isSearching">
@@ -405,7 +622,7 @@ const hiddenTagNamesText = computed({
         </template>
       </div>
 
-      <div v-if="runtimeStore.search.startAt !== 0" class="ptpp-search-status-actions">
+      <div v-if="!waitingForMcpPresentation && runtimeStore.search.startAt !== 0" class="ptpp-search-status-actions">
         <v-btn
           v-if="runtimeStore.search.isSearching && isSearchingParsed"
           :title="t('SearchEntity.index.action.start')"
@@ -437,7 +654,7 @@ const hiddenTagNamesText = computed({
           icon="mdi-cached"
           size="small"
           variant="text"
-          @click="doSearch(null as unknown as string, null as unknown as string, true)"
+          @click="retryCurrentSearch"
         />
         <v-btn
           v-if="searchPlanStatus.error > 0"
@@ -445,7 +662,7 @@ const hiddenTagNamesText = computed({
           icon="mdi-sync-alert"
           size="small"
           variant="text"
-          @click="retrySearch"
+          @click="() => { resetSearchViewOverrides(); retrySearch(); }"
         />
         <v-btn
           :title="t('SearchEntity.index.alert.searchStatus')"
@@ -555,7 +772,7 @@ const hiddenTagNamesText = computed({
 
             <v-list-item>
               <v-combobox
-                v-model="configStore.tableBehavior.SearchEntity.columns"
+                :model-value="mcpViewColumns ?? configStore.tableBehavior.SearchEntity.columns"
                 :items="fullTableHeader"
                 :label="t('MyData.index.selectColumns')"
                 :return-object="false"
@@ -565,13 +782,40 @@ const hiddenTagNamesText = computed({
                 item-value="key"
                 multiple
                 prepend-inner-icon="mdi-filter-cog"
-                @update:model-value="(value) => configStore.updateTableBehavior('SearchEntity', 'columns', value)"
+                @update:model-value="onColumnsUpdate"
               />
             </v-list-item>
           </v-list>
         </v-card>
       </v-menu>
     </div>
+
+    <v-alert
+      v-if="(runtimeStore.search.mcpSource || ordinaryViewActive) && (activeMcpFilterSummary.length || runtimeStore.search.mcpSource?.presentationTruncated || runtimeStore.search.mcpSource?.jobTruncated)"
+      class="ptpp-mcp-search-summary"
+      density="compact"
+      type="info"
+      variant="tonal"
+    >
+      <div class="ptpp-mcp-search-summary-content">
+        <div class="ptpp-mcp-search-summary-text">
+          <span v-if="activeMcpFilterSummary.length">{{ t("SearchEntity.index.mcpView.filteredCount", { visible: visibleMcpResults.length, total: runtimeStore.search.searchResult.length }) }}；</span>
+          <span v-if="activeMcpFilterSummary.length">{{ t("SearchEntity.index.mcpView.filterSummary", { summary: activeMcpFilterSummary.join("；") }) }}</span>
+          <span v-if="runtimeStore.search.mcpSource?.presentationTruncated || runtimeStore.search.mcpSource?.jobTruncated">
+            {{ runtimeStore.search.mcpSource?.presentationTruncated ? t("SearchEntity.index.mcpView.truncated", { visible: runtimeStore.search.searchResult.length, total: runtimeStore.search.mcpSource?.totalResults ?? runtimeStore.search.searchResult.length }) : "" }}
+            {{ runtimeStore.search.mcpSource?.jobTruncated ? t("SearchEntity.index.mcpView.jobTruncated") : "" }}
+          </span>
+        </div>
+        <v-btn
+          v-if="activeMcpFilterSummary.length"
+          color="primary"
+          density="compact"
+          size="small"
+          variant="text"
+          @click="clearMcpFilters"
+        >{{ t("SearchEntity.index.mcpView.clearFilters") }}</v-btn>
+      </div>
+    </v-alert>
 
     <ResponsiveDataTable
       action-key="action"
@@ -583,12 +827,13 @@ const hiddenTagNamesText = computed({
       density="compact"
       :filter-keys="['uniqueId']"
       :headers="tableHeader"
-      :items="runtimeStore.search.searchResult"
-      :items-per-page="configStore.tableBehavior.SearchEntity.itemsPerPage"
+      :items="effectiveSearchResults"
+      :items-per-page="searchItemsPerPage"
       :items-per-page-options="[10, 25, 50]"
-      :multi-sort="configStore.enableTableMultiSort"
+      :multi-sort="runtimeStore.search.mcpSource ? false : configStore.enableTableMultiSort"
       :search="tableFilterRef"
-      :sort-by="presentationSort ?? configStore.tableBehavior.SearchEntity.sortBy"
+      :custom-key-sort="mcpCustomKeySort"
+      :sort-by="presentationSort ?? (runtimeStore.search.mcpSource?.sort ? [{ key: runtimeStore.search.mcpSource.sort.field, order: runtimeStore.search.mcpSource.sort.direction }] : configStore.tableBehavior.SearchEntity.sortBy)"
       class="ptpp-search-entity-table table-header-no-wrap"
       hover
       item-value="uniqueId"
@@ -596,7 +841,7 @@ const hiddenTagNamesText = computed({
       :row-props="searchResultRowProps"
       show-select
       :top-scrollbar-label="t('SearchEntity.index.horizontalScroll')"
-      @update:itemsPerPage="(value: number) => configStore.updateTableBehavior('SearchEntity', 'itemsPerPage', value)"
+      @update:itemsPerPage="onItemsPerPageUpdate"
       @update:sortBy="updateSearchSort"
     >
       <template #item.site="{ item }">
@@ -696,6 +941,21 @@ const hiddenTagNamesText = computed({
 
 .ptpp-search-card {
   overflow: visible;
+}
+
+.ptpp-mcp-search-summary {
+  margin: 8px 8px 0;
+}
+
+.ptpp-mcp-search-summary-content {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.ptpp-mcp-search-summary-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .ptpp-search-header {

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { opaquePageItemId, pageContextKey, projectMcpTableSort, sanitizeMcpPageState } from "../../app/src/entries/shared/mcpPageState.ts";
+import { createMcpSearchViewRegistry } from "../../app/src/entries/offscreen/utils/mcpSearchViewRegistry.ts";
+import type { IMcpSearchViewApplyMessage, McpSearchViewUpdate } from "../../app/src/entries/shared/mcpSearchView.ts";
 
 const state = sanitizeMcpPageState({
   route: "SearchEntity",
@@ -34,6 +36,61 @@ assert.equal(sanitizeMcpPageState({ filters: { password: "x" } }), undefined);
 assert.deepEqual(sanitizeMcpPageState({ page: 1, itemsPerPage: -1 }), { page: 1, itemsPerPage: -1 });
 assert.equal(sanitizeMcpPageState({ page: null, itemsPerPage: true }), undefined);
 assert.deepEqual(projectMcpTableSort([{ key: "disabled", order: false }, { key: "ascending", order: true }, { key: "descending", order: "desc" }]), [{ key: "ascending", order: "asc" }, { key: "descending", order: "desc" }]);
+
+{
+  const registry = createMcpSearchViewRegistry(30);
+  function makeView(instanceId: string, jobId?: string) {
+    const outbound: IMcpSearchViewApplyMessage[] = [];
+    let receive!: (message: McpSearchViewUpdate) => void;
+    let disconnect!: () => void;
+    registry.attach({
+      onMessage: { addListener: (handler: typeof receive) => { receive = handler; } },
+      onDisconnect: { addListener: (handler: typeof disconnect) => { disconnect = handler; } },
+      postMessage: (message: IMcpSearchViewApplyMessage) => { outbound.push(message); },
+    } as unknown as Parameters<typeof registry.attach>[0]);
+    const pageState = (jobId: string | undefined) => ({ route: "SearchEntity", visible: true, jobId, page: 1 });
+    const publish = (jobId?: string) => receive({ kind: "state", instanceId, state: pageState(jobId) });
+    publish(jobId);
+    return { outbound, publish, reply: (id: number, state?: unknown) => receive({ kind: "applied", requestId: id, state: state as any }), close: () => disconnect() };
+  }
+  const primary = makeView("primary", "job-1");
+  const sibling = makeView("sibling", "job-1");
+  const ordinary = makeView("non-mcp");
+  assert.deepEqual(registry.resolve({ jobId: "job-1" }), { status: "ambiguous" });
+  assert.deepEqual(registry.resolve({ instanceId: "primary", jobId: "job-2" }), { status: "conflict" });
+  assert.deepEqual(registry.resolve({ jobId: "absent" }), { status: "not_open" });
+  const resolution = registry.resolve({ instanceId: "primary", jobId: "job-1" });
+  assert.equal(resolution.status, "found");
+  if (resolution.status !== "found") throw new Error("Expected exact target");
+  const pending = registry.apply(resolution.target, { itemsPerPage: 25, page: 2 });
+  assert.equal(sibling.outbound.length, 0);
+  assert.equal(ordinary.outbound.length, 0);
+  assert.equal(primary.outbound[0].jobId, "job-1");
+  assert.deepEqual(primary.outbound[0].patch, { itemsPerPage: 25, page: 2 });
+  sibling.reply(primary.outbound[0].requestId, { route: "SearchEntity", visible: true, jobId: "job-1" });
+  primary.reply(primary.outbound[0].requestId, {
+    route: "SearchEntity", visible: true, jobId: "job-1", page: 2, itemsPerPage: 25,
+    resultCount: 49, totalResults: 700, presentationTruncated: true, jobTruncated: false,
+    filters: { password: "private" },
+  });
+  assert.deepEqual(await pending, {
+    status: "applied", instanceId: "primary", state: {
+      route: "SearchEntity", visible: true, jobId: "job-1", page: 2, itemsPerPage: 25,
+      resultCount: 49, totalResults: 700, presentationTruncated: true, jobTruncated: false,
+    },
+  });
+  const stale = registry.apply(resolution.target, { page: 1 });
+  primary.publish("job-2");
+  primary.reply(primary.outbound[1].requestId, { route: "SearchEntity", visible: true, jobId: "job-1" });
+  assert.equal((await stale).status, "conflict", "a late reply for a replaced search cannot acknowledge a write");
+  assert.equal((await registry.apply(resolution.target, { page: 1 })).status, "conflict");
+  const missing = registry.apply({ instanceId: "sibling", jobId: "job-1" }, { page: 1 });
+  sibling.close();
+  assert.equal((await missing).status, "not_open");
+  assert.equal((await registry.apply({ instanceId: "primary", jobId: "job-2" }, { page: 3 })).status, "timeout");
+  primary.close();
+  assert.deepEqual(registry.resolve({ instanceId: "primary" }), { status: "not_open" });
+}
 
 const snapshotView = readFileSync("app/src/entries/options/views/Overview/SearchResultSnapshot/Index.vue", "utf8");
 assert.match(

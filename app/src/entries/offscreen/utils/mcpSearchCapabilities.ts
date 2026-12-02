@@ -3,6 +3,7 @@ import { EResultParseStatus } from "../../../packages/site/types/base.ts";
 import { ETorrentStatus } from "../../../packages/site/types/torrent.ts";
 import type { ISiteMetadata } from "@ptd/site";
 import { createMovieIdentityFromSuggestion, normalizeMovieExternalIds, parseDirectMovieIdentity } from "../../../packages/social/movieEntity.ts";
+import type { IMovieSearchIdentity } from "../../../packages/social/movieEntity.ts";
 import type { ISocialMovieSuggestion } from "../../../packages/social/movieSuggestions.ts";
 import { redactMcpText } from "../../shared/mcpRedaction.ts";
 import { resolveSearchSolution } from "../../shared/searchPlan.ts";
@@ -15,16 +16,14 @@ import type { IMcpCapabilityDescriptor, IMcpSearchPresentationPayload, TMcpCapab
 import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { matchesSearchFilters, sortSearchRows, normalizeSearchColumns, SEARCH_STATUSES, SEARCH_COLUMNS, SEARCH_PAGE_SIZES, type SearchFilters, type SearchSort } from "../../shared/searchView.ts";
+import type { IMcpSearchViewTarget, IMcpSearchViewPatch } from "../../shared/mcpSearchView.ts";
 
 type JsonObject = Record<string, unknown>;
 type SearchStatus = "running" | "completed" | "partial" | "failed" | "cancelled";
-type SearchSort = { field: "seeders" | "size" | "time" | "title"; direction: "asc" | "desc" };
-type SearchFilters = {
-  text?: string; excludeText?: string; resolution?: string; source?: string; codec?: string; subtitle?: string;
-  year?: string; season?: string; minSeeders?: number; minSize?: number; maxSize?: number; siteIds?: string[];
-};
 interface SearchJob {
   jobId: string; keyword: string; solutionId: string; status: SearchStatus;
+  movieIdentity?: IMovieSearchIdentity;
   createdAt: number; expiresAt: number; completedEntries: number; totalEntries: number;
   results: JsonObject[]; internalResults: Array<{ raw: JsonObject; siteId: string; entryId: string }>;
   entries: Array<{ siteId: string; entryId: string; settings: JsonObject }>;
@@ -42,6 +41,10 @@ interface SearchOptions {
   maxPresentationResults?: number;
   requestTimeoutMs?: number;
   confirmationStore?: McpConfirmationStore;
+  view?: {
+    resolve(input: { instanceId?: string; jobId?: string }): { status: "found"; target: IMcpSearchViewTarget } | { status: "not_open" | "ambiguous" | "conflict" };
+    apply(target: IMcpSearchViewTarget, patch: IMcpSearchViewPatch): Promise<{ status: "applied" | "not_open" | "conflict" | "timeout"; state?: import("../../shared/mcpPageState.ts").IMcpPageState; instanceId?: string }>;
+  };
 }
 
 const objectSchema = (properties: JsonObject, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -49,9 +52,15 @@ const stringSchema = { type: "string", minLength: 1, maxLength: 240 };
 const siteIdsSchema = { type: "array", items: { type: "string", minLength: 1, maxLength: 120 }, maxItems: 50 };
 const filtersSchema = objectSchema({
   ...Object.fromEntries(["text", "excludeText", "resolution", "source", "codec", "subtitle", "year", "season"].map((key) => [key, stringSchema])),
-  minSeeders: { type: "number", minimum: 0 }, minSize: { type: "number", minimum: 0 }, maxSize: { type: "number", minimum: 0 }, siteIds: siteIdsSchema,
+  minSeeders: { type: "number", minimum: 0 }, maxSeeders: { type: "number", minimum: 0 },
+  minLeechers: { type: "number", minimum: 0 }, maxLeechers: { type: "number", minimum: 0 },
+  minCompleted: { type: "number", minimum: 0 }, maxCompleted: { type: "number", minimum: 0 },
+  minTime: { type: "integer", minimum: 0 }, maxTime: { type: "integer", minimum: 0 },
+  minSize: { type: "number", minimum: 0 }, maxSize: { type: "number", minimum: 0 }, siteIds: siteIdsSchema,
+  statuses: { type: "array", items: { type: "string", enum: [...SEARCH_STATUSES] }, maxItems: SEARCH_STATUSES.length },
+  tags: { type: "array", items: { type: "string", minLength: 1, maxLength: 100 }, maxItems: 30 },
 });
-const sortSchema = objectSchema({ field: { type: "string", enum: ["seeders", "size", "time", "title"] }, direction: { type: "string", enum: ["asc", "desc"] } }, ["field", "direction"]);
+const sortSchema = objectSchema({ field: { type: "string", enum: ["title", "site", "category", "size", "seeders", "leechers", "completed", "comments", "time"] }, direction: { type: "string", enum: ["asc", "desc"] } }, ["field", "direction"]);
 const idSchema = { type: "string", minLength: 1, maxLength: 100 };
 
 function record(input: unknown, keys: string[]): JsonObject {
@@ -76,56 +85,41 @@ function integer(value: unknown, fallback: number, min: number, max: number): nu
   return value;
 }
 function filters(value: unknown): SearchFilters {
-  const input = record(value, ["text", "excludeText", "resolution", "source", "codec", "subtitle", "year", "season", "minSeeders", "minSize", "maxSize", "siteIds"]);
+  const input = record(value, ["text", "excludeText", "resolution", "source", "codec", "subtitle", "year", "season", "minSeeders", "maxSeeders", "minLeechers", "maxLeechers", "minCompleted", "maxCompleted", "minTime", "maxTime", "minSize", "maxSize", "siteIds", "statuses", "tags"]);
   const result: SearchFilters = {};
   for (const key of ["text", "excludeText", "resolution", "source", "codec", "subtitle", "year", "season"] as const) {
     if (input[key] !== undefined) result[key] = text(input[key]);
   }
-  for (const key of ["minSeeders", "minSize", "maxSize"] as const) {
+  for (const key of ["minSeeders", "maxSeeders", "minLeechers", "maxLeechers", "minCompleted", "maxCompleted", "minTime", "maxTime", "minSize", "maxSize"] as const) {
     if (input[key] !== undefined) {
-      if (typeof input[key] !== "number" || !Number.isFinite(input[key]) || input[key] < 0) throw new Error("Invalid filter range");
+      if (typeof input[key] !== "number" || !Number.isFinite(input[key]) || input[key] < 0 || (["minTime", "maxTime"].includes(key) && !Number.isInteger(input[key]))) throw new Error("Invalid filter range");
       result[key] = input[key];
     }
   }
-  if (result.minSize !== undefined && result.maxSize !== undefined && result.minSize > result.maxSize) throw new Error("Minimum size exceeds maximum size");
+  for (const [min, max, label] of [["minSeeders", "maxSeeders", "seeders"], ["minLeechers", "maxLeechers", "leechers"], ["minCompleted", "maxCompleted", "completed"], ["minTime", "maxTime", "time"], ["minSize", "maxSize", "size"]] as const) {
+    if (result[min] !== undefined && result[max] !== undefined && result[min]! > result[max]!) throw new Error(`Minimum ${label} exceeds maximum ${label}`);
+  }
   if (input.siteIds !== undefined) result.siteIds = sites(input.siteIds);
+  for (const key of ["statuses", "tags"] as const) {
+    if (input[key] !== undefined) {
+      if (!Array.isArray(input[key])) throw new Error(`Invalid ${key}`);
+      const allowed = key === "statuses" ? SEARCH_STATUSES as readonly string[] : undefined;
+      const limit = key === "statuses" ? SEARCH_STATUSES.length : 30;
+      if (input[key].length > limit) throw new Error(`Invalid ${key}`);
+      const values = [...new Set(input[key].map((item: unknown) => text(item, key === "tags" ? 100 : 32, true)!))];
+      if (allowed && values.some((item) => !allowed.includes(item))) throw new Error("Invalid statuses");
+      if (values.length) result[key] = values as never;
+    }
+  }
   return result;
 }
 function sort(value: unknown): SearchSort {
   if (value === undefined) return { field: "seeders", direction: "desc" };
   const input = record(value, ["field", "direction"]);
-  if (!["seeders", "size", "time", "title"].includes(String(input.field)) || !["asc", "desc"].includes(String(input.direction))) throw new Error("Invalid sort");
+  if (!["title", "site", "category", "size", "seeders", "leechers", "completed", "comments", "time"].includes(String(input.field)) || !["asc", "desc"].includes(String(input.direction))) throw new Error("Invalid sort");
   return input as SearchSort;
 }
-const normalized = (value: string) => value.normalize("NFKC").toLowerCase();
-function matches(item: JsonObject, filter: SearchFilters): boolean {
-  const tags = Array.isArray(item.tags) ? item.tags.map((tag) => typeof tag === "string" ? tag : tag?.name) : [];
-  const haystack = normalized([item.title, item.subTitle, item.category, ...tags].join(" "));
-  const contains = (value: string) => normalized(value).split(/\s+/).every((word) => haystack.includes(word));
-  if (filter.text && !contains(filter.text)) return false;
-  if (filter.excludeText && normalized(filter.excludeText).split(/\s+/).some((word) => haystack.includes(word))) return false;
-  if (filter.siteIds?.length && !filter.siteIds.includes(String(item.site))) return false;
-  if (filter.resolution) {
-    const value = normalized(filter.resolution);
-    if (["4k", "2160p", "uhd"].includes(value) ? !/\b(?:4k|2160p|uhd)\b/.test(haystack) : !contains(value)) return false;
-  }
-  if (filter.source) {
-    const value = normalized(filter.source);
-    if (["bluray", "blu-ray", "蓝光", "bd"].includes(value) ? !/\b(?:blu[ ._-]?ray|bd(?:rip|remux)?|brrip|bdmv)\b|蓝光/.test(haystack) : !contains(value)) return false;
-  }
-  for (const key of ["codec", "subtitle", "year"] as const) if (filter[key] && !contains(filter[key]!)) return false;
-  if (filter.season) {
-    const value = filter.season.replace(/^s/i, "");
-    if (/^\d{1,2}$/.test(value)) {
-      const season = String(Number(value)).padStart(2, "0");
-      if (!haystack.includes(`s${season}`) && !haystack.includes(`season ${Number(value)}`) && !haystack.includes(`第${Number(value)}季`)) return false;
-    } else if (!contains(filter.season)) return false;
-  }
-  for (const [filterKey, field, compare] of [["minSeeders", "seeders", "min"], ["minSize", "size", "min"], ["maxSize", "size", "max"]] as const) {
-    if (filter[filterKey] !== undefined && (typeof item[field] !== "number" || (compare === "min" ? item[field] < filter[filterKey]! : item[field] > filter[filterKey]!))) return false;
-  }
-  return true;
-}
+const matches = (item: JsonObject, filter: SearchFilters) => matchesSearchFilters(item, filter);
 function publicTorrent(raw: JsonObject, siteId: string, resultRef: string): JsonObject {
   const result: JsonObject = { resultRef, site: siteId };
   for (const key of ["id", "title", "subTitle", "category", "status", "ext_imdb", "ext_douban"]) {
@@ -149,7 +143,7 @@ function safeMovie(item: ISocialMovieSuggestion, candidateRef?: string): JsonObj
 }
 
 function snapshotProjection(job: SearchJob, completedAt: number): { data: JsonObject; fingerprint: string } {
-  const searchResult = job.internalResults
+  const searchResult = sortSearchRows(job.internalResults
     .map(({ raw, siteId, entryId }): JsonObject => {
       const torrent = { ...raw };
       // These fields are MCP transport identifiers, not PTPP torrent data.
@@ -166,14 +160,7 @@ function snapshotProjection(job: SearchJob, completedAt: number): { data: JsonOb
         status: raw.status ?? ETorrentStatus.unknown,
       };
     })
-    .filter((item) => matches(item, job.filters))
-    .sort((a, b) => {
-      const field = job.sort.field;
-      if (a[field] === undefined) return b[field] === undefined ? 0 : 1;
-      if (b[field] === undefined) return -1;
-      const comparison = field === "title" ? String(a[field]).localeCompare(String(b[field])) : Number(a[field]) - Number(b[field]);
-      return job.sort.direction === "asc" ? comparison : -comparison;
-    });
+    .filter((item) => matches(item, job.filters)), job.sort);
 
   const searchPlan: Record<string, Record<string, unknown>> = {};
   for (const entry of job.entries) {
@@ -254,7 +241,46 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     return { jobId: job.jobId, keyword: job.keyword, solutionId: job.solutionId, status: job.status, createdAt: job.createdAt, expiresAt: job.expiresAt,
       resultCount: job.results.length, totalEntries: job.totalEntries, completedEntries: job.completedEntries, failureCount: job.failures.length,
       paused: job.queue.isPaused,
-      filters: job.filters, sort: job.sort, truncated: job.truncated };
+      filters: job.filters, sort: job.sort, truncated: job.truncated, jobTruncated: job.truncated };
+  }
+  function presentationPayload(job: SearchJob, filter: SearchFilters, order: SearchSort, presentationId = ""): IMcpSearchPresentationPayload {
+    const sorted = job.internalResults
+      .map((entry, index) => ({
+        raw: {
+          ...entry.raw,
+          site: entry.siteId,
+          uniqueId: `${entry.siteId}-${entry.raw.id ?? entry.raw.title}`,
+          solutionId: entry.entryId,
+          solutionKey: `${entry.siteId}|$|${entry.entryId}`,
+          status: entry.raw.status ?? ETorrentStatus.unknown,
+          resultRef: `${job.jobId}:${index + 1}`,
+        } as JsonObject & { resultRef: string },
+        sortRow: { ...entry.raw, site: entry.siteId, status: entry.raw.status ?? ETorrentStatus.unknown },
+        index,
+      }))
+      .filter(({ sortRow }) => matches(sortRow, filter));
+    const ordered = sortSearchRows(sorted.map(({ raw, sortRow, index }) => ({ ...sortRow, raw, index })), order);
+    const bounded = ordered.slice(0, maxPresentationResults).map(({ raw }) => raw);
+    const searchPlan: Record<string, Record<string, unknown>> = {};
+    for (const entry of job.entries) {
+      const key = `${entry.siteId}|$|${entry.entryId}`;
+      const count = job.internalResults.filter((item) => item.siteId === entry.siteId && item.entryId === entry.entryId).length;
+      const failure = job.failures.find((item) => item.siteId === entry.siteId && item.entryId === entry.entryId);
+      searchPlan[key] = {
+        siteId: entry.siteId,
+        searchEntryName: entry.entryId,
+        searchEntry: entry.settings,
+        status: failure ? (EResultParseStatus[failure.status as keyof typeof EResultParseStatus] ?? EResultParseStatus.unknownError) : count ? EResultParseStatus.success : EResultParseStatus.noResults,
+        count,
+        ...(failure?.message ? { statusMsg: failure.message } : {}),
+      };
+    }
+    return {
+      presentationId, jobId: job.jobId, keyword: job.keyword, solutionId: job.solutionId, createdAt: job.createdAt,
+      ...(job.movieIdentity ? { movieIdentity: job.movieIdentity } : {}),
+      filters: filter, sort: order, totalResults: ordered.length, presentationTruncated: ordered.length > maxPresentationResults,
+      jobTruncated: job.truncated, searchResult: bounded, searchPlan, failures: job.failures,
+    };
   }
   const metadata = async () => (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
 
@@ -700,10 +726,28 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
       ...Object.values(stored.solutions ?? {}).filter((plan) => plan.enabled !== false).map((plan) => ({ id: plan.id, name: redactMcpText(plan.name, 160), siteCount: new Set(plan.solutions.map((item) => item.siteId)).size, default: plan.id === stored.defaultSolutionId })),
     ] };
   });
-  register("ptpp.search.start", "action", "用户明确要求时启动资源搜索；返回 jobId。默认使用当前搜索方案，filters 是结果过滤条件；通过 status/results 继续查询，不重复发起同一搜索。", objectSchema({ keyword: stringSchema, siteIds: siteIdsSchema, solutionId: idSchema, filters: filtersSchema, sort: sortSchema }, ["keyword"]), async (input) => {
+  register("ptpp.search.start", "action", "用户明确要求时启动资源搜索；keyword 与 candidateRef 必须二选一。candidateRef 来自 ptpp.movies.search 的本地候选，绑定后会用候选的已验证外部身份/搜索词请求站点；通过 status/results 继续查询，不重复发起同一搜索。", objectSchema({ keyword: stringSchema, candidateRef: idSchema, siteIds: siteIdsSchema, solutionId: idSchema, filters: filtersSchema, sort: sortSchema }, []), async (input) => {
     prune();
-    const value = record(input, ["keyword", "siteIds", "solutionId", "filters", "sort"]);
-    let keyword = text(value.keyword, 240, true)!;
+    const value = record(input, ["keyword", "candidateRef", "siteIds", "solutionId", "filters", "sort"]);
+    if ((value.keyword === undefined) === (value.candidateRef === undefined)) throw new Error("Provide exactly one of keyword or candidateRef");
+    let movieIdentity: IMovieSearchIdentity | undefined;
+    let keyword: string;
+    if (value.candidateRef !== undefined) {
+      const ref = text(value.candidateRef, 100, true)!;
+      const candidate = candidates.get(ref);
+      if (!candidate || candidate.expiresAt <= now()) {
+        candidates.delete(ref);
+        scheduleExpiry();
+        throw new Error("Movie candidate expired or not found; run movies.search again");
+      }
+      // Candidate references are minted by movies.search and resolve locally,
+      // avoiding a duplicate provider request after the user selects a movie.
+      movieIdentity = createMovieIdentityFromSuggestion(candidate.item, candidate.item.searchTerm, "explicit-candidate", now());
+      if (!movieIdentity.boundSearchTerm || !movieIdentity.canonicalKey) throw new Error("Movie candidate has no verified search identity");
+      keyword = movieIdentity.boundSearchTerm;
+    } else {
+      keyword = text(value.keyword, 240, true)!;
+    }
     const selectedSites = sites(value.siteIds);
     const solutionId = text(value.solutionId, 100) ?? (selectedSites?.length ? `site:${selectedSites.join(",")}` : "default");
     const initialFilters = filters(value.filters);
@@ -727,7 +771,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     requestQueue.concurrency = concurrency;
     const queue = new PQueue({ concurrency });
     const jobId = createId();
-    const job: SearchJob = { jobId, keyword, solutionId: plan.id, status: "running", createdAt: now(), expiresAt: now() + ttl,
+    const job: SearchJob = { jobId, keyword, solutionId: plan.id, ...(movieIdentity ? { movieIdentity } : {}), status: "running", createdAt: now(), expiresAt: now() + ttl,
       completedEntries: 0, startedEntries: 0, totalEntries: entries.length, results: [], internalResults: [],
       entries: entries.map(({ siteId, entryId, settings }) => ({ siteId, entryId, settings: settings as JsonObject })), failures: [], seen: new Set(), filters: initialFilters, sort: initialSort, truncated: false, queue };
     jobs.set(jobId, job);
@@ -797,6 +841,77 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     }
     return { status: job.status === "running" ? "staged" : "opened", presentationId, jobId: job.jobId, keyword: job.keyword, solutionId: job.solutionId, expiresAt, resultCount: job.results.length };
   });
+  register("ptpp.search.filter", "action", "筛选当前搜索页或指定搜索任务的已有结果；不重新搜索。传入 filters:{} 可清空筛选。指定 jobId 但没有对应打开页面时，仅更新该任务独立结果筛选。", objectSchema({ jobId: idSchema, instanceId: idSchema, filters: filtersSchema }, ["filters"]), async (input) => {
+    const value = record(input, ["jobId", "instanceId", "filters"]);
+    const nextFilters = filters(value.filters);
+    const explicitJobId = value.jobId === undefined ? undefined : text(value.jobId, 100, true)!;
+    const instanceId = value.instanceId === undefined ? undefined : text(value.instanceId, 100, true)!;
+    if (!options.view) {
+      if (!explicitJobId || instanceId) return { status: "not_open" };
+      const job = jobById(explicitJobId);
+      job.filters = nextFilters;
+      return { ...summary(job), status: "job_only", jobStatus: job.status };
+    }
+    const resolution = options.view.resolve({ ...(instanceId ? { instanceId } : {}), ...(explicitJobId ? { jobId: explicitJobId } : {}) });
+    if (resolution.status === "not_open") {
+      if (!explicitJobId || instanceId) return { status: "not_open" };
+      const job = jobById(explicitJobId);
+      job.filters = nextFilters;
+      return { ...summary(job), status: "job_only", jobStatus: job.status };
+    }
+    if (resolution.status !== "found") return { status: resolution.status };
+    const target = resolution.target;
+    const linkedJobId = target.jobId;
+    let job: SearchJob | undefined;
+    if (linkedJobId) {
+      try { job = jobById(linkedJobId); }
+      catch { return { status: "expired", jobId: linkedJobId }; }
+    }
+    let pageSort: SearchSort | undefined;
+    const stateSort = target.state?.sortBy?.find((entry) => SEARCH_COLUMNS.includes(entry.key as any) && entry.key !== "action");
+    if (stateSort) {
+      try { pageSort = sort({ field: stateSort.key, direction: stateSort.order }); } catch { /* fall back to job/default sort */ }
+    }
+    const nextSort = pageSort ?? job?.sort ?? { field: "seeders", direction: "desc" as const };
+    // Filtering should not reset an ordinary page's sort/multi-sort state; the
+    // linked presentation uses the effective current sort only as its ordering.
+    const patch: IMcpSearchViewPatch = { filters: nextFilters };
+    if (job) patch.presentation = presentationPayload(job, nextFilters, nextSort);
+    const applied = await options.view.apply(target, patch);
+    if (applied.status !== "applied") return { status: applied.status, ...(applied.instanceId ? { instanceId: applied.instanceId } : {}) };
+    if (job) { job.filters = nextFilters; job.sort = nextSort; }
+    return { ...(job ? summary(job) : {}), status: "applied", ...(job ? { jobStatus: job.status } : {}), ...(applied.state ? { state: applied.state } : {}), ...(applied.instanceId ? { instanceId: applied.instanceId } : {}) };
+  });
+  register("ptpp.search.display", "action", "调整已打开搜索结果页的列、排序和分页显示；不更改全局配置。指定的搜索任务会在应用成功后同步排序，过滤条件沿用该页面当前条件。", objectSchema({ jobId: idSchema, instanceId: idSchema, columns: { type: "array", items: { type: "string", enum: [...SEARCH_COLUMNS] }, maxItems: SEARCH_COLUMNS.length }, sort: sortSchema, page: { type: "integer", minimum: 1, maximum: 100_000 }, itemsPerPage: { type: "integer", enum: [...SEARCH_PAGE_SIZES] } }), async (input) => {
+    const value = record(input, ["jobId", "instanceId", "columns", "sort", "page", "itemsPerPage"]);
+    const explicitJobId = value.jobId === undefined ? undefined : text(value.jobId, 100, true)!;
+    const instanceId = value.instanceId === undefined ? undefined : text(value.instanceId, 100, true)!;
+    if (value.columns !== undefined && !Array.isArray(value.columns)) throw new Error("Invalid columns");
+    const columns = value.columns === undefined ? undefined : normalizeSearchColumns(value.columns as string[]);
+    const nextSort = value.sort === undefined ? undefined : sort(value.sort);
+    const page = value.page === undefined ? undefined : integer(value.page, 1, 1, 100_000);
+    if (value.itemsPerPage !== undefined && !(SEARCH_PAGE_SIZES as readonly unknown[]).includes(value.itemsPerPage)) throw new Error("Unsupported search page size");
+    const itemsPerPage = value.itemsPerPage as 10 | 25 | 50 | undefined;
+    if (!options.view) return { status: "not_open" };
+    const resolution = options.view.resolve({ ...(instanceId ? { instanceId } : {}), ...(explicitJobId ? { jobId: explicitJobId } : {}) });
+    if (resolution.status !== "found") return { status: resolution.status };
+    const target = resolution.target;
+    const linkedJobId = target.jobId;
+    // Pure view controls should still work for a cached presentation after the MCP job expires.
+    let job: SearchJob | undefined;
+    if (linkedJobId && nextSort) {
+      try { job = jobById(linkedJobId); } catch { job = undefined; }
+    }
+    const patch: IMcpSearchViewPatch = {
+      ...(columns ? { columns } : {}), ...(nextSort ? { sort: nextSort } : {}),
+      ...(page !== undefined ? { page } : {}), ...(itemsPerPage !== undefined ? { itemsPerPage } : {}),
+    };
+    if (job && nextSort) patch.presentation = presentationPayload(job, target.filters ?? job.filters, nextSort);
+    const applied = await options.view.apply(target, patch);
+    if (applied.status !== "applied") return { status: applied.status, ...(applied.instanceId ? { instanceId: applied.instanceId } : {}) };
+    if (job && nextSort) job.sort = nextSort;
+    return { ...(job ? summary(job) : {}), status: "applied", ...(job ? { jobStatus: job.status } : {}), ...(applied.state ? { state: applied.state } : {}), ...(applied.instanceId ? { instanceId: applied.instanceId } : {}) };
+  });
   register("ptpp.search.status", "query", "读取搜索进度；running 表示仍在检索，不能将暂时无结果当作最终无结果。", objectSchema({ jobId: idSchema }, ["jobId"]), async (input) => {
     const value = record(input, ["jobId"]);
     return summary(jobById(value.jobId));
@@ -808,13 +923,12 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     const limit = integer(value.limit, 10, 1, 50);
     if (value.filters !== undefined) job.filters = filters(value.filters);
     if (value.sort !== undefined) job.sort = sort(value.sort);
-    const items = job.results.filter((item) => matches(item, job.filters)).sort((a, b) => {
-      const field = job.sort.field;
-      if (a[field] === undefined) return b[field] === undefined ? 0 : 1;
-      if (b[field] === undefined) return -1;
-      const comparison = field === "title" ? String(a[field]).localeCompare(String(b[field])) : Number(a[field]) - Number(b[field]);
-      return job.sort.direction === "asc" ? comparison : -comparison;
-    });
+    const items = sortSearchRows(job.internalResults.map((entry, index) => ({
+      ...entry.raw,
+      site: entry.siteId,
+      status: entry.raw.status ?? ETorrentStatus.unknown,
+      publicRow: job.results[index],
+    })).filter((row) => matches(row, job.filters)), job.sort).map(({ publicRow }) => publicRow);
     return { ...summary(job), items: items.slice(offset, offset + limit), total: items.length, unfilteredTotal: job.results.length, offset, limit,
       ...(offset + limit < items.length ? { nextOffset: offset + limit } : {}), failures: job.failures };
   });
@@ -839,7 +953,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   register("ptpp.search.retry", "action", "重新执行一个已完成或部分失败的搜索；可只重试失败站点，不会混入原任务结果。", objectSchema({ jobId: idSchema, failedOnly: { type: "boolean" } }, ["jobId"]), async (input) => {
     const value = record(input, ["jobId", "failedOnly"]);
     const job = jobById(value.jobId);
-    if (job.status === "running") throw new Error("Search is still running; pause or cancel it before retrying");
+    if (job.status === "running") throw new Error("Search is still running; cancel it or wait for it to finish before retrying");
     const failedOnly = value.failedOnly === true;
     const failedSiteIds = [...new Set(job.failures.map((item) => typeof item.siteId === "string" ? item.siteId : "").filter(Boolean))];
     if (failedOnly && failedSiteIds.length === 0) return { status: "no_change", previousJobId: job.jobId, reason: "no_failed_sites" };
@@ -852,6 +966,9 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
       filters: job.filters,
       sort: job.sort,
     });
+    // Retry uses the persisted term even if the short-lived candidate cache
+    // has expired, and carries the selected identity into presentation.
+    if (job.movieIdentity) jobById((restarted as ReturnType<typeof summary>).jobId).movieIdentity = job.movieIdentity;
     return { status: "restarted", scope: failedOnly ? "failed" : "all", previousJobId: job.jobId, job: restarted };
   });
   const consumePresentation = async (token: string): Promise<IMcpSearchPresentationPayload | { status: "pending" | "expired" } | undefined> => {
@@ -862,52 +979,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     if (!job) { presentations.delete(token); return { status: "expired" }; }
     if (job.status === "running") return { status: "pending" };
     presentations.delete(token);
-    const filtered = job.internalResults
-      .map((entry, index): JsonObject & { resultRef: string } => ({
-        ...entry.raw,
-        site: entry.siteId,
-        uniqueId: `${entry.siteId}-${entry.raw.id ?? entry.raw.title}`,
-        solutionId: entry.entryId,
-        solutionKey: `${entry.siteId}|$|${entry.entryId}`,
-        status: entry.raw.status ?? ETorrentStatus.unknown,
-        resultRef: `${job.jobId}:${index + 1}`,
-      }))
-      .filter((item) => matches(item, presentation.filters));
-    const sorted = filtered.sort((a, b) => {
-      const field = presentation.sort.field;
-      if (a[field] === undefined) return b[field] === undefined ? 0 : 1;
-      if (b[field] === undefined) return -1;
-      const comparison = field === "title" ? String(a[field]).localeCompare(String(b[field])) : Number(a[field]) - Number(b[field]);
-      return presentation.sort.direction === "asc" ? comparison : -comparison;
-    });
-    const searchPlan: Record<string, Record<string, unknown>> = {};
-    for (const entry of job.entries) {
-      const key = `${entry.siteId}|$|${entry.entryId}`;
-      const hasResult = job.internalResults.some((item) => item.siteId === entry.siteId && item.entryId === entry.entryId);
-      const failure = job.failures.find((item) => item.siteId === entry.siteId && item.entryId === entry.entryId);
-      searchPlan[key] = {
-        siteId: entry.siteId,
-        searchEntryName: entry.entryId,
-        searchEntry: entry.settings,
-        status: failure ? (EResultParseStatus[failure.status as keyof typeof EResultParseStatus] ?? EResultParseStatus.unknownError) : hasResult ? EResultParseStatus.success : EResultParseStatus.noResults,
-        count: job.internalResults.filter((item) => item.siteId === entry.siteId && item.entryId === entry.entryId).length,
-        ...(failure?.message ? { statusMsg: failure.message } : {}),
-      };
-    }
-    return {
-      presentationId: token,
-      jobId: job.jobId,
-      keyword: job.keyword,
-      solutionId: job.solutionId,
-      createdAt: job.createdAt,
-      filters: presentation.filters,
-      sort: presentation.sort,
-      totalResults: sorted.length,
-      presentationTruncated: sorted.length > maxPresentationResults,
-      searchResult: sorted.slice(0, maxPresentationResults),
-      searchPlan,
-      failures: job.failures,
-    };
+    return presentationPayload(job, presentation.filters, presentation.sort, token);
   };
   return { descriptors, handlers, consumePresentation };
 }

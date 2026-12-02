@@ -323,6 +323,7 @@ async function ask() {
   try {
     const response = await sendMessage("runAiAssistant", {
       mode: "assist",
+      conversationId: session.conversationId.value,
       prompt: userPrompt,
       history,
       context: {
@@ -335,8 +336,7 @@ async function ask() {
         selection: props.selection,
       },
     });
-    if (!disposed) {
-      session.completeTurn(token, userPrompt, response.text);
+    if (!disposed && session.completeTurn(token, userPrompt, response.text)) {
       mergePendingConfirmations(response.pendingConfirmations);
       void refreshOperationHistory();
     }

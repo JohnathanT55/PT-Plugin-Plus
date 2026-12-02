@@ -31,6 +31,8 @@ import { executeBoundedCapability, McpSessionManager } from "./mcpSession.ts";
 import { createMcpBusinessCapabilities } from "./mcpBusinessCapabilities.ts";
 import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import { createMcpSearchCapabilities } from "./mcpSearchCapabilities.ts";
+import { createMcpSearchViewRegistry } from "./mcpSearchViewRegistry.ts";
+import { MCP_SEARCH_VIEW_PORT } from "@/shared/mcpSearchView.ts";
 import { createMcpSettingsCapabilities } from "./mcpSettingsCapabilities.ts";
 import { createMcpReadCapabilities } from "./mcpReadCapabilities.ts";
 import { createMcpActionCapabilities } from "./mcpActionCapabilities.ts";
@@ -189,7 +191,14 @@ const backupCommandService = createMcpBackupCommandService((type, data) => sendM
 });
 onMessage("stageMcpLocalReference", async ({ data }) => mcpLocalReferences.put(data.kind, data.value, { targetId: data.targetId }));
 onMessage("releaseMcpLocalReference", async ({ data }) => mcpLocalReferences.remove(data));
-const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const searchView = createMcpSearchViewRegistry();
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== MCP_SEARCH_VIEW_PORT) return;
+  const from = port.sender?.url?.split(/[?#]/, 1)[0];
+  if (port.sender?.id !== chrome.runtime.id || from !== chrome.runtime.getURL("src/entries/options/index.html")) return;
+  searchView.attach(port);
+});
+const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore, view: searchView });
 const mcpSettings = createMcpSettingsCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
 const mcpRead = createMcpReadCapabilities((type, data) => sendMessage(type as any, data as any));
 const mcpActions = createMcpActionCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
@@ -355,11 +364,13 @@ registerCapability("ptpp.page_context", async (input) => {
   const request = parsePageContextInput(input);
   const page = request.page ?? "search";
   const stored = request.instanceId ? pageContexts.get(pageContextKey(page, request.instanceId)) : latestPageContext(page);
+  const search = page === "search" ? searchView.resolve({ instanceId: request.instanceId ?? stored?.instanceId }) : undefined;
+  const target = search?.status === "found" ? search.target : undefined;
   return {
     page,
-    instanceId: stored?.instanceId,
-    available: Boolean(stored),
-    state: stored?.state,
+    instanceId: target?.instanceId ?? stored?.instanceId,
+    available: Boolean(target || stored),
+    state: target?.state ?? stored?.state,
     context: limitPageContext(stored?.context, request),
   };
 });
@@ -1239,6 +1250,7 @@ async function requestBridge<T>(path: string, body: unknown): Promise<T> {
 function bridgeRequest(data: IAiAssistRequest): IAiAssistRequest {
   return {
     mode: data.mode,
+    ...(typeof data.conversationId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.conversationId) ? { conversationId: data.conversationId } : {}),
     ...(typeof data.prompt === "string" ? { prompt: data.prompt.trim().slice(0, 4_000) } : {}),
     ...(sanitizeAiHistory(data.history).length ? { history: sanitizeAiHistory(data.history) } : {}),
     ...(data.context ? { context: sanitizeAiContext(data.context) } : {}),
@@ -1371,6 +1383,12 @@ onMessage("setMcpPageContext", async ({ data }) => {
 onMessage("consumeMcpSearchPresentation", async ({ data }) => {
   if (!mcpSearch.consumePresentation) return { status: "expired" as const };
   return await mcpSearch.consumePresentation(data);
+});
+onMessage("clearMcpSearchViewFilter", async ({ data }) => {
+  const instanceId = data?.instanceId;
+  if (typeof instanceId !== "string" || !instanceId) return false;
+  const result = await mcpSearch.handlers.get("ptpp.search.filter")?.({ instanceId, filters: {} });
+  return (result as { status?: string } | undefined)?.status === "applied";
 });
 
 // The background storage-change notification is immediate. A low-frequency

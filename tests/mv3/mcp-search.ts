@@ -4,6 +4,7 @@ import { createMcpSearchCapabilities } from "../../app/src/entries/offscreen/uti
 import { resolveSearchSolution } from "../../app/src/entries/shared/searchPlan.ts";
 import { EResultParseStatus } from "../../app/src/packages/site/types/base.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
+import { compareSearchValues, matchesSearchFilters, sortSearchRows } from "../../app/src/entries/shared/searchView.ts";
 
 const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
@@ -31,6 +32,27 @@ const fixture = (id: number, title: string, seeders: number, size = 5 * 2 ** 30)
   id, title, seeders, size, site: "alpha", tags: [{ name: "中字" }], subTitle: "S01 2020", time: id * 1000,
   url: "https://fixture.invalid/details/1", link: "https://fixture.invalid/download?passkey=do-not-export", username: "do-not-export",
 });
+
+{
+  const rows = [
+    { title: "Alpha", site: "zeta", time: 100, seeders: 5, leechers: 2, completed: 8, status: "seeding", tags: [{ name: "中字" }] },
+    { title: "Beta", site: "alpha", time: 200, seeders: 20, leechers: 0, completed: 80, status: "completed", tags: ["Remux"] },
+    { title: "Unknown", site: "beta", seeders: 10, status: "unknown", tags: [] },
+  ];
+  const filtered = rows.filter((row) => matchesSearchFilters(row, {
+    statuses: ["seeding", "completed"], minTime: 100, maxTime: 200,
+    minSeeders: 5, maxSeeders: 20, minLeechers: 0, maxLeechers: 2,
+    minCompleted: 8, maxCompleted: 80, tags: ["remux"],
+  }));
+  assert.deepEqual(filtered.map(({ title }) => title), ["Beta"], "status, inclusive time and numeric ranges, and case-insensitive tags compose conjunctively");
+  assert.equal(matchesSearchFilters(rows[2], { statuses: ["unknown"] }), true, "missing status is treated as displayed unknown");
+  assert.equal(matchesSearchFilters(rows[2], { maxTime: 300 }), false, "missing numeric data cannot satisfy a configured bound");
+  assert.equal(matchesSearchFilters(rows[0], { minTime: 100, maxTime: 100 }), true, "time bounds include both endpoints");
+  assert.deepEqual(sortSearchRows(rows, { field: "title", direction: "asc" }).map(({ title }) => title), ["Alpha", "Beta", "Unknown"]);
+  assert.deepEqual(sortSearchRows(rows, { field: "time", direction: "desc" }).map(({ title }) => title), ["Beta", "Alpha", "Unknown"], "missing sort values stay last for descending sorts");
+  assert.equal(compareSearchValues(undefined, 1, "desc"), 1);
+  assert.equal(compareSearchValues(1, undefined, "asc"), -1);
+}
 
 function createHarness(options: Record<string, unknown> = {}, search?: (input: any) => Promise<unknown>, verify?: (torrent: any) => Promise<unknown> | unknown) {
   const calls: Array<{ type: string; data: any }> = [];
@@ -177,6 +199,79 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   const replay = await h.call("ptpp.snapshots.create", { jobId: started.jobId, name: "Fixture search snapshot" }, { confirmationToken: snapshotToken });
   assert.equal(replay.status, "confirmation_required", "consumed confirmation cannot repeat the snapshot write");
   assert.equal(h.calls.filter((call) => call.type === "executePtpCommand").length, 1, "replaying approval does not create a second snapshot");
+}
+
+{
+  let instanceJobId: string | undefined;
+  let resolveStatus: "found" | "not_open" | "ambiguous" | "conflict" = "found";
+  let applyStatus: "applied" | "not_open" | "conflict" | "timeout" = "applied";
+  let targetFilters: any = {};
+  const appliedPatches: any[] = [];
+  const view = {
+    resolve(input: { instanceId?: string; jobId?: string }) {
+      if (resolveStatus !== "found") return { status: resolveStatus } as const;
+      if (input.instanceId && input.instanceId !== "search-view-1") return { status: "not_open" } as const;
+      if (input.jobId && input.jobId !== instanceJobId) return { status: "conflict" } as const;
+      return { status: "found", target: {
+        instanceId: "search-view-1", jobId: instanceJobId, filters: targetFilters,
+        state: { route: "SearchEntity", visible: true, jobId: instanceJobId, sortBy: [{ key: "time", order: "desc" }] },
+      } } as const;
+    },
+    async apply(_target: any, patch: any) {
+      appliedPatches.push(patch);
+      if (applyStatus === "applied" && patch.filters !== undefined) targetFilters = patch.filters;
+      return { status: applyStatus, instanceId: "search-view-1" } as const;
+    },
+  };
+  const h = createHarness({ view });
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  instanceJobId = started.jobId;
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const filtered = await h.call("ptpp.search.filter", { jobId: started.jobId, instanceId: "search-view-1", filters: { statuses: ["unknown"], minTime: 1_000, maxTime: 3_000 } });
+  assert.equal(filtered.status, "applied");
+  const filterPatch = appliedPatches.at(-1);
+  assert.equal(filterPatch.sort, undefined, "filter action does not replace the page's current UI sort state");
+  assert.deepEqual(filterPatch.presentation.sort, { field: "time", direction: "desc" }, "filtered presentation follows the target's effective sort");
+  assert.deepEqual(filterPatch.presentation.searchResult.map((row: any) => row.id), [3, 2, 1], "filter recomputes a bounded presentation from the complete stored job");
+  assert.equal(filterPatch.presentation.jobTruncated, false);
+  assert.deepEqual((await h.call("ptpp.search.results", { jobId: started.jobId })).filters, { statuses: ["unknown"], minTime: 1_000, maxTime: 3_000 }, "standalone job filters update only after page acknowledgement");
+
+  const cleared = await h.call("ptpp.search.filter", { jobId: started.jobId, filters: {} });
+  assert.equal(cleared.status, "applied");
+  assert.deepEqual(appliedPatches.at(-1).filters, {}, "empty filters explicitly clear filtering");
+  assert.equal(appliedPatches.at(-1).presentation.searchResult.length, 3);
+
+  const beforeConflict = (await h.call("ptpp.search.status", { jobId: started.jobId })).filters;
+  applyStatus = "conflict";
+  const conflict = await h.call("ptpp.search.filter", { jobId: started.jobId, filters: { minSeeders: 100 } });
+  assert.equal(conflict.status, "conflict");
+  assert.deepEqual((await h.call("ptpp.search.status", { jobId: started.jobId })).filters, beforeConflict, "failed page apply never mutates standalone job filters");
+
+  applyStatus = "applied";
+  const display = await h.call("ptpp.search.display", { jobId: started.jobId, columns: [], sort: { field: "size", direction: "asc" }, page: 2, itemsPerPage: 25 });
+  assert.equal(display.status, "applied");
+  const displayPatch = appliedPatches.at(-1);
+  assert.deepEqual(displayPatch.columns, ["site", "title", "action"], "empty column selection retains mandatory identifying/action columns");
+  assert.equal(displayPatch.page, 2);
+  assert.equal(displayPatch.itemsPerPage, 25);
+  assert.deepEqual(displayPatch.presentation.filters, targetFilters, "sort-only presentation preserves target-local filters");
+  assert.deepEqual((await h.call("ptpp.search.status", { jobId: started.jobId })).sort, { field: "size", direction: "asc" });
+
+  const patchCount = appliedPatches.length;
+  resolveStatus = "ambiguous";
+  assert.equal((await h.call("ptpp.search.filter", { jobId: started.jobId, filters: { minSeeders: 1 } })).status, "ambiguous");
+  assert.equal((await h.call("ptpp.search.display", { columns: ["title"] })).status, "ambiguous");
+  assert.equal(appliedPatches.length, patchCount, "ambiguous target never receives a page mutation");
+  resolveStatus = "not_open";
+  const jobOnly = await h.call("ptpp.search.filter", { jobId: started.jobId, filters: { maxSeeders: 10 } });
+  assert.equal(jobOnly.status, "job_only", "explicit job filtering remains useful with no matching open page");
+  assert.equal((await h.call("ptpp.search.display", { jobId: started.jobId, columns: ["title"] })).status, "not_open", "display controls never navigate or mutate a different page");
+  await assert.rejects(h.call("ptpp.search.display", { columns: ["invalid"] }), /Unsupported/);
+  await assert.rejects(h.call("ptpp.search.display", { itemsPerPage: 100 }), /Unsupported/);
+  await assert.rejects(h.call("ptpp.search.filter", { jobId: started.jobId, filters: { minTime: 100, maxTime: 10 } }), /exceeds/);
+  await assert.rejects(h.call("ptpp.search.filter", { jobId: started.jobId, filters: { minTime: 10.5 } }), /range/);
+  await assert.rejects(h.call("ptpp.search.filter", { jobId: started.jobId, filters: { statuses: ["invented"] } }), /statuses/);
 }
 
 {
@@ -381,6 +476,45 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   await assert.rejects(h.call("ptpp.movies.get", { imdbId: "anything" }), /Invalid/);
   h.advance(101);
   await assert.rejects(h.call("ptpp.movies.get", { candidateRef: result.items[0].candidateRef }), /expired/);
+}
+
+{
+  // A selected movie candidate binds one tracker search to the exact local
+  // suggestion. The candidate lookup must not call the provider a second time,
+  // and the identity must survive presentation.
+  const h = createHarness({ ttlMs: 100 });
+  const suggestions = await h.call("ptpp.movies.search", { query: "Same Title", count: 2 });
+  const candidateRef = suggestions.items[0].candidateRef;
+  h.advance(50);
+  const providerCallsBefore = h.calls.filter((call) => call.type === "queryMovieSuggestions").length;
+  const started = await h.call("ptpp.search.start", { candidateRef });
+  assert.equal(h.calls.filter((call) => call.type === "queryMovieSuggestions").length, providerCallsBefore, "candidate binding does not repeat movie lookup");
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  const trackerRequest = h.calls.find((call) => call.type === "getSiteSearchResult")!;
+  assert.equal(trackerRequest.data.keyword, "douban|1234567");
+  const staged = await h.call("ptpp.search.present", { jobId: started.jobId });
+  for (let i = 0; i < 150; i++) {
+    if ((await h.call("ptpp.search.status", { jobId: started.jobId })).status !== "running") break;
+    await sleep(2);
+  }
+  const presented = await h.registry.consumePresentation!(staged.presentationId) as any;
+  assert.equal(presented.movieIdentity.ids.douban, "1234567");
+  assert.equal(presented.movieIdentity.boundSearchTerm, "douban|1234567");
+  await assert.rejects(h.call("ptpp.search.start", { keyword: "Film", candidateRef }), /exactly one/);
+  const callsBeforeInvalid = h.calls.length;
+  await assert.rejects(h.call("ptpp.search.start", { candidateRef: "missing-candidate" }), /expired or not found/);
+  assert.equal(h.calls.length, callsBeforeInvalid, "invalid candidate is rejected before metadata or tracker requests");
+  h.advance(51);
+  await assert.rejects(h.call("ptpp.search.start", { candidateRef }), /expired or not found/);
+  const retried = await h.call("ptpp.search.retry", { jobId: started.jobId });
+  assert.equal(retried.job.keyword, "douban|1234567");
+  const retryPresentation = await h.call("ptpp.search.present", { jobId: retried.job.jobId });
+  for (let i = 0; i < 150; i++) {
+    if ((await h.call("ptpp.search.status", { jobId: retried.job.jobId })).status !== "running") break;
+    await sleep(2);
+  }
+  const retriedPayload = await h.registry.consumePresentation!(retryPresentation.presentationId) as any;
+  assert.deepEqual(retriedPayload.movieIdentity, presented.movieIdentity, "retry preserves the selected identity after its candidate reference expires");
 }
 
 {
