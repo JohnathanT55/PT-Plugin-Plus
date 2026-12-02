@@ -245,7 +245,7 @@ assert(
 );
 assert(aiDialog.includes("scrollChatToLatest"), "AI chat scrolling waits for the rendered message height before moving to the latest content");
 assert(
-  aiDialog.includes('v-if="actionFeedback" class="ai-chat-notice"') && aiDialog.includes(".ai-chat-notice {\n  flex: 0 0 auto;"),
+  aiDialog.includes('v-if="actionFeedback" class="ai-chat-notice"') && /\.ai-chat-notice \{\r?\n  flex: 0 0 auto;/.test(aiDialog),
   "confirmation feedback keeps its full rendered height in the chat flex layout",
 );
 assert(

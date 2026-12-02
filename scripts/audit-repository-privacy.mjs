@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const excludedRoots = ["legacy-mv2/", "dist-chrome/", "dist-firefox/", "node_modules/"];
+const excludedRoots = ["dist-chrome/", "dist-firefox/", "node_modules/"];
 const rules = [
   {
     label: "private IPv4 address",
@@ -59,4 +59,4 @@ if (findings.length > 0) {
   throw new Error(`Repository privacy audit failed:\n${findings.join("\n")}`);
 }
 
-console.log(`Privacy-audited ${repositoryFiles.length} repository files (legacy archive excluded).`);
+console.log(`Privacy-audited ${repositoryFiles.length} repository files.`);

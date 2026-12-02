@@ -11,5 +11,5 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": ["src/**/*.ts", "tests/mv3/run.ts", "tests/mv3/collection.ts"],
-  "exclude": ["dist-chrome", "dist-firefox", "legacy-mv2", "node_modules"]
+  "exclude": ["dist-chrome", "dist-firefox", "node_modules"]
 }
