@@ -126,6 +126,9 @@ assert.equal(lateReseed.status, "ok", "reseed.get can find a task beyond the fir
 const reseedDetail: any = await registry.handlers.get("ptpp.reseed.get")!({ taskId: "task1" });
 assert.equal(reseedDetail.status, "ok");
 assert.equal(reseedDetail.task.taskId, "task1");
+assert.equal(reseedDetail.task.directoryConfigured, true);
+assert.equal(reseedDetail.task.items[0].isBase, true);
+assert.equal(reseedDetail.task.items[0].itemIndex, 0);
 assert.equal("savePath" in reseedDetail.task, false);
 const missingReseed: any = await registry.handlers.get("ptpp.reseed.get")!({ taskId: "missing" });
 assert.equal(missingReseed.status, "not_found");

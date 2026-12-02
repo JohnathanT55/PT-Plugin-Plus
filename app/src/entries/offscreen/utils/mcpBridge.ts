@@ -3,7 +3,7 @@ import { BackupFields, type IConfigPiniaStorageSchema, type IKeepUploadTask, typ
 import type { IBackupData } from "@ptd/backupServer";
 import { entityList, getBackupServer, getBackupServerMetaData } from "@ptd/backupServer";
 import type { ITorrent } from "@ptd/site";
-import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
+import { getReseedTaskRevision, getReseedTaskRevisions, getReseedTargetRevision, reseedBaseTarget } from "@/shared/reseedRevision.ts";
 import {
   sanitizeAiContext,
   sanitizeAiHistory,
@@ -639,10 +639,17 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       return { status: failedCount ? "partial_failure" : "executed", totalCount: items.length, successCount, pendingCount, failedCount };
     }
     case "reseed.create": {
-      const task = value.task;
-      if (!task || typeof task !== "object" || Array.isArray(task)) throw new Error("task is required");
-      await sendMessage("createKeepUploadTask", task as IKeepUploadTask);
-      return { status: "executed" };
+      const task = value.task as IKeepUploadTask | undefined;
+      if (!task || typeof task.id !== "string" || !Array.isArray(task.items) || !task.items.length) throw new Error("task is required");
+      if (typeof value.expectedTargetRevision === "string") {
+        const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
+        const emptyTarget = { ...task, downloadOptions: { downloaderId: "" } as IKeepUploadTask["downloadOptions"] };
+        const target = reseedBaseTarget(metadata, emptyTarget, 0);
+        if (!target.downloaderId || value.expectedTargetRevision !== await getReseedTargetRevision(target)) return { status: "conflict" };
+      }
+      if (await sendMessage("getKeepUploadTaskById", task.id)) return { status: "conflict" };
+      await sendMessage("createKeepUploadTask", task);
+      return { status: "executed", taskId: task.id };
     }
     case "snapshots.create": {
       const snapshotId = commandString(value, "snapshotId", 200);
@@ -763,31 +770,50 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
         const taskIds = [...new Set([...requested, ...fallback])];
         if (!taskIds.length) throw new Error("taskId or taskIds is required");
         if (taskIds.length > 100) throw new Error("At most 100 reseed tasks can be deleted per operation");
+        const tasks = await sendMessage("getKeepUploadTasks", undefined);
+        const targets = tasks.filter((task) => taskIds.includes(task.id));
+        if (typeof value.expectedTaskRevision === "string" && (taskIds.length !== 1 || targets.length !== 1 ||
+          value.expectedTaskRevision !== await getReseedTaskRevision(targets[0]))) {
+          return { status: "conflict", totalCount: taskIds.length, successCount: 0, failedCount: taskIds.length };
+        }
+        if (value.expectedRevisions !== undefined && (targets.length !== taskIds.length ||
+          JSON.stringify(value.expectedRevisions) !== JSON.stringify(await getReseedTaskRevisions(targets)))) {
+          return { status: "conflict", totalCount: taskIds.length, successCount: 0, failedCount: taskIds.length };
+        }
+        const existing = new Set(targets.map((task) => task.id));
         let successCount = 0;
         let failedCount = 0;
         for (const taskId of taskIds) {
+          if (!existing.has(taskId)) { failedCount += 1; continue; }
           try { await sendMessage("deleteKeepUploadTask", taskId); successCount += 1; }
           catch { failedCount += 1; }
         }
         return { status: failedCount ? "partial_failure" : "executed", totalCount: taskIds.length, successCount, failedCount };
       }
-    case "reseed.clear":
+    case "reseed.clear": {
+      if (value.expectedRevisions !== undefined) {
+        const tasks = await sendMessage("getKeepUploadTasks", undefined);
+        if (JSON.stringify(value.expectedRevisions) !== JSON.stringify(await getReseedTaskRevisions(tasks))) return { status: "conflict" };
+      }
       await sendMessage("clearKeepUploadTasks", undefined);
       return { status: "executed" };
+    }
     case "reseed.update": {
       const taskId = commandString(value, "taskId", 240);
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       const next = structuredClone(task);
       const changed: string[] = [];
       const options = { ...next.downloadOptions };
       if (typeof value.downloaderId === "string" && value.downloaderId.trim()) {
         const downloaderId = value.downloaderId.trim().slice(0, 240);
-        options.downloaderId = downloaderId;
         const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
         const downloader = metadata?.downloaders?.[downloaderId];
-        if (downloader) options.clientName = downloader.name;
+        if (!downloader) return { status: "not_found", taskId, downloaderId };
+        options.downloaderId = downloaderId;
+        options.clientName = downloader.name;
         changed.push("downloaderId");
       }
       if (typeof value.savePath === "string") {
@@ -820,28 +846,18 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (itemIndex === 0) return { status: "no_change", taskId, itemIndex };
+      const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
+      const target = reseedBaseTarget(metadata, task, itemIndex);
+      if (typeof value.expectedTargetRevision === "string" && value.expectedTargetRevision !== await getReseedTargetRevision(target)) return { status: "conflict", taskId };
       const next = structuredClone(task);
       const selected = next.items[itemIndex];
       next.items.splice(itemIndex, 1);
       next.items.unshift(selected);
       next.title = selected.title;
       next.size = selected.size;
-      const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
-      const target = resolveSiteDownloadTarget(metadata, selected.site);
-      if (!target.requiresSelection && target.downloaderId && target.downloader) {
-        next.downloadOptions = {
-          ...next.downloadOptions,
-          downloaderId: target.downloaderId,
-          savePath: target.savePath || undefined,
-          clientName: target.downloader.name,
-          addTorrentOptions: {
-            ...next.downloadOptions.addTorrentOptions,
-            addAtPaused: !target.autoStart,
-            label: target.label || undefined,
-          },
-        };
-      }
+      next.downloadOptions = target;
       await sendMessage("updateKeepUploadTask", next);
       return { status: "executed", taskId, itemIndex };
     }
@@ -852,6 +868,7 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
@@ -900,6 +917,7 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
@@ -1008,6 +1026,17 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
   throw new Error("Unsupported PTPP command");
 }
 
+let reseedMutationTail: Promise<unknown> = Promise.resolve();
+function executeCommand(command: TMcpCommandName, input: unknown) {
+  if (command !== "reseed.create" && command !== "reseed.update" && command !== "reseed.set_base" && command !== "reseed.delete" && command !== "reseed.clear") {
+    return executeLocalCommand(command, input);
+  }
+  // All UI/MCP mutations read and replace the same storage object.
+  const execution = reseedMutationTail.then(() => executeLocalCommand(command, input));
+  reseedMutationTail = execution.catch(() => undefined);
+  return execution;
+}
+
 onMessage("executePtpCommand", async ({ data }) => {
   const requestedCommand = data?.command;
   if (typeof requestedCommand !== "string" || !Object.hasOwn(commandSummaries, requestedCommand)) throw new Error("Unknown PTPP command");
@@ -1017,9 +1046,9 @@ onMessage("executePtpCommand", async ({ data }) => {
   const capability = `ptpp.command.${command}`;
   // MCP action handlers already have the durable proposal/execute wrapper.
   // UI and scheduler calls enter here after their own visible confirmation.
-  if (source === "mcp" || source === "ai") return await executeLocalCommand(command, input);
+  if (source === "mcp" || source === "ai") return await executeCommand(command, input);
   try {
-    const result = await executeLocalCommand(command, input);
+    const result = await executeCommand(command, input);
     const classified = classifyMcpOperationOutcome(result);
     await operationService.recordCompleted({
       capability,

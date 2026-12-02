@@ -16,6 +16,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const metadata = () => ({
+  defaultDownloader: { id: "qb-fixture", folder: "/seed-root", tags: "" },
+  downloaders: { "qb-fixture": { id: "qb-fixture", name: "Fixture downloader", enabled: true } },
   sites: { alpha: { allowSearch: true }, beta: { allowSearch: true }, offline: { isOffline: true }, disabled: { allowSearch: false }, dead: {} },
   solutions: {
     movies: { id: "movies", name: "Movies", enabled: true, solutions: [{ id: "default", siteId: "alpha", searchEntries: {} }] },
@@ -30,18 +32,20 @@ const fixture = (id: number, title: string, seeders: number, size = 5 * 2 ** 30)
   url: "https://fixture.invalid/details/1", link: "https://fixture.invalid/download?passkey=do-not-export", username: "do-not-export",
 });
 
-function createHarness(options: Record<string, unknown> = {}, search?: (input: any) => Promise<unknown>) {
+function createHarness(options: Record<string, unknown> = {}, search?: (input: any) => Promise<unknown>, verify?: (torrent: any) => Promise<unknown> | unknown) {
   const calls: Array<{ type: string; data: any }> = [];
   const stored = metadata() as ReturnType<typeof metadata> & { snapshots: Record<string, any> };
   (stored as any).snapshots = {};
   const confirmationStore = new McpConfirmationStore({ createToken: () => `confirmation-${calls.length}` });
   const snapshotBodies = new Map<string, any>();
+  const reseedTasks = new Map<string, any>();
   let clock = 100;
   let id = 0;
   const registry = createMcpSearchCapabilities(async (type, data) => {
     calls.push({ type, data });
     if (type === "getExtStorage") return data === "metadata" ? stored : { searchEntity: { queueConcurrency: 1, treatTTQueryAsImdbSearch: true, forceImdbIdMatchFilter: true } };
     if (type === "getSiteSearchResult") return search ? search(data) : { status: EResultParseStatus.success, data: [fixture(1, "Film BluRay 1080p", 5), fixture(2, "Film BluRay 2160p", 10), fixture(3, "Film WEB-DL 1080p", 15)] };
+    if (type === "getTorrentInfoForVerification") return verify ? await verify(data) : { infoHash: "fixture-hash-private", name: "same-content", length: 100, files: [{ path: "folder/video.mkv", length: 100 }] };
     if (type === "queryMovieSuggestions") return { items: [
       { site: "douban", id: "1234567", title: "Same Title", year: "2020", searchTerm: "douban|1234567", sourceUrl: "https://fixture.invalid/secret" },
       { site: "douban", id: "1234568", title: "Same Title", year: "2022", searchTerm: "douban|1234568" },
@@ -50,6 +54,12 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
     if (type === "getMovieEntity") return { entity: { ids: { imdb: "tt1234567", douban: "1234567" }, title: { value: "Same Title", source: "douban" }, ratings: { imdb: { source: "imdb", score: 8, scale: 10, url: "https://fixture.invalid/secret" } }, poster: { value: "https://fixture.invalid/poster" } }, providers: { imdb: { provider: "imdb", state: "success", errorMessage: "cookie=secret" } } };
     if (type === "openOptionsPage") return true;
     if (type === "executePtpCommand") {
+      if ((data as any).command === "reseed.create") {
+        const task = (data as any).input.task;
+        assert.match((data as any).input.expectedTargetRevision, /^[a-f0-9]{64}$/);
+        reseedTasks.set(task.id, task);
+        return { status: "executed" };
+      }
       assert.equal((data as any).command, "snapshots.create");
       const { snapshotId, name, data: snapshotData } = (data as any).input;
       assert.equal(snapshotData.mcpSource, undefined, "transient MCP search references are not stored in snapshots");
@@ -69,6 +79,7 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
     },
     confirmationStore,
     snapshotBodies,
+    reseedTasks,
   };
 }
 
@@ -372,4 +383,124 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   await assert.rejects(h.call("ptpp.movies.get", { candidateRef: result.items[0].candidateRef }), /expired/);
 }
 
-console.log("MCP search workflow tests passed: shared plans, movie identity, bounded async jobs, filtering, failures, cancellation and privacy.");
+{
+  const h = createHarness();
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const input = { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:2`] };
+  const verified = await h.call("ptpp.reseed.verify", input);
+  assert.equal(verified.status, "verified", JSON.stringify(verified));
+  assert.equal(verified.verifiedCount, 2);
+  assert.equal(verified.failedCount, 0);
+  assert.equal(verified.targetReady, true);
+  assert(!JSON.stringify(verified).includes("fixture.invalid"));
+  assert(!JSON.stringify(verified).includes("fixture-hash-private"));
+  assert(!JSON.stringify(verified).includes("seed-root"));
+  assert(!JSON.stringify(verified).includes("Film BluRay"));
+  const verificationFetches = h.calls.filter((call) => call.type === "getTorrentInfoForVerification").length;
+  const malformedRefs = await h.call("ptpp.reseed.verify", { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:01`] });
+  assert.equal(malformedRefs.status, "not_ready");
+  assert.deepEqual(malformedRefs.reasons, { result_not_found: 1 });
+  assert.equal(h.calls.filter((call) => call.type === "getTorrentInfoForVerification").length, verificationFetches, "invalid refs are rejected before tracker fetches");
+  await assert.rejects(h.call("ptpp.reseed.verify", { ...input, resultRefs: [input.resultRefs[0], input.resultRefs[0]] }), /must be unique/);
+  await assert.rejects(h.call("ptpp.reseed.verify", { jobId: started.jobId, resultRefs: [`${started.jobId}:1`] }), /2 to 10/);
+  await assert.rejects(h.call("ptpp.reseed.verify", { jobId: started.jobId, resultRefs: Array.from({ length: 11 }, (_, index) => `${started.jobId}:${index + 1}`) }), /2 to 10/);
+
+  const descriptor = h.registry.descriptors.find(({ id }) => id === "ptpp.reseed.create");
+  assert.equal(descriptor?.kind, "action");
+  assert.equal(descriptor?.confirmation, "required");
+  const proposal = await h.call("ptpp.reseed.create", input);
+  assert.equal(proposal.status, "confirmation_required");
+  assert.equal(proposal.verifiedCount, 2);
+  assert.equal(h.reseedTasks.size, 0, "task is not persisted before approval");
+  assert(!JSON.stringify(proposal).includes("fixture.invalid"));
+  assert(!JSON.stringify(proposal).includes("fixture-hash-private"));
+  assert(!JSON.stringify(proposal).includes("seed-root"));
+  const approved = h.confirmationStore.approve(proposal.confirmationId);
+  const created = await h.call("ptpp.reseed.create", input, { confirmationToken: approved });
+  assert.equal(created.status, "executed");
+  assert.ok(created.taskId);
+  assert.equal(created.createdCount, 2);
+  assert.equal(h.reseedTasks.size, 1);
+  const task = [...h.reseedTasks.values()][0];
+  assert.equal(task.id, created.taskId);
+  assert.equal(task.downloadOptions.downloaderId, "qb-fixture");
+  assert.equal(task.downloadOptions.savePath, "/seed-root");
+  assert.deepEqual(task.items.map((item: any) => item.title), ["Film BluRay 1080p", "Film BluRay 2160p"]);
+  const replay = await h.call("ptpp.reseed.create", input, { confirmationToken: approved });
+  assert.notEqual(replay.status, "executed");
+  assert.equal(h.reseedTasks.size, 1, "an old approval cannot create another task");
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand" && call.data.command === "reseed.create").length, 1);
+}
+
+{
+  const files = [{ path: "folder/main.mkv", length: 80 }, { path: "folder/extra.mkv", length: 20 }];
+  const h = createHarness({}, undefined, async (torrent) => ({
+    infoHash: `different-hash-${torrent.id}`,
+    name: "folder",
+    length: 100,
+    files: torrent.id === 2 ? [...files].reverse() : files,
+  }));
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const result = await h.call("ptpp.reseed.verify", { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:2`] });
+  assert.equal(result.status, "verified", "different hashes can still match identical unordered file manifests");
+  assert.equal(result.verifiedCount, 2);
+}
+
+{
+  const h = createHarness({}, undefined, async (torrent) => {
+    if (torrent.id === 2) return { infoHash: "different-private-hash", name: "different", length: 200, files: [{ path: "other.mkv", length: 200 }] };
+    return { infoHash: "base-private-hash", name: "base", length: 100, files: [{ path: "base.mkv", length: 100 }] };
+  });
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const input = { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:2`] };
+  const result = await h.call("ptpp.reseed.verify", input);
+  assert.equal(result.status, "not_ready");
+  assert.equal(result.verifiedCount, 1);
+  assert.deepEqual(result.reasons, { torrent_mismatch: 1 });
+  const action = await h.call("ptpp.reseed.create", input);
+  assert.equal(action.status, "not_ready");
+  assert.equal(h.reseedTasks.size, 0, "mismatched torrents cannot be forced into a task");
+  assert.equal(h.calls.filter((call) => call.type === "executePtpCommand" && call.data.command === "reseed.create").length, 0);
+}
+
+{
+  const h = createHarness();
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const input = { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:2`] };
+  const proposal = await h.call("ptpp.reseed.create", input);
+  h.stored.defaultDownloader.folder = "/changed-after-confirmation";
+  const token = h.confirmationStore.approve(proposal.confirmationId);
+  const conflicted = await h.call("ptpp.reseed.create", input, { confirmationToken: token });
+  assert.equal(conflicted.status, "conflict", "changed download target invalidates the approved immutable plan");
+  assert.equal(h.reseedTasks.size, 0);
+}
+
+{
+  let verificationCount = 0;
+  const h = createHarness({}, undefined, async (torrent) => {
+    verificationCount++;
+    if (verificationCount > 2 && torrent.id === 2) {
+      return { infoHash: "changed-private-hash", name: "changed", length: 200, files: [{ path: "changed.mkv", length: 200 }] };
+    }
+    return { infoHash: "stable-private-hash", name: "same-content", length: 100, files: [{ path: "folder/video.mkv", length: 100 }] };
+  });
+  const started = await h.call("ptpp.search.start", { keyword: "Film" });
+  await until(() => h.calls.some((call) => call.type === "getSiteSearchResult"));
+  await sleep();
+  const input = { jobId: started.jobId, resultRefs: [`${started.jobId}:1`, `${started.jobId}:2`] };
+  const proposal = await h.call("ptpp.reseed.create", input);
+  const token = h.confirmationStore.approve(proposal.confirmationId);
+  const conflicted = await h.call("ptpp.reseed.create", input, { confirmationToken: token });
+  assert.equal(conflicted.status, "conflict", "a torrent that changes after confirmation must stop task creation");
+  assert.equal(h.reseedTasks.size, 0);
+}
+
+console.log("MCP search workflow tests passed: shared plans, movie identity, bounded async jobs, filtering, failures, reseed verification/confirmation and privacy.");

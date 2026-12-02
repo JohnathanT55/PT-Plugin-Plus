@@ -10,6 +10,8 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
+import { getReseedItemsSignature } from "@/shared/mcpBridge.ts";
+import { getReseedTaskRevision, getReseedTaskRevisions } from "@/shared/reseedRevision.ts";
 
 import NavButton from "@/options/components/NavButton.vue";
 import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
@@ -35,6 +37,12 @@ const editLabel = ref("");
 const editDownloader = computed(() => metadataStore.downloaders[editDownloaderId.value]);
 const editSavePathItems = computed(() => editDownloader.value?.suggestFolders ?? []);
 const editLabelItems = computed(() => editDownloader.value?.suggestTags ?? []);
+let loadGeneration = 0;
+
+const onStorageChanged: Parameters<typeof chrome.storage.local.onChanged.addListener>[0] = (changes) => {
+  if (!Object.prototype.hasOwnProperty.call(changes, "keepUploadTask")) return;
+  void loadTasks();
+};
 
 function publishMcpState() {
   setMcpPageState("reseed", {
@@ -77,18 +85,29 @@ const headers = [
 ];
 
 async function loadTasks() {
+  const generation = ++loadGeneration;
   loading.value = true;
   try {
-    tasks.value = await sendMessage("getKeepUploadTasks", undefined);
+    const nextTasks = await sendMessage("getKeepUploadTasks", undefined);
+    // An older request may resolve after a newer storage event. Do not let it
+    // overwrite the current page with stale rows or selections.
+    if (generation !== loadGeneration) return;
+    tasks.value = nextTasks;
+    const validIds = new Set(nextTasks.map((task) => task.id));
+    selectedTasks.value = selectedTasks.value.filter((id) => validIds.has(id));
+    expanded.value = expanded.value.filter((id) => validIds.has(String(id)));
   } catch (e) {
-    console.error("Failed to load keep upload tasks:", e);
-    tasks.value = [];
+    if (generation !== loadGeneration) return;
+    // Preserve the last known-good rows on transient storage/MCP failures so
+    // the UI does not falsely imply that all tasks disappeared.
+    console.warn("Failed to refresh reseed tasks");
   } finally {
-    loading.value = false;
+    if (generation === loadGeneration) loading.value = false;
   }
 }
 
 onMounted(() => {
+  chrome.storage.local.onChanged.addListener(onStorageChanged);
   loadTasks();
   publishMcpState();
 });
@@ -97,17 +116,31 @@ watch(
   publishMcpState,
   { deep: true },
 );
-onBeforeUnmount(() => clearMcpPageState("reseed"));
+onBeforeUnmount(() => {
+  chrome.storage.local.onChanged.removeListener(onStorageChanged);
+  loadGeneration += 1;
+  clearMcpPageState("reseed");
+});
 
 async function deleteTask(task: IKeepUploadTask) {
   if (!confirm(t("KeepUploadTask.deleteConfirm"))) return;
 
   try {
-    await sendMessage("executePtpCommand", { command: "reseed.delete", input: { taskId: task.id }, source: "ui" });
-    tasks.value = tasks.value.filter((t) => t.id !== task.id);
-    selectedTasks.value = selectedTasks.value.filter((id) => id !== task.id);
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.delete",
+      input: { taskId: task.id, expectedTaskRevision: await getReseedTaskRevision(task) },
+      source: "ui",
+    }) as { status?: string; failedCount?: number } | undefined;
+    if (result?.status && result.status !== "executed" && result.status !== "partial_failure") throw new Error("reseed delete failed");
+    await loadTasks();
+    if (tasks.value.some((current) => current.id === task.id)) {
+      selectedTasks.value = [...new Set([...selectedTasks.value, task.id])];
+      runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "warning" });
+      return;
+    }
     runtimeStore.showSnakebar(t("KeepUploadTask.deleteSuccess"), { color: "success" });
   } catch (e) {
+    await loadTasks();
     runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "error" });
   }
 }
@@ -117,29 +150,37 @@ async function deleteSelectedTasks() {
   if (!confirm(t("KeepUploadTask.deleteSelectedConfirm", { count: selectedTasks.value.length }))) return;
 
   try {
-    const selectedIds = new Set(selectedTasks.value);
-    const ids = [...selectedIds];
+    const ids = [...new Set(selectedTasks.value)];
+    const selected = tasks.value.filter((task) => ids.includes(task.id));
+    if (selected.length !== ids.length) {
+      await loadTasks();
+      runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "warning" });
+      return;
+    }
+    const revisions = await getReseedTaskRevisions(selected);
     let failedCount = 0;
     for (let offset = 0; offset < ids.length; offset += 100) {
       const batch = ids.slice(offset, offset + 100);
+      const batchRevisions = revisions.filter((item) => batch.includes(item.taskId));
       const result = await sendMessage("executePtpCommand", {
         command: "reseed.delete",
-        input: { taskIds: batch },
+        input: { taskIds: batch, expectedRevisions: batchRevisions },
         source: "ui",
       }) as { status?: string; successCount?: number; failedCount?: number } | undefined;
       if (result?.status !== "executed" && result?.status !== "partial_failure") throw new Error("reseed delete failed");
       failedCount += Number(result.failedCount ?? 0);
     }
-    if (failedCount > 0) {
-      await loadTasks();
-      selectedTasks.value = [];
+    await loadTasks();
+    const remaining = ids.filter((id) => tasks.value.some((task) => task.id === id));
+    if (failedCount > 0 || remaining.length > 0) {
+      // Reconciliation retains only failed rows, so the user can retry them.
+      selectedTasks.value = remaining;
       runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "warning" });
       return;
     }
-    tasks.value = tasks.value.filter((task) => !selectedIds.has(task.id));
-    selectedTasks.value = [];
     runtimeStore.showSnakebar(t("KeepUploadTask.deleteSuccess"), { color: "success" });
   } catch (e) {
+    await loadTasks();
     runtimeStore.showSnakebar(t("KeepUploadTask.deleteError"), { color: "error" });
   }
 }
@@ -148,11 +189,16 @@ async function clearAllTasks() {
   if (!confirm(t("KeepUploadTask.clearConfirm"))) return;
 
   try {
-    await sendMessage("executePtpCommand", { command: "reseed.clear", input: {}, source: "ui" });
-    tasks.value = [];
-    selectedTasks.value = [];
+    const result = await sendMessage("executePtpCommand", {
+      command: "reseed.clear",
+      input: { expectedRevisions: await getReseedTaskRevisions(tasks.value) },
+      source: "ui",
+    }) as { status?: string } | undefined;
+    if (result?.status !== "executed") throw new Error("reseed clear failed");
+    await loadTasks();
     runtimeStore.showSnakebar(t("KeepUploadTask.clearSuccess"), { color: "success" });
   } catch (e) {
+    await loadTasks();
     runtimeStore.showSnakebar(t("KeepUploadTask.clearError"), { color: "error" });
   }
 }
@@ -177,7 +223,12 @@ async function sendReseed(task: IKeepUploadTask, mode: "base" | "others" | "all"
   try {
     const result = await sendMessage("executePtpCommand", {
       command: "reseed.send",
-      input: { taskId: task.id, mode },
+      input: {
+        taskId: task.id,
+        mode,
+        expectedItemsSignature: getReseedItemsSignature(task.items),
+        expectedTaskRevision: await getReseedTaskRevision(task),
+      },
       source: "ui",
     }) as { status?: string; totalCount?: number; failedCount?: number };
     if (result?.status !== "executed" && result?.status !== "queued") {
@@ -218,6 +269,7 @@ async function saveTaskDownloadOptions() {
       command: "reseed.update",
       input: {
         taskId: task.id,
+        expectedTaskRevision: await getReseedTaskRevision(task),
         downloaderId: editDownloaderId.value,
         savePath: editSavePath.value,
         label: editLabel.value,
@@ -244,7 +296,12 @@ async function setAsBaseTorrent(task: IKeepUploadTask, itemIndex: number) {
   try {
     const result = await sendMessage("executePtpCommand", {
       command: "reseed.set_base",
-      input: { taskId: task.id, itemIndex },
+      input: {
+        taskId: task.id,
+        itemIndex,
+        expectedItemsSignature: getReseedItemsSignature(task.items),
+        expectedTaskRevision: await getReseedTaskRevision(task),
+      },
       source: "ui",
     }) as { status?: string };
     if (result?.status !== "executed") throw new Error(result?.status || "set base failed");
@@ -278,7 +335,7 @@ async function copyLinksToClipboard(task: IKeepUploadTask) {
   try {
     const result = await sendMessage("executePtpCommand", {
       command: "reseed.copy_links",
-      input: { taskId: task.id },
+      input: { taskId: task.id, expectedItemsSignature: getReseedItemsSignature(task.items) },
       source: "ui",
     }) as { status?: string; copiedCount?: number };
     if (result?.status !== "executed") throw new Error(result?.status || "clipboard copy failed");

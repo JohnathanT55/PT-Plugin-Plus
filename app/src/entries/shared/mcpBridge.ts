@@ -103,6 +103,8 @@ export type TMcpCapabilityName =
   | "ptpp.download_history.list"
   | "ptpp.reseed.list"
   | "ptpp.reseed.get"
+  | "ptpp.reseed.verify"
+  | "ptpp.reseed.create"
   | "ptpp.snapshots.list"
   | "ptpp.snapshots.get"
   | "ptpp.snapshots.open"

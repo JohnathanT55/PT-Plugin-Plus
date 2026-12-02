@@ -348,7 +348,8 @@ async function createKeepUploadTask() {
       })) as IKeepUploadTaskItem[],
     };
 
-    await sendMessage("executePtpCommand", { command: "reseed.create", input: { task }, source: "ui" });
+    const result = await sendMessage("executePtpCommand", { command: "reseed.create", input: { task }, source: "ui" }) as { status?: string } | undefined;
+    if (result?.status !== "executed") throw new Error("The reseed task was not saved");
     runtimeStore.showSnakebar(t("SearchEntity.KeepUploadDialog.createSuccess"), { color: "success" });
     closeDialog();
   } catch (e) {

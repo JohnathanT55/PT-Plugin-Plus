@@ -70,6 +70,13 @@ assert.doesNotMatch(clientView, /filters:[\s\S]*?columns: \(\(configStore\.table
 const reseedView = readFileSync("app/src/entries/options/views/Overview/KeepUploadTask/Index.vue", "utf8");
 assert.match(reseedView, /setMcpPageState\("reseed",[\s\S]*?filters:[\s\S]*?sortBy:[\s\S]*?page:[\s\S]*?itemsPerPage:[\s\S]*?columns:/);
 assert.match(reseedView, /v-model:page="tablePage"/);
+assert.match(reseedView, /chrome\.storage\.local\.onChanged\.addListener\(onStorageChanged\)/, "reseed page reloads after external storage writes");
+assert.match(reseedView, /generation !== loadGeneration/, "reseed loads ignore stale asynchronous responses");
+assert.match(reseedView, /selectedTasks\.value = selectedTasks\.value\.filter\(\(id\) => validIds\.has\(id\)\)/, "reseed selection follows current task IDs after refresh");
+assert.match(reseedView, /Preserve the last known-good rows on transient storage\/MCP failures/, "transient reseed refresh failures do not erase the last known state");
+assert.match(reseedView, /expectedRevisions: batchRevisions/, "reseed batch deletion binds to the exact displayed task revisions");
+assert.match(reseedView, /expectedTaskRevision: await getReseedTaskRevision\(task\)/, "reseed row actions reject stale displayed tasks");
+assert.match(reseedView, /const remaining = ids\.filter\(\(id\) => tasks\.value\.some\(\(task\) => task\.id === id\)\)/, "partial reseed deletion keeps only surviving task selections");
 
 const bridgeView = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
 assert.match(

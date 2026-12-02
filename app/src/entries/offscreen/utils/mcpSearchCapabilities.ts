@@ -7,7 +7,10 @@ import type { ISocialMovieSuggestion } from "../../../packages/social/movieSugge
 import { redactMcpText } from "../../shared/mcpRedaction.ts";
 import { resolveSearchSolution } from "../../shared/searchPlan.ts";
 import { resolveSiteDownloadTarget } from "../../shared/downloadTarget.ts";
+import { digestRevision, getReseedTargetRevision } from "../../shared/reseedRevision.ts";
 import type { IDownloadTorrentOption } from "../../shared/types.ts";
+import type { IKeepUploadTask } from "../../shared/types.ts";
+import type { ITorrentInfoForVerification } from "../../messages.ts";
 import type { IMcpCapabilityDescriptor, IMcpSearchPresentationPayload, TMcpCapabilityName } from "../../shared/mcpBridge.ts";
 import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
@@ -218,6 +221,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   const requestQueue = new PQueue({ concurrency: 3 });
   let expirationTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingSnapshotPlans = new Map<string, string>();
+  const pendingReseedPlans = new Map<string, { fingerprint: string; task: IKeepUploadTask; expiresAt: number }>();
   const handlers = new Map<TMcpCapabilityName, (input: unknown) => Promise<unknown>>();
   const descriptors: IMcpCapabilityDescriptor[] = [];
   const register = (id: string, kind: "query" | "action", description: string, inputSchema: JsonObject, handler: (input: unknown, request?: import("../../shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>, confirmation: "none" | "required" = "none") => {
@@ -228,10 +232,11 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     for (const [id, job] of jobs) if (job.expiresAt <= now()) { job.status = "cancelled"; job.queue.clear(); jobs.delete(id); }
     for (const [id, candidate] of candidates) if (candidate.expiresAt <= now()) candidates.delete(id);
     for (const [id, presentation] of presentations) if (presentation.expiresAt <= now()) presentations.delete(id);
+    for (const [id, plan] of pendingReseedPlans) if (plan.expiresAt <= now()) pendingReseedPlans.delete(id);
   }
   function scheduleExpiry() {
     if (expirationTimer) clearTimeout(expirationTimer);
-    const expiryDates = [...jobs.values(), ...candidates.values(), ...presentations.values()].map((value) => value.expiresAt);
+    const expiryDates = [...jobs.values(), ...candidates.values(), ...presentations.values(), ...pendingReseedPlans.values()].map((value) => value.expiresAt);
     if (!expiryDates.length) return;
     expirationTimer = setTimeout(() => { prune(); scheduleExpiry(); }, Math.max(1, Math.min(...expiryDates) - now()));
     // Browser timers need no special handling; deterministic Node tests should
@@ -435,6 +440,207 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     pendingDownloadPlans.delete(approved.confirmationId);
     if (expected !== plan.fingerprint || plan.missingRefs.length || plan.failures.length) return { status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan: plan.summary };
     return await executeDownloadPlan(plan);
+  }, "required");
+
+  type ReseedInput = { jobId: string; resultRefs: string[] };
+  type ReseedFailureReason = "result_not_found" | "torrent_fetch_failed" | "verification_timeout" | "invalid_torrent_info" | "torrent_mismatch" | "download_target_unavailable" | "download_target_ambiguous";
+  type ReseedPlan = { input: ReseedInput; task: IKeepUploadTask; fingerprint: string; verifiedCount: number; siteCount: number; targetReady: boolean; reasonCounts: Partial<Record<ReseedFailureReason, number>> };
+  const reseedSchema = objectSchema({
+    jobId: idSchema,
+    resultRefs: { type: "array", items: idSchema, minItems: 2, maxItems: 10 },
+  }, ["jobId", "resultRefs"]);
+  const parseReseedInput = (raw: unknown): ReseedInput => {
+    const value = record(raw, ["jobId", "resultRefs"]);
+    const jobId = text(value.jobId, 100, true)!;
+    if (!Array.isArray(value.resultRefs) || value.resultRefs.length < 2 || value.resultRefs.length > 10) throw new Error("resultRefs must contain 2 to 10 items");
+    const resultRefs = value.resultRefs.map((item) => text(item, 160, true)!);
+    if (new Set(resultRefs).size !== resultRefs.length) throw new Error("resultRefs must be unique");
+    return { jobId, resultRefs };
+  };
+  const isValidVerification = (info: ITorrentInfoForVerification | undefined): info is ITorrentInfoForVerification => Boolean(
+    info && typeof info.name === "string" && info.name.trim() && Number.isFinite(info.length) && info.length > 0 &&
+    Array.isArray(info.files) && info.files.length > 0 && info.files.every((file) => typeof file.path === "string" && file.path.length > 0 && Number.isFinite(file.length) && file.length >= 0),
+  );
+  const sameTorrentContent = (left: ITorrentInfoForVerification, right: ITorrentInfoForVerification): boolean => {
+    if (left.infoHash && right.infoHash && left.infoHash.toLowerCase() === right.infoHash.toLowerCase()) return true;
+    if (left.name !== right.name || left.length !== right.length || left.files.length !== right.files.length) return false;
+    const signature = (files: ITorrentInfoForVerification["files"]) => files.map(({ path, length }) => `${path}\u0000${length}`).sort();
+    const otherFiles = signature(right.files);
+    return signature(left.files).every((file, index) => file === otherFiles[index]);
+  };
+  const buildReseedPlan = async (raw: unknown): Promise<ReseedPlan> => {
+    const input = parseReseedInput(raw);
+    const job = jobById(input.jobId);
+    if (job.status === "running") throw new Error("Search is still running; wait for it to finish before verifying reseed candidates");
+    if (job.status !== "completed" && job.status !== "partial") throw new Error("Only completed search results can be used for reseed verification");
+
+    const selected: Array<{ resultRef: string; raw: JsonObject; siteId: string }> = [];
+    const reasons: ReseedFailureReason[] = [];
+    for (const resultRef of input.resultRefs) {
+      const match = /^([^:]+):(\d+)$/.exec(resultRef);
+      const index = match?.[1] === job.jobId ? Number(match[2]) - 1 : -1;
+      const entry = index >= 0 ? job.internalResults[index] : undefined;
+      if (!entry || !Number.isInteger(index) || index < 0 || resultRef !== `${job.jobId}:${index + 1}`) {
+        reasons.push("result_not_found");
+        continue;
+      }
+      selected.push({ resultRef, raw: entry.raw, siteId: entry.siteId });
+    }
+
+    // Invalid references fail as a set: do not fetch even the valid subset.
+    // This prevents a malformed selection from triggering hidden tracker work.
+    if (reasons.length) {
+      return {
+        input,
+        task: { id: createId(), time: now(), title: "", size: 0, downloadOptions: { downloaderId: "" as any }, items: [] },
+        fingerprint: confirmationFingerprint({ input, invalidReferenceCount: reasons.length }),
+        verifiedCount: 0,
+        siteCount: 0,
+        targetReady: false,
+        reasonCounts: { result_not_found: reasons.length },
+      };
+    }
+
+    const storedMetadata = await metadata();
+    let resolvedTarget: ReturnType<typeof resolveSiteDownloadTarget> | undefined;
+    let reasonCounts: ReseedPlan["reasonCounts"] = {};
+    const addReason = (reason: ReseedFailureReason) => { reasonCounts[reason] = (reasonCounts[reason] ?? 0) + 1; };
+    reasons.forEach(addReason);
+    const verified: Array<{ entry: typeof selected[number]; info: ITorrentInfoForVerification }> = [];
+    let baseInfo: ITorrentInfoForVerification | undefined;
+    const deadline = performance.now() + 25_000; // Keep the whole check within the bridge request budget.
+
+    // Sequentially fetch at most ten torrent files. This avoids bursts against
+    // trackers and mirrors the UI's content-verification rule without allowing
+    // its manual “add anyway” bypass.
+    for (const entry of selected) {
+      let info: ITorrentInfoForVerification | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      try {
+        info = await Promise.race([
+          sendMessage("getTorrentInfoForVerification", { ...entry.raw, site: entry.siteId }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => { timedOut = true; reject(new Error("verification timeout")); }, Math.max(0, deadline - performance.now()));
+          }),
+        ]) as ITorrentInfoForVerification;
+      } catch {
+        if (timedOut) { addReason("verification_timeout"); break; }
+        addReason("torrent_fetch_failed");
+        continue;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (!isValidVerification(info)) {
+        addReason("invalid_torrent_info");
+        continue;
+      }
+      if (!baseInfo) baseInfo = info;
+      else if (!sameTorrentContent(baseInfo, info)) {
+        addReason("torrent_mismatch");
+        continue;
+      }
+      verified.push({ entry, info });
+    }
+
+    if (selected.length === input.resultRefs.length && selected.length >= 2 && verified.length === selected.length) {
+      const first = selected[0];
+      resolvedTarget = resolveSiteDownloadTarget(storedMetadata, first.siteId);
+      if (!resolvedTarget.downloaderId || !resolvedTarget.downloader?.enabled || resolvedTarget.requiresSelection) {
+        addReason(resolvedTarget.requiresSelection ? "download_target_ambiguous" : "download_target_unavailable");
+      }
+    }
+
+    const verifiedCount = verified.length;
+    const siteCount = new Set(selected.map(({ siteId }) => siteId)).size;
+    const targetReady = Boolean(resolvedTarget?.downloaderId && resolvedTarget.downloader?.enabled && !resolvedTarget.requiresSelection);
+    const safeInputSummary = { jobId: input.jobId, resultRefs: input.resultRefs };
+    const fingerprint = await digestRevision(confirmationFingerprint({
+      input: safeInputSummary,
+      rows: verified.map(({ entry, info }) => ({
+        ref: entry.resultRef, site: entry.siteId,
+        torrent: { hash: info.infoHash ?? "", name: info.name, length: info.length, files: info.files },
+        item: { id: entry.raw.id ?? null, title: entry.raw.title ?? null, size: entry.raw.size ?? null, url: entry.raw.url ?? null, link: entry.raw.link ?? null },
+      })),
+      target: targetReady ? { downloaderId: resolvedTarget!.downloaderId, savePath: resolvedTarget!.savePath, label: resolvedTarget!.label, autoStart: resolvedTarget!.autoStart } : null,
+    }));
+    const firstEntry = selected[0];
+    const downloader = resolvedTarget?.downloader;
+    const task: IKeepUploadTask = {
+      id: createId(),
+      time: now(),
+      title: String(firstEntry?.raw.title ?? "Unknown"),
+      size: byteSize(firstEntry?.raw.size),
+      downloadOptions: {
+        downloaderId: resolvedTarget?.downloaderId ?? "",
+        ...(resolvedTarget?.savePath ? { savePath: resolvedTarget.savePath } : {}),
+        ...(downloader?.name ? { clientName: downloader.name } : {}),
+        addTorrentOptions: {
+          addAtPaused: !(resolvedTarget?.autoStart ?? true),
+          ...(resolvedTarget?.label ? { label: resolvedTarget.label } : {}),
+        },
+      },
+      items: selected.map(({ raw, siteId }) => ({
+        site: siteId,
+        title: String(raw.title ?? ""),
+        ...(typeof raw.subTitle === "string" ? { subTitle: raw.subTitle } : {}),
+        ...(typeof raw.category === "string" || typeof raw.category === "number" ? { category: raw.category } : {}),
+        link: String(raw.url ?? ""),
+        url: String(raw.link ?? ""),
+        size: byteSize(raw.size),
+        ...(typeof raw.seeders === "number" ? { seeders: raw.seeders } : {}),
+        ...(typeof raw.leechers === "number" ? { leechers: raw.leechers } : {}),
+      })),
+    };
+    return { input, task, fingerprint, verifiedCount, siteCount, targetReady, reasonCounts };
+  };
+  const publicReseedReport = (plan: ReseedPlan) => ({
+    verifiedCount: plan.verifiedCount,
+    requestedCount: plan.input.resultRefs.length,
+    failedCount: plan.input.resultRefs.length - plan.verifiedCount,
+    siteCount: plan.siteCount,
+    reasons: plan.reasonCounts,
+    targetReady: plan.targetReady,
+  });
+  register("ptpp.reseed.verify", "query", "按种子哈希或文件清单校验搜索结果，并检查首个种子的下载目标；只在用户要求时获取种子元数据，不返回链接、哈希或路径。", reseedSchema, async (input) => {
+    const plan = await buildReseedPlan(input);
+    return { status: plan.verifiedCount === plan.input.resultRefs.length && !Object.keys(plan.reasonCounts).length ? "verified" : "not_ready", ...publicReseedReport(plan) };
+  });
+  register("ptpp.reseed.create", "action", "仅对至少两个种子校验通过的搜索结果创建辅种任务；固定采用首个结果的站点下载目标，确认后会重新校验，失败或目标变化均不会创建。", reseedSchema, async (input, request) => {
+    const plan = await buildReseedPlan(input);
+    const capability = "ptpp.reseed.create" as TMcpCapabilityName;
+    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
+    const approved = token ? options.confirmationStore?.consume(token, capability, plan.input) : undefined;
+    const ready = plan.verifiedCount === plan.input.resultRefs.length && plan.targetReady && !Object.keys(plan.reasonCounts).length;
+    if (!ready) {
+      if (approved) pendingReseedPlans.delete(approved.confirmationId);
+      return { status: approved ? "conflict" : "not_ready", ...publicReseedReport(plan) };
+    }
+    if (!approved) {
+      const pending = options.confirmationStore?.create(capability, plan.input, `创建包含 ${plan.verifiedCount} 个一致种子的辅种任务`, [
+        { path: "verifiedTorrentCount", before: 0, after: plan.verifiedCount },
+        { path: "siteCount", before: undefined, after: plan.siteCount },
+        { path: "downloaderId", before: undefined, after: plan.task.downloadOptions.downloaderId },
+        { path: "savePathConfigured", before: undefined, after: Boolean(plan.task.downloadOptions.savePath) },
+      ]);
+      if (!pending) throw new Error("confirmation store unavailable");
+      pendingReseedPlans.set(pending.confirmationId, { fingerprint: plan.fingerprint, task: plan.task, expiresAt: pending.expiresAt });
+      while (pendingReseedPlans.size > 50) pendingReseedPlans.delete(pendingReseedPlans.keys().next().value!);
+      scheduleExpiry();
+      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, ...publicReseedReport(plan), requiresConfirmation: true };
+    }
+    const expected = pendingReseedPlans.get(approved.confirmationId);
+    pendingReseedPlans.delete(approved.confirmationId);
+    if (!expected || expected.fingerprint !== plan.fingerprint) return { status: "conflict", message: "种子校验或下载目标在确认后发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
+    const expectedTargetRevision = await getReseedTargetRevision(expected.task.downloadOptions);
+    const saved = await sendMessage("executePtpCommand", {
+      command: "reseed.create",
+      input: { task: expected.task, expectedTargetRevision },
+      source: "mcp",
+    }) as { status?: string } | undefined;
+    if (saved?.status === "conflict") return { status: "conflict", message: "下载目标在写入时发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
+    if (saved?.status !== "executed") throw new Error("Reseed task was not created");
+    return { status: "executed", taskId: expected.task.id, createdCount: expected.task.items.length, siteCount: plan.siteCount };
   }, "required");
 
   register("ptpp.movies.search", "query", "查询影片候选（片名、年份、IMDb/豆瓣 ID）。多个同名候选时请让用户选择，不猜测影片。", objectSchema({ query: stringSchema, count: { type: "integer", minimum: 1, maximum: 10 } }, ["query"]), async (input) => {
