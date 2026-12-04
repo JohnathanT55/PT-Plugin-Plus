@@ -74,6 +74,10 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
     ], failed: false };
     if (type === "getMovieSuggestionDetails") return { item: { ...(data as any).item, imdbId: "tt1234567", searchTerm: "imdb|tt1234567" } };
     if (type === "getMovieEntity") return { entity: { ids: { imdb: "tt1234567", douban: "1234567" }, title: { value: "Same Title", source: "douban" }, ratings: { imdb: { source: "imdb", score: 8, scale: 10, url: "https://fixture.invalid/secret" } }, poster: { value: "https://fixture.invalid/poster" } }, providers: { imdb: { provider: "imdb", state: "success", errorMessage: "cookie=secret" } } };
+    if (type === "getSocialRecommendations") return { hasFailedSources: true, items: [
+      { id: "321", site: "douban", category: "movie", title: "Recommended Film", titles: ["Recommended Film"], sourceUrl: "https://fixture.invalid/recommendation", releaseYear: "2026", summary: "safe summary", ratingScore: 8.2, ratingCount: 100 },
+      { id: "654", site: "bangumi", category: "anime", title: "Recommended Anime", titles: ["Recommended Anime"], sourceUrl: "https://fixture.invalid/anime", releaseYear: "2025" },
+    ] };
     if (type === "openOptionsPage") return true;
     if (type === "executePtpCommand") {
       if ((data as any).command === "reseed.create") {
@@ -472,10 +476,35 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   assert.equal(details.ratings[0].score, 8);
   assert(!JSON.stringify(details).includes("secret"));
   assert(!JSON.stringify(details).includes("fixture.invalid"));
+  const refreshedDetails = await h.call("ptpp.movies.get", { candidateRef: result.items[0].candidateRef, refresh: true, providers: ["omdb"] });
+  assert.equal(refreshedDetails.stale, false);
+  const movieRefreshCall = h.calls.filter((call) => call.type === "getMovieEntity").at(-1)!;
+  assert.deepEqual(movieRefreshCall.data.forceProviders, ["omdb"]);
+  assert.equal(movieRefreshCall.data.allowStale, false);
+  const recommendations = await h.call("ptpp.movies.recommendations", { category: "movie", count: 1 });
+  assert.equal(recommendations.items.length, 1);
+  assert.equal(recommendations.items[0].title, "Recommended Film");
+  assert.equal(recommendations.items[0].category, "movie");
+  assert(!JSON.stringify(recommendations).includes("fixture.invalid"));
+  await h.call("ptpp.movies.recommendations", { flush: true, category: "anime" });
   await assert.rejects(h.call("ptpp.movies.get", { imdbId: "tt1234567", doubanId: "1234567" }), /Choose/);
   await assert.rejects(h.call("ptpp.movies.get", { imdbId: "anything" }), /Invalid/);
   h.advance(101);
   await assert.rejects(h.call("ptpp.movies.get", { candidateRef: result.items[0].candidateRef }), /expired/);
+}
+
+{
+  const h = createHarness();
+  const recommendations = await h.call("ptpp.movies.recommendations", { category: "movie", count: 5 });
+  assert.equal(recommendations.items.length, 1);
+  assert.equal(recommendations.items[0].title, "Recommended Film");
+  assert.equal(recommendations.items[0].candidateRef.length > 0, true);
+  assert.equal(recommendations.items[0].sourceUrl, undefined, "recommendation source URLs stay local");
+  assert.equal(recommendations.hasFailedSources, true);
+  const refreshed = await h.call("ptpp.movies.recommendations", { flush: true, category: "anime" });
+  assert.equal(refreshed.items.length, 1);
+  assert.equal(refreshed.refreshed, true);
+  assert.equal(h.calls.filter((call) => call.type === "getSocialRecommendations").length, 2);
 }
 
 {

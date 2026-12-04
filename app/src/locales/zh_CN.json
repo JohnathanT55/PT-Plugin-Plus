@@ -574,6 +574,8 @@
       "tvmaze": "TVMaze"
     },
     "providerFailed": "请求失败",
+    "providerSkipped": "未返回可用资料",
+    "providerSkippedSummary": "部分资料来源没有匹配结果",
     "rating": {
       "douban": "豆瓣",
       "imdb": "IMDb",

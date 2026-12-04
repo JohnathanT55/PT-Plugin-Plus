@@ -55,6 +55,8 @@ S3 已完成搜索高级筛选和显示：`search.filter` 支持状态、标签�
 
 S4 AI 搜索验收（已完成）：明确选择的影片候选以 `candidateRef` 绑定至搜索，保留影片身份并避免同名误选。桥接在搜索启动后接续进度、结果和页面展示；运行中不当作空结果，空结果/失败不自动打开空页面，搜索引用不跨对话复用。按当前对话的明确指令控制搜索任务，下载预检只读取结果和下载目标，不提交下载。自动测试与隔离 Chrome + 本地合成站点端到端测试均已通过。
 
+S5 影片资料与辅助操作（已完成）：`movies.get` 支持显式刷新和白名单 provider 重试，返回有界的资料、评分、缓存/陈旧状态和 provider 状态；资料卡显示无匹配来源而不是静默空白。`movies.recommendations` 支持类别过滤、刷新、失败来源标记和短期候选引用，来源 URL 不跨 MCP。自动测试通过；当前构建的隔离 Chrome 联调复用了 S4 合成站点 AI 搜索闭环，资料卡状态由自动契约测试覆盖。
+
 ### B3：快照、历史、收藏、辅种和下载器
 
 `snapshots.list/get/open`、`snapshots.rename/delete/clear`、`download_history.list/get`、`download_history.retry`、`download_history.delete/clear`、`collections.list/get/search`、`collections.update`、`collections.delete/clear`、`collection_groups.save/delete/default/assign`、`reseed.list/get`、`reseed.update/set_base`、`reseed.send/copy_links`、`reseed.delete/clear`、`downloaders.list/status/torrents`、`downloaders.pause/resume/delete`、`downloads.import`、`downloaders.display`。

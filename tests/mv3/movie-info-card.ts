@@ -35,6 +35,8 @@ assert(
 assert(movieCard.includes('aria-live="polite"'), "cache and refresh status is announced accessibly");
 assert(movieCard.includes("posterFailed"), "poster failures have an explicit placeholder path");
 assert(movieCard.includes("failedProviders"), "partial provider failure remains visible without hiding good data");
+assert(movieCard.includes("skippedProviders"), "provider no-match states remain visible to users");
+assert(movieCard.includes("MovieInfoCard.providerSkippedSummary"), "provider no-match state has a localized summary");
 assert(movieCard.includes("MovieInfoCard.updatedAt"), "cached movie information exposes its update time");
 assert(movieCard.includes('locale.value.replace("_", "-")'), "Vue locale IDs are normalized for the Intl API");
 assert(movieCard.includes("@media (max-width: 760px)"), "the archived-style card has a narrow layout");

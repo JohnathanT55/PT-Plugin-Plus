@@ -3,8 +3,9 @@ import { EResultParseStatus } from "../../../packages/site/types/base.ts";
 import { ETorrentStatus } from "../../../packages/site/types/torrent.ts";
 import type { ISiteMetadata } from "@ptd/site";
 import { createMovieIdentityFromSuggestion, normalizeMovieExternalIds, parseDirectMovieIdentity } from "../../../packages/social/movieEntity.ts";
-import type { IMovieSearchIdentity } from "../../../packages/social/movieEntity.ts";
+import type { IMovieSearchIdentity, TMovieProviderName } from "../../../packages/social/movieEntity.ts";
 import type { ISocialMovieSuggestion } from "../../../packages/social/movieSuggestions.ts";
+import type { ISocialRecommendationItem, TSocialRecommendationCategory } from "../../../packages/social/recommendations.ts";
 import { redactMcpText } from "../../shared/mcpRedaction.ts";
 import { resolveSearchSolution } from "../../shared/searchPlan.ts";
 import { resolveSiteDownloadTarget } from "../../shared/downloadTarget.ts";
@@ -139,6 +140,18 @@ function safeMovie(item: ISocialMovieSuggestion, candidateRef?: string): JsonObj
     year: item.year ? redactMcpText(item.year, 16) : undefined, imdbId: normalizeMovieExternalIds({ imdb: item.imdbId }).imdb,
     searchTerm: redactMcpText(item.searchTerm, 240),
     ratingScore: item.ratingScore, ratingCount: item.ratingCount,
+  };
+}
+function safeRecommendation(item: ISocialRecommendationItem): JsonObject {
+  return {
+    id: redactMcpText(item.id, 120), site: item.site, category: item.category,
+    title: redactMcpText(item.title, 500),
+    titles: item.titles.slice(0, 10).map((title) => redactMcpText(title, 300)),
+    year: item.releaseYear ? redactMcpText(item.releaseYear, 16) : undefined,
+    region: item.region ? redactMcpText(item.region, 80) : undefined,
+    genres: item.genres?.slice(0, 20).map((genre) => redactMcpText(genre, 80)),
+    ratingScore: item.ratingScore, ratingCount: item.ratingCount,
+    summary: item.summary ? redactMcpText(item.summary, 500) : undefined,
   };
 }
 
@@ -684,9 +697,9 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     scheduleExpiry();
     return { items, failed: response?.failed === true, fromCache: response?.fromCache === true, ambiguous: items.length > 1 };
   });
-  register("ptpp.movies.get", "query", "读取候选或明确 IMDb/豆瓣 ID 的资料与评分，复用插件影片资料来源。失败时仍可直接搜索关键词。", objectSchema({ candidateRef: idSchema, imdbId: { type: "string", pattern: "^tt[0-9]{7,10}$" }, doubanId: { type: "string", pattern: "^[0-9]{5,12}$" } }), async (input) => {
+  register("ptpp.movies.get", "query", "读取候选或明确 IMDb/豆瓣 ID 的资料与评分，复用插件影片资料来源；可请求刷新或仅重试指定 provider。失败时仍可直接搜索关键词。", objectSchema({ candidateRef: idSchema, imdbId: { type: "string", pattern: "^tt[0-9]{7,10}$" }, doubanId: { type: "string", pattern: "^[0-9]{5,12}$" }, refresh: { type: "boolean" }, providers: { type: "array", items: { type: "string", enum: ["douban", "imdb", "tmdb", "omdb", "tvmaze"] }, maxItems: 5 } }), async (input) => {
     prune();
-    const value = record(input, ["candidateRef", "imdbId", "doubanId"]);
+    const value = record(input, ["candidateRef", "imdbId", "doubanId", "refresh", "providers"]);
     const specified = [value.candidateRef, value.imdbId, value.doubanId].filter((item) => item !== undefined);
     if (specified.length !== 1) throw new Error("Choose a candidate or one external ID");
     let identity;
@@ -702,7 +715,15 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
       identity = parseDirectMovieIdentity(imdb ? `imdb|${imdb}` : `douban|${douban}`);
     }
     if (!identity) throw new Error("Movie identity unavailable");
-    const response = await sendMessage("getMovieEntity", { identity, allowStale: true });
+    const providerNames = new Set<TMovieProviderName>(["douban", "imdb", "tmdb", "tvmaze", "omdb"]);
+    const providers = Array.isArray(value.providers)
+      ? [...new Set(value.providers.filter((provider): provider is TMovieProviderName => typeof provider === "string" && providerNames.has(provider as TMovieProviderName)))]
+      : [];
+    const response = await sendMessage("getMovieEntity", {
+      identity,
+      allowStale: value.refresh === true ? false : true,
+      ...(providers.length ? { forceProviders: providers } : {}),
+    });
     const entity = response?.entity ?? {};
     const details: JsonObject = {};
     for (const key of ["title", "originalTitle", "aliases", "year", "mediaType", "regions", "genres", "directors", "writers", "cast", "releaseDates", "runtimes", "summary"]) {
@@ -714,6 +735,30 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
       ratings: Object.values(entity.ratings ?? {}).map((rating: any) => ({ source: rating.source, score: rating.score, scale: rating.scale, count: rating.count })),
       providers: Object.values(response?.providers ?? {}).map((provider: any) => ({ provider: provider.provider, state: provider.state, errorCode: provider.errorCode })),
       fromCache: response?.fromCache === true, stale: response?.stale === true };
+  });
+  register("ptpp.movies.recommendations", "query", "读取影片、剧集和动漫推荐；可刷新推荐缓存并按类别筛选，选择后可将返回的条目交给 movies.get 或 search.start。", objectSchema({ flush: { type: "boolean" }, category: { type: "string", enum: ["movie", "tv", "variety", "anime"] }, count: { type: "integer", minimum: 1, maximum: 40 } }), async (input) => {
+    const value = record(input, ["flush", "category", "count"]);
+    const result = await sendMessage("getSocialRecommendations", { flush: value.flush === true, enrichment: "all" });
+    const category = typeof value.category === "string" ? value.category as TSocialRecommendationCategory : undefined;
+    const count = integer(value.count, 20, 1, 40);
+    const items = (Array.isArray(result?.items) ? result.items : [])
+      .filter((item: ISocialRecommendationItem) => !category || item.category === category)
+      .slice(0, count)
+      .map((item: ISocialRecommendationItem) => {
+        const candidateRef = item.site === "douban" ? createId() : undefined;
+        if (candidateRef) candidates.set(candidateRef, {
+          item: {
+              site: "douban", id: item.id, title: item.title,
+              originalTitle: item.titles?.[0], year: item.releaseYear,
+              sourceUrl: "", searchTerm: `douban|${item.id}`,
+            },
+            expiresAt: now() + ttl,
+          });
+        return { ...safeRecommendation(item), ...(candidateRef ? { candidateRef } : {}) };
+      });
+    while (candidates.size > 100) candidates.delete(candidates.keys().next().value!);
+    scheduleExpiry();
+    return { items, hasFailedSources: result?.hasFailedSources === true, refreshed: value.flush === true };
   });
   register("ptpp.search.plans", "query", "读取可用搜索方案和默认方案。按返回 ID 搜索，默认方案遵循用户当前配置。", objectSchema({}), async (input) => {
     record(input, []);

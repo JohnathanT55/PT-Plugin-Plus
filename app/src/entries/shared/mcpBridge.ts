@@ -157,6 +157,7 @@ export type TMcpCapabilityName =
   | "ptpp.ui.open"
   | "ptpp.movies.search"
   | "ptpp.movies.get"
+  | "ptpp.movies.recommendations"
   | "ptpp.search.plans"
   | "ptpp.search_solutions.list"
   | "ptpp.search_solutions.form"

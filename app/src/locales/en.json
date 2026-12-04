@@ -574,6 +574,8 @@
       "tvmaze": "TVMaze"
     },
     "providerFailed": "Request failed",
+    "providerSkipped": "No usable data returned",
+    "providerSkippedSummary": "Some providers returned no match",
     "rating": {
       "douban": "Douban",
       "imdb": "IMDb",
