@@ -181,7 +181,7 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     { id: "ptpp.downloaders.delete", description: "删除下载器中的一个或多个任务，可选择同时删除已下载文件；必须明确确认。", inputSchema: downloaderTorrentDeleteSchema },
     { id: "ptpp.backups.run", description: "启动指定备份服务器的手动备份；必须明确确认。", inputSchema: objectSchema({ backupServerId: id }, ["backupServerId"]) },
     { id: "ptpp.backups.cancel_retry", description: "取消指定备份服务器的待重试任务；必须明确确认。", inputSchema: objectSchema({ backupServerId: id }, ["backupServerId"]) },
-    { id: "ptpp.backups.delete", description: "删除一个已列出的远程备份文件；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, fileKey: id }, ["backupServerId", "fileKey"]) },
+    { id: "ptpp.backups.delete", description: "删除一个或多个已列出的远程备份文件；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, fileKey: id, fileKeys: { type: "array", items: id, minItems: 1, maxItems: 100 } }, ["backupServerId"]) },
     { id: "ptpp.backups.cleanup", description: "按已生成的备份清理预览删除选定文件；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, previewToken: id, fileKeys: ids, includeLegacyOnce: { type: "boolean" } }, ["backupServerId", "previewToken", "fileKeys"]) },
     { id: "ptpp.backups.cleanup_resume", description: "继续一个中断的备份清理任务；必须明确确认。", inputSchema: objectSchema({ backupServerId: id, runId: id }, ["backupServerId", "runId"]) },
   ];
@@ -525,17 +525,32 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
   handlers.set("ptpp.backups.run", async (raw, request) => { const backupServerId = stringValue(raw, "backupServerId"); const metadata = await sendMessage("getExtStorage", "metadata") as JsonObject; const servers = metadata?.backupServers && typeof metadata.backupServers === "object" ? metadata.backupServers as JsonObject : {}; if (!Object.hasOwn(servers, backupServerId)) return { status: "not_found", backupServerId }; return guarded("ptpp.backups.run", { backupServerId }, request, "启动手动备份", [{ path: "backupServerId", before: backupServerId, after: "执行手动备份" }], async () => { const result = await sendMessage("runBackup", { backupServerId, trigger: "manual" }); return { backupServerId, queued: result === true }; }); });
   handlers.set("ptpp.backups.cancel_retry", async (raw, request) => { const backupServerId = stringValue(raw, "backupServerId"); const input = { backupServerId }; return guarded("ptpp.backups.cancel_retry", input, request, "取消备份重试", [{ path: "backupServerId", before: backupServerId, after: "取消待重试" }], async () => { const result = await sendMessage("cancelBackupRetry", backupServerId); return { backupServerId, cancelled: result === true }; }); });
   handlers.set("ptpp.backups.delete", async (raw, request) => {
-    const backupServerId = stringValue(raw, "backupServerId");
-    const fileKey = stringValue(raw, "fileKey");
+    const value = record(raw);
+    const backupServerId = stringValue(value, "backupServerId");
+    const requestedKeys = Array.isArray(value.fileKeys)
+      ? value.fileKeys.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240))
+      : value.fileKey !== undefined ? [stringValue(value, "fileKey")] : [];
+    const fileKeys = [...new Set(requestedKeys)];
+    if (!fileKeys.length || fileKeys.length > 100) throw new Error("fileKey or fileKeys must contain 1-100 items");
     const files = await sendMessage("getBackupHistory", backupServerId) as unknown[];
-    const index = files.findIndex((file, fileIndex) => projectBackupFile(file, fileIndex).fileKey === fileKey);
-    const file = index >= 0 && files[index] && typeof files[index] === "object" ? files[index] as JsonObject : undefined;
-    const path = typeof file?.path === "string" ? file.path : undefined;
-    if (!path) return { status: "not_found", backupServerId, fileKey };
-    const input = { backupServerId, fileKey };
-    return guarded("ptpp.backups.delete", input, request, "删除远程备份文件", [{ path: "fileKey", before: fileKey, after: "删除" }], async () => {
-      const result = await sendMessage("executePtpCommand", { command: "backups.delete", input: { backupServerId, path }, source: "mcp" });
-      return { backupServerId, fileKey, result };
+    const paths: Array<{ fileKey: string; path: string }> = [];
+    for (const fileKey of fileKeys) {
+      const index = files.findIndex((file, fileIndex) => projectBackupFile(file, fileIndex).fileKey === fileKey);
+      const file = index >= 0 && files[index] && typeof files[index] === "object" ? files[index] as JsonObject : undefined;
+      if (typeof file?.path !== "string") return { status: "not_found", backupServerId, fileKey };
+      paths.push({ fileKey, path: file.path });
+    }
+    const input = { backupServerId, fileKeys };
+    return guarded("ptpp.backups.delete", input, request, `删除 ${fileKeys.length} 个远程备份文件`, [{ path: "fileKeys", before: fileKeys, after: "删除" }], async () => {
+      const results: Array<{ fileKey: string; status: string }> = [];
+      for (const item of paths) {
+        try {
+          const result = await sendMessage("executePtpCommand", { command: "backups.delete", input: { backupServerId, path: item.path }, source: "mcp" });
+          results.push({ fileKey: item.fileKey, status: result?.status === "executed" ? "deleted" : "failed" });
+        } catch { results.push({ fileKey: item.fileKey, status: "failed" }); }
+      }
+      const deletedCount = results.filter((item) => item.status === "deleted").length;
+      return { status: deletedCount === results.length ? "executed" : deletedCount ? "partial_failure" : "failed", backupServerId, requestedCount: results.length, deletedCount, failedCount: results.length - deletedCount, results };
     });
   });
   handlers.set("ptpp.backups.cleanup", async (raw, request) => {
