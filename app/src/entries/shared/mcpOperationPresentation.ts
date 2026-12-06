@@ -1,3 +1,5 @@
+import { settingsFieldLabel } from "./settingsFieldLabels.ts";
+
 export type TMcpOperationOutcomeKey = "success" | "failed" | "partial" | "cancelled" | "expired" | "rejected" | "running" | "unknown" | "pending" | "queued";
 
 const successStatuses = new Set(["applied", "executed", "success", "completed", "updated", "created", "deleted", "cleared", "queued", "no_change"]);
@@ -206,20 +208,123 @@ const diffPathLabels: Record<string, string> = {
   enabled: "启用状态",
   theme: "界面主题",
   downloader: "下载服务器",
+  downloaderId: "下载服务器",
+  defaultDownloaderId: "默认下载服务器",
+  defaultDownloadPath: "默认下载目录",
+  defaultDownloadTags: "默认标签",
   defaultSolutionId: "默认搜索方案",
   newSolution: "新方案名称",
   solutionIds: "搜索方案",
+  solutions: "搜索方案",
   fileRef: "导入文件",
+  outputRef: "导出文件",
   selection: "选择",
   siteDownloadProfiles: "站点下载绑定",
+  downloadBindings: "站点下载绑定",
+  snapshotId: "搜索快照",
+  name: "名称",
+  type: "类型",
+  sort: "排序",
+  sortIndex: "排序",
+  recordCount: "结果数量",
+  count: "种子数量",
+  totalBytes: "总大小",
+  targets: "下载目标",
+  verifiedTorrentCount: "已校验种子数",
+  siteCount: "站点数",
+  savePathConfigured: "已设置保存目录",
+  address: "地址",
+  username: "用户名",
+  password: "密码",
+  autoFlushStatus: "自动刷新状态",
+  timeout: "超时时间",
+  suggestTags: "建议标签",
+  suggestFolders: "建议目录",
+  excludedSites: "排除站点",
+  "feature.CustomPath": "自定义保存路径",
+  "feature.DefaultAutoStart": "添加后自动开始",
+  localRef: "页面草稿",
+  site: "站点",
+  url: "站点地址",
+  privateDraft: "包含页面草稿",
 };
 
-type DiffEntry = { path: string; before?: unknown; after?: unknown };
-/** Drop internal concurrency guards and translate known field names for display only. */
-export function visibleMcpConfirmationDiff(diff: unknown): DiffEntry[] {
+// Dynamic paths: an internal prefix followed by an ID or field key.
+const diffPathPrefixes: Array<[RegExp, string]> = [
+  [/^solutions\.(.+)$/, "搜索方案"],
+  [/^byDownloader\.(.+)$/, "下载器绑定"],
+  [/^config\.(.+)$/, "备份配置"],
+  [/^advanceAddTorrentOptions\.(.+)$/, "高级添加选项"],
+  [/^inputSetting\.(.+)$/, "站点设置"],
+  [/^merge\.searchEntry\.(.+)$/, "搜索入口"],
+  [/^target\.(.+)$/, "下载目标"],
+];
+
+function formatBytes(value: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${unit ? size.toFixed(2) : size} ${units[unit]}`;
+}
+
+export interface IMcpDiffDisplayOptions {
+  /** Resolve settings field names through the UI i18n; Chinese text is used otherwise. */
+  translate?: (key: string) => string;
+  /** Text for an absent value. */
+  missing?: string;
+}
+
+export function mcpDiffPathLabel(path: string, options: IMcpDiffDisplayOptions = {}): string {
+  const settings = settingsFieldLabel(path, options.translate);
+  if (settings) return settings;
+  if (diffPathLabels[path]) return diffPathLabels[path];
+  for (const [pattern, label] of diffPathPrefixes) {
+    const match = path.match(pattern);
+    if (match) return `${label} · ${diffPathLabels[match[1]] ?? match[1]}`;
+  }
+  return path;
+}
+
+/** Human-readable diff value: no raw booleans, "[object Object]" or byte counts. */
+export function formatMcpDiffValue(value: unknown, path = "", options: IMcpDiffDisplayOptions = {}, depth = 0): string {
+  const missing = options.missing ?? "未设置";
+  if (value === undefined || value === null || value === "") return missing;
+  if (typeof value === "boolean") return value ? "开启" : "关闭";
+  if (typeof value === "number") return path === "totalBytes" && Number.isFinite(value) ? formatBytes(value) : String(value);
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    if (!value.length) return "无";
+    return value.map((item) => formatMcpDiffValue(item, "", options, depth + 1)).join("、");
+  }
+  if (typeof value === "object" && depth < 3) {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined);
+    if (!entries.length) return missing;
+    return entries.map(([key, item]) => `${mcpDiffPathLabel(key, options)}：${formatMcpDiffValue(item, key, options, depth + 1)}`).join("，");
+  }
+  return missing;
+}
+
+export interface IMcpDiffDisplayRow {
+  path: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+/** Confirmation rows for display: internal revision guards are hidden, names and values are readable. */
+export function visibleMcpConfirmationDiff(diff: unknown, options: IMcpDiffDisplayOptions = {}): IMcpDiffDisplayRow[] {
   if (!Array.isArray(diff)) return [];
   return diff
-    .filter((entry): entry is DiffEntry => Boolean(entry && typeof entry === "object" && typeof (entry as { path?: unknown }).path === "string"))
+    .filter((entry): entry is { path: string; before?: unknown; after?: unknown } => Boolean(entry && typeof entry === "object" && typeof (entry as { path?: unknown }).path === "string"))
     .filter((entry) => entry.path !== "revision")
-    .map((entry) => ({ ...entry, path: diffPathLabels[entry.path] ?? entry.path }));
+    .map((entry) => ({
+      path: entry.path,
+      label: mcpDiffPathLabel(entry.path, options),
+      before: formatMcpDiffValue(entry.before, entry.path, options),
+      after: formatMcpDiffValue(entry.after, entry.path, options),
+    }));
 }

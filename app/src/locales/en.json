@@ -1844,5 +1844,38 @@
     "queueConcurrency": "Request Queue Concurrency",
     "showDeadSite": "Show sites marked as dead (isDead) in the overview",
     "showPassedSite": "Show sites marked as offline (isOffline) or not allowing user info query in the overview"
+  },
+  "settingsFieldLabels": {
+    "sections": {
+      "interface": "Interface",
+      "toolbar": "Site toolbar",
+      "browser": "Browser integration",
+      "userData": "User data",
+      "search": "Search",
+      "movies": "Movie info",
+      "download": "Download",
+      "backup": "Backup & restore",
+      "signIn": "Site sign-in",
+      "mcp": "AI & MCP"
+    },
+    "fields": {
+      "isNavBarOpen": "Keep the navigation bar open",
+      "ignoreWrongPixelRatio": "Ignore the display scaling warning",
+      "contentScript_applyTheme": "Toolbar follows the interface theme",
+      "contentScript_defaultOpenSpeedDial": "Open the toolbar menu by default",
+      "contentScript_stackedButtons": "Stack toolbar buttons vertically",
+      "contentScript_fadeEnterStyle": "Fade in the toolbar",
+      "contentScript_edgeOffset": "Toolbar distance from the page edge",
+      "contentScript_verticalRatio": "Toolbar vertical position",
+      "mediaServerEntity_autoSearchWhenMount": "Search automatically when the media server page opens",
+      "mediaServerEntity_autoSearchMoreWhenScroll": "Load more when scrolling to the bottom",
+      "mediaServerEntity_queueConcurrency": "Media server request queue length",
+      "mediaServerEntity_searchLimit": "Items loaded per request",
+      "download_allowDownloaderFilterForSite": "Allow filtering downloaders by site",
+      "backup_enabledAutoBackup": "Enable automatic backup",
+      "autoExtendCookies_triggerThreshold": "Extend cookies expiring within (weeks)",
+      "autoExtendCookies_extensionDuration": "Cookie extension length (months)",
+      "socialSiteInformation_movieEntityCache_negativeMinutes": "Cache duration for missing movie info (minutes)"
+    }
   }
 }

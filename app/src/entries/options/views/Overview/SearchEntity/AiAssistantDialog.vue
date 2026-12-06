@@ -43,8 +43,8 @@ type OperationSummary = {
 };
 const recentOperations = ref<OperationSummary[]>([]);
 const operationsLoading = ref(false);
-function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]): Array<{ path: string; before?: unknown; after?: unknown }> {
-  return visibleMcpConfirmationDiff(item.diff);
+function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]) {
+  return visibleMcpConfirmationDiff(item.diff, { translate: (key) => t(key) });
 }
 const chatLog = ref<HTMLElement>();
 const input = ref<{ focus: () => void }>();
@@ -434,7 +434,7 @@ onBeforeUnmount(() => {
       >
         <div class="font-weight-medium mb-2">{{ item.summary }}</div>
         <div v-for="change in diffChanges(item)" :key="change.path" class="text-caption mb-1">
-          <code>{{ change.path }}</code>：{{ String(change.before ?? "未设置") }} → {{ String(change.after ?? "未设置") }}
+          <span :title="change.path">{{ change.label }}</span>：{{ change.before }} → {{ change.after }}
         </div>
         <v-alert v-if="confirmationErrors[item.confirmationId]" class="mt-2" density="compact" type="error" variant="tonal">
           {{ confirmationErrors[item.confirmationId] }}

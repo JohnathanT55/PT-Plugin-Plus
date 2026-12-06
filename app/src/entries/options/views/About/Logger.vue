@@ -73,7 +73,7 @@ function operationStatusColor(item: Operation) {
 }
 
 function confirmationDiff(item: IMcpConfirmationExecution) {
-  return visibleMcpConfirmationDiff(item.diff);
+  return visibleMcpConfirmationDiff(item.diff, { translate: (key) => t(key), missing: t("Logger.operations.missing") });
 }
 
 async function confirmPending(item: IMcpConfirmationExecution) {
@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
       <v-alert v-for="item in pendingConfirmations" :key="item.confirmationId" class="mb-2" density="compact" type="warning" variant="tonal">
         <div class="font-weight-medium">{{ item.summary }}</div>
         <div v-for="change in confirmationDiff(item)" :key="change.path" class="text-caption mt-1">
-          <code>{{ change.path }}</code>：{{ String(change.before ?? t("Logger.operations.missing")) }} → {{ String(change.after ?? t("Logger.operations.missing")) }}
+          <span :title="change.path">{{ change.label }}</span>：{{ change.before }} → {{ change.after }}
         </div>
         <div class="d-flex ga-2 mt-2">
           <v-btn size="small" color="primary" :disabled="Boolean(pendingAction)" :loading="pendingAction === item.confirmationId" @click="confirmPending(item)">{{ t("Logger.operations.confirm") }}</v-btn>
