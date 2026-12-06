@@ -7,7 +7,7 @@ import { sendMessage } from "@/messages.ts";
 import { ILoggerItem } from "@/shared/types.ts";
 import { formatDate } from "@/options/utils.ts";
 import type { IMcpConfirmationExecution } from "@/offscreen/utils/mcpConfirmation.ts";
-import { inspectMcpConfirmationOutcome, mcpOperationOutcomeKey } from "@/shared/mcpOperationPresentation.ts";
+import { inspectMcpConfirmationOutcome, mcpOperationLabel, mcpOperationOutcomeKey, mcpOperationSourceLabel, visibleMcpConfirmationDiff } from "@/shared/mcpOperationPresentation.ts";
 
 const { t } = useI18n();
 const logger = shallowRef<ILoggerItem[]>([]);
@@ -73,7 +73,7 @@ function operationStatusColor(item: Operation) {
 }
 
 function confirmationDiff(item: IMcpConfirmationExecution) {
-  return Array.isArray(item.diff) ? item.diff.filter((entry): entry is { path: string; before?: unknown; after?: unknown } => Boolean(entry && typeof entry === "object" && typeof (entry as { path?: unknown }).path === "string")) : [];
+  return visibleMcpConfirmationDiff(item.diff);
 }
 
 async function confirmPending(item: IMcpConfirmationExecution) {
@@ -167,10 +167,10 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="item in operations" :key="item.operationId">
             <td class="text-no-wrap">{{ formatDate(item.updatedAt) }}</td>
-            <td>{{ item.summary || item.capability }}</td>
-            <td>{{ item.source }}</td>
+            <td>{{ mcpOperationLabel(item.capability, item.summary) }}</td>
+            <td>{{ mcpOperationSourceLabel(item.source) }}</td>
             <td><v-chip size="small" :color="operationStatusColor(item)" variant="tonal">{{ operationOutcomeLabel(item) }}</v-chip></td>
-            <td class="text-medium-emphasis">{{ item.error?.message ?? (item.result?.status ?? "—") }}</td>
+            <td class="text-medium-emphasis">{{ item.error?.message ?? "—" }}</td>
           </tr>
         </tbody>
       </v-table>

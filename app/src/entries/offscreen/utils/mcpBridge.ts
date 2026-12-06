@@ -49,6 +49,7 @@ import { createMcpFileCapabilities } from "./mcpFileCapabilities.ts";
 import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
 import { createMcpUiCapabilities } from "./mcpUiCapabilities.ts";
 import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
+import { mcpOperationLabel } from "@/shared/mcpOperationPresentation.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 import { createMcpBackupCommandService } from "./mcpBackupService.ts";
 import { restoreBackupData } from "./backup.ts";
@@ -420,7 +421,7 @@ function safeError(message: string): Error {
 
 function publicOperation(record: IMcpOperationRecord) {
   const { operationId, capability, source, summary, createdAt, updatedAt, status, result, error } = record;
-  return { operationId, capability, source, summary, createdAt, updatedAt, status, result, error };
+  return { operationId, capability, source, summary: mcpOperationLabel(capability, summary), createdAt, updatedAt, status, result, error };
 }
 
 function normalizeBridgeUrl(input: string): string {
@@ -1103,7 +1104,7 @@ async function observeMcpProposal(
       confirmationId: item.confirmationId,
       capability: executionCapability,
       source: "mcp",
-      summary: executionDescriptor?.description ?? descriptor.description,
+      summary: mcpOperationLabel(executionCapability, executionDescriptor?.description ?? descriptor.description),
       expiresAt: typeof item.expiresAt === "number" ? item.expiresAt : undefined,
     });
     if (item.diff !== undefined) return { ...item, diff: redactOperationDiff(item.diff) };
@@ -1216,7 +1217,7 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
         confirmationId: request.confirmationId!,
         capability: request.capability,
         source: "mcp",
-        summary: descriptor?.description,
+        summary: mcpOperationLabel(request.capability, descriptor?.description),
       }, async () => await handler?.(input, request)),
       descriptor?.maxResultBytes,
     );

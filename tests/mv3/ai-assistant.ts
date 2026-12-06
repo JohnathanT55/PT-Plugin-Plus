@@ -240,9 +240,18 @@ assert(
   "a new AI turn clears stale confirmation feedback instead of leaving it clipped in the chat log",
 );
 assert(
-  aiDialog.includes("actionFeedback.value?.message") && aiDialog.includes("JSON.stringify(confirmationErrors.value)"),
+  aiDialog.includes("actionFeedback.value?.message") && aiDialog.includes("      confirmationErrors.value,\n    ]),"),
   "confirmation feedback and errors participate in automatic chat scrolling",
 );
+assert(
+  /watch\(\n  \(\) =>\n    JSON\.stringify\(\[/.test(aiDialog) && aiDialog.includes("pendingConfirmations.value.map((item) => item.confirmationId)"),
+  "periodic pending-confirmation sync does not re-trigger auto-scroll when the visible state is unchanged",
+);
+assert(
+  aiDialog.indexOf('class="ai-operation-history"') < aiDialog.indexOf('v-for="item in pendingConfirmations"'),
+  "actionable confirmation cards render below the operation history so scroll-to-latest keeps them visible",
+);
+assert(aiDialog.includes("calc(100dvh - 164px)"), "the floating panel height leaves the 64px top bar uncovered");
 assert(aiDialog.includes("scrollChatToLatest"), "AI chat scrolling waits for the rendered message height before moving to the latest content");
 assert(
   aiDialog.includes('v-if="actionFeedback" class="ai-chat-notice"') && aiDialog.includes(".ai-chat-notice {\n  flex: 0 0 auto;"),

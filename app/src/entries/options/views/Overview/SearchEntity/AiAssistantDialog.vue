@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { sendMessage } from "@/messages.ts";
 import { inspectAiConfirmationResult, type IAiAssistRequest, type IAiAssistResponse } from "@/shared/aiAssistant.ts";
-import { mcpOperationOutcomeKey } from "@/shared/mcpOperationPresentation.ts";
+import { mcpOperationLabel, mcpOperationOutcomeKey, visibleMcpConfirmationDiff } from "@/shared/mcpOperationPresentation.ts";
 import { useAiSession } from "@/options/utils/aiSession.ts";
 import MarkdownContent from "./utils/MarkdownContent.vue";
 
@@ -44,7 +44,7 @@ type OperationSummary = {
 const recentOperations = ref<OperationSummary[]>([]);
 const operationsLoading = ref(false);
 function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]): Array<{ path: string; before?: unknown; after?: unknown }> {
-  return Array.isArray(item.diff) ? item.diff.filter((change): change is { path: string; before?: unknown; after?: unknown } => Boolean(change && typeof change === "object" && typeof (change as any).path === "string")) : [];
+  return visibleMcpConfirmationDiff(item.diff);
 }
 const chatLog = ref<HTMLElement>();
 const input = ref<{ focus: () => void }>();
@@ -294,15 +294,16 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [
-    conversationMessages.value.length,
-    loading.value,
-    pendingConfirmations.value.length,
-    errorMessage.value,
-    actionFeedback.value?.type,
-    actionFeedback.value?.message,
-    JSON.stringify(confirmationErrors.value),
-  ],
+  () =>
+    JSON.stringify([
+      conversationMessages.value.length,
+      loading.value,
+      pendingConfirmations.value.map((item) => item.confirmationId),
+      errorMessage.value,
+      actionFeedback.value?.type,
+      actionFeedback.value?.message,
+      confirmationErrors.value,
+    ]),
   scrollChatToLatest,
 );
 
@@ -407,6 +408,22 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <v-alert v-if="errorMessage" class="ai-chat-notice" density="compact" type="error" variant="tonal">{{ errorMessage }}</v-alert>
+      <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
+        <div class="d-flex align-center mb-1">
+          <span class="text-caption font-weight-medium">{{ t("Logger.operations.historyTitle") }}</span>
+          <v-spacer />
+          <v-btn icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
+        </div>
+        <div v-for="operation in recentOperations" :key="operation.operationId" class="ai-operation-row">
+          <div class="d-flex align-center ga-2">
+            <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
+              {{ operationStatusLabel(operation) }}
+            </v-chip>
+            <span class="text-caption text-truncate">{{ mcpOperationLabel(operation.capability, operation.summary) }}</span>
+          </div>
+          <div v-if="operation.error" class="text-caption text-medium-emphasis mt-1">{{ operation.error.message }}</div>
+        </div>
+      </section>
       <v-alert
         v-for="item in pendingConfirmations"
         :key="item.confirmationId"
@@ -430,22 +447,6 @@ onBeforeUnmount(() => {
       <v-alert v-if="actionFeedback" class="ai-chat-notice" density="compact" :type="actionFeedback.type" variant="tonal">
         {{ actionFeedback.message }}
       </v-alert>
-      <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
-        <div class="d-flex align-center mb-1">
-          <span class="text-caption font-weight-medium">{{ t("Logger.operations.historyTitle") }}</span>
-          <v-spacer />
-          <v-btn icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
-        </div>
-        <div v-for="operation in recentOperations" :key="operation.operationId" class="ai-operation-row">
-          <div class="d-flex align-center ga-2">
-            <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
-              {{ operationStatusLabel(operation) }}
-            </v-chip>
-            <span class="text-caption text-truncate">{{ operation.summary }}</span>
-          </div>
-          <div v-if="operation.error" class="text-caption text-medium-emphasis mt-1">{{ operation.error.message }}</div>
-        </div>
-      </section>
     </div>
     <div class="ptpp-ai-panel__composer">
       <p v-if="contextLabel" class="text-caption text-medium-emphasis mb-2">{{ contextLabel }}</p>
@@ -491,9 +492,9 @@ onBeforeUnmount(() => {
   right: 20px;
   bottom: 88px;
   width: min(420px, calc(100vw - 32px));
-  height: min(620px, calc(100dvh - 108px));
-  max-height: calc(100dvh - 108px);
-  min-height: min(320px, calc(100dvh - 108px));
+  height: min(620px, calc(100dvh - 164px));
+  max-height: calc(100dvh - 164px);
+  min-height: min(320px, calc(100dvh - 164px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

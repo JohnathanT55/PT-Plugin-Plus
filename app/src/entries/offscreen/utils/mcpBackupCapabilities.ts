@@ -91,7 +91,7 @@ export function createMcpBackupCapabilities(send: TMcpMessage, options: Options)
     const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
     if (token && !approved) return { status: "invalid", error: "Confirmation expired, changed or already used; prepare the operation again" };
     if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, summary, [...diff, ...(revision !== undefined ? [{ path: "revision", before: revision, after: "unchanged until execution" }] : [])]);
+      const pending = options.confirmationStore.create(capability, input, summary, [...diff, ...(revision !== undefined ? [{ path: "revision", before: revision, after: "执行前不得变化" }] : [])]);
       return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
     }
     const approvedRevision = Array.isArray(approved.diff) ? approved.diff.find((item) => record(item).path === "revision")?.before : undefined;
@@ -130,7 +130,7 @@ export function createMcpBackupCapabilities(send: TMcpMessage, options: Options)
     const revision = await backupServerRevision(current);
     if (value.expectedRevision !== undefined && value.expectedRevision !== revision) return { status: "conflict", backupServerId };
     const input: JsonObject = { backupServerId, ...(patch ? { patch } : {}), ...(configRef ? { configRef } : {}), ...(value.expectedRevision ? { expectedRevision: value.expectedRevision } : {}) };
-    return guarded(capability, input, request, "保存备份服务器设置", [{ path: "fields", after: [...Object.keys(patch ?? {}), ...(staged ? ["page-local configuration"] : [])] }], revision, async (approvedRevision) => {
+    return guarded(capability, input, request, "保存备份服务器设置", [{ path: "fields", after: [...Object.keys(patch ?? {}), ...(staged ? ["页面本地配置"] : [])] }], revision, async (approvedRevision) => {
       const source = configRef ? configForRef(configRef, backupServerId) : undefined;
       // The staged value is immutable and never copied into a confirmation or MCP response.
       const merged = source && patch ? { ...source, ...patch, config: { ...source.config, ...record(patch.config) } } : source;
