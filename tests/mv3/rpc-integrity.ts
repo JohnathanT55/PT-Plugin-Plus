@@ -35,7 +35,6 @@ function walkSourceFiles(dir: string): string[] {
 
 const sourceFiles = walkSourceFiles(path.join(repoRoot, "app/src"));
 const activeHandlers = new Map<string, string[]>();
-const deferredNativeHandlers = new Set<string>();
 const sendCalls = new Map<string, string[]>();
 
 for (const absPath of sourceFiles) {
@@ -43,18 +42,13 @@ for (const absPath of sourceFiles) {
   if (rel === "app/src/entries/messages.ts") continue;
 
   const content = fs.readFileSync(absPath, "utf8");
-  const isDeferredNative = rel === "app/src/entries/background/utils/nativeMessaging.ts";
 
   for (const match of content.matchAll(/\bonMessage\(\s*["']([^"']+)["']/g)) {
     const rpcName = match[1];
     assert(declaredRpcs.has(rpcName), `onMessage("${rpcName}") in ${rel} is not declared on ProtocolMap`);
-    if (isDeferredNative) {
-      deferredNativeHandlers.add(rpcName);
-    } else {
-      const list = activeHandlers.get(rpcName) ?? [];
-      list.push(rel);
-      activeHandlers.set(rpcName, list);
-    }
+    const list = activeHandlers.get(rpcName) ?? [];
+    list.push(rel);
+    activeHandlers.set(rpcName, list);
   }
 
   for (const match of content.matchAll(/\bsendMessage\(\s*["']([^"']+)["']/g)) {
@@ -66,22 +60,8 @@ for (const absPath of sourceFiles) {
   }
 }
 
-// 3. Every sendMessage(...) target in active code must have an active onMessage(...) handler,
-//    except the explicitly deferred nativeMessaging bridge RPCs.
-const allowedDeferredSendTargets = new Set([
-  "nativeBridgeGetStatus",
-  "nativeBridgeSetEnabled",
-  "nativeBridgeReconnect",
-]);
-
+// 3. Every sendMessage(...) target in active code must have an active onMessage(...) handler.
 for (const [rpcName, callers] of sendCalls.entries()) {
-  if (allowedDeferredSendTargets.has(rpcName)) {
-    assert(
-      deferredNativeHandlers.has(rpcName),
-      `Deferred RPC "${rpcName}" should remain handled in nativeMessaging.ts`,
-    );
-    continue;
-  }
   assert(
     activeHandlers.has(rpcName),
     `Dangling RPC call sendMessage("${rpcName}") in [${callers.join(", ")}] has no active onMessage handler`,

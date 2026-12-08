@@ -156,7 +156,7 @@
 ### 明确不误计的遗留文件
 
 - `Settings/SetMediaServer/*`、`Overview/MediaServerEntity/*`：当前路由未注册，不能借 MCP 接入之名恢复媒体服务器产品功能。
-- `Settings/SetBase/NativeBridgeWindow.vue`：未注册页面，后台 Native 模块也未接入；本批不启用旧内部消息代理。
+- `Settings/SetBase/NativeBridgeWindow.vue`（已于 Phase 4A 移除）：原为未注册页面，后台 Native 模块也未接入。
 - `Settings/SetBase/AdvancedWindow.vue`、`RestorePtppUserDataDialog.vue`：盘点时未发现活动路由对这套旧导入入口的引用，不能因遗留文件存在再添加一套重复恢复入口。现行新版/旧版备份以 SetBackup/RestoreDialog 为准。
 - `Devtools/Debugger.vue`：未注册开发调试页，不提供任意脚本、任意 storage 或通用后台消息调用。
 - `UiWindow.vue`、`UserInfoWindow.vue` 虽不是独立路由，分别被 GeneralWindow、UserDataWindow 实际引用，已纳入第 5 节。
