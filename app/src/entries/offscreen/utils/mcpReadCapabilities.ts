@@ -151,6 +151,7 @@ function projectKeepUploadTasks(input: unknown) {
   const items = values.map((entry, index) => {
     const value = entry && typeof entry === "object" ? entry as JsonObject : {};
     const options = value.downloadOptions && typeof value.downloadOptions === "object" ? value.downloadOptions as JsonObject : {};
+    const addOptions = options.addTorrentOptions && typeof options.addTorrentOptions === "object" ? options.addTorrentOptions as JsonObject : {};
     const taskItems = Array.isArray(value.items) ? value.items : [];
     return {
       taskId: text(value.id, 160) ?? `task-${index}`,
@@ -159,10 +160,13 @@ function projectKeepUploadTasks(input: unknown) {
       createdAt: number(value.time),
       downloaderId: text(options.downloaderId, 120),
       itemCount: taskItems.length,
+      directoryConfigured: typeof options.savePath === "string" && Boolean(options.savePath.trim()),
+      tagConfigured: typeof addOptions.label === "string" && Boolean(addOptions.label.trim()),
+      ...(typeof addOptions.addAtPaused === "boolean" ? { autoStart: !addOptions.addAtPaused } : {}),
       sites: [...new Set(taskItems.map((item) => item && typeof item === "object" ? text((item as JsonObject).site) : undefined).filter((id): id is string => Boolean(id)))],
-      items: taskItems.slice(0, 20).map((item) => {
+      items: taskItems.slice(0, 20).map((item, itemIndex) => {
         const child = item && typeof item === "object" ? item as JsonObject : {};
-        return { siteId: text(child.site), title: text(child.title, 240), size: number(child.size) };
+        return { itemIndex, isBase: itemIndex === 0, siteId: text(child.site), title: text(child.title, 240), size: number(child.size) };
       }),
     };
   });

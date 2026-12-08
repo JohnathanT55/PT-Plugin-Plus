@@ -1,5 +1,7 @@
 import type { IAiAssistRequest, IAiAssistResponse } from "./aiAssistant.ts";
 import type { IMcpPageState } from "./mcpPageState.ts";
+import type { SearchFilters, SearchSort } from "./searchView.ts";
+import type { IMovieSearchIdentity } from "../../packages/social/movieEntity.ts";
 export type { IMcpPageState } from "./mcpPageState.ts";
 export type TMcpPageName =
   | "search"
@@ -103,6 +105,8 @@ export type TMcpCapabilityName =
   | "ptpp.download_history.list"
   | "ptpp.reseed.list"
   | "ptpp.reseed.get"
+  | "ptpp.reseed.verify"
+  | "ptpp.reseed.create"
   | "ptpp.snapshots.list"
   | "ptpp.snapshots.get"
   | "ptpp.snapshots.open"
@@ -153,6 +157,7 @@ export type TMcpCapabilityName =
   | "ptpp.ui.open"
   | "ptpp.movies.search"
   | "ptpp.movies.get"
+  | "ptpp.movies.recommendations"
   | "ptpp.search.plans"
   | "ptpp.search_solutions.list"
   | "ptpp.search_solutions.form"
@@ -168,6 +173,8 @@ export type TMcpCapabilityName =
   | "ptpp.search.present"
   | "ptpp.search.status"
   | "ptpp.search.results"
+  | "ptpp.search.filter"
+  | "ptpp.search.display"
   | "ptpp.search.cancel"
   | "ptpp.snapshots.create"
   | "ptpp.signin.status"
@@ -325,10 +332,12 @@ export interface IMcpSearchPresentationPayload {
   keyword: string;
   solutionId: string;
   createdAt: number;
-  filters?: Record<string, unknown>;
-  sort?: { field: "seeders" | "size" | "time" | "title"; direction: "asc" | "desc" };
+  movieIdentity?: IMovieSearchIdentity;
+  filters?: SearchFilters;
+  sort?: SearchSort;
   totalResults?: number;
   presentationTruncated?: boolean;
+  jobTruncated?: boolean;
   searchResult: Array<Record<string, unknown> & { resultRef: string }>;
   searchPlan: Record<string, unknown>;
   failures: unknown[];
@@ -351,6 +360,8 @@ export interface IMcpSessionOpenRequest {
   extensionId: string;
   extensionVersion: string;
   browser: string;
+  /** Random per-profile id; lets the bridge replace this profile's stale session after a reload. */
+  instanceId?: string;
   capabilities: IMcpCapabilityDescriptor[];
 }
 

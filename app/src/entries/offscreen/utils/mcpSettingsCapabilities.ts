@@ -4,11 +4,12 @@ import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
 import { LocalDownloadMethod } from "../../shared/types/common/download.ts";
+import { settingsFieldLabel } from "../../shared/settingsFieldLabels.ts";
 import { prepareToolbarSettingsSave, prepareUserDataSettingsSave, validateConditionalSettings, type BackupRetryServer } from "../../shared/settingsSave.ts";
 
 type JsonObject = Record<string, unknown>;
 type Change = { path: string; value: unknown };
-type ChangeDiff = { path: string; before: unknown; after: unknown };
+type ChangeDiff = { path: string; label?: string; before: unknown; after: unknown };
 
 interface SettingsOptions {
   confirmationStore?: McpConfirmationStore;
@@ -63,6 +64,9 @@ add("socialSiteInformation.preferPtGen", "boolean"); add("socialSiteInformation.
 add("mcp.enabled", "boolean"); add("mcp.timeoutMs", "number", { min: 1000, max: 60000 });
 add("lang", "string"); add("theme", "string", { values: ["auto", "light", "dark"] });
 
+/** Writable settings paths, exported so display labels can be checked for complete coverage. */
+export const MCP_SETTINGS_PATHS: readonly string[] = [...allowedPaths.keys()];
+
 function getAt(value: unknown, path: string): unknown {
   return path.split(".").reduce((current, key) => current && typeof current === "object" ? (current as JsonObject)[key] : undefined, value);
 }
@@ -108,7 +112,7 @@ function validateChanges(config: IConfigPiniaStorageSchema, changes: Change[], b
     else if (rule.kind === "number" && (typeof candidate !== "number" || !Number.isFinite(candidate) || (rule.min !== undefined && candidate < rule.min) || (rule.max !== undefined && candidate > rule.max))) errors.push({ path: change.path, message: `数值范围必须为 ${rule.min ?? "-∞"} 到 ${rule.max ?? "∞"}` });
     else if (rule.kind === "stringArray" && (!Array.isArray(candidate) || candidate.length > (rule.maxItems ?? 100) || candidate.some((item) => typeof item !== "string" || item.length > (rule.maxLength ?? 120) || (rule.values && !rule.values.includes(item))) || new Set(candidate).size !== candidate.length)) errors.push({ path: change.path, message: rule.values ? `只能从以下字段中选择，且不可重复：${rule.values.join(", ")}` : `必须是最多 ${rule.maxItems ?? 100} 个不重复文本的列表` });
     else if (rule.kind === "string" && (typeof candidate !== "string" || (rule.values && !rule.values.includes(candidate)))) errors.push({ path: change.path, message: rule.values ? `只能是 ${rule.values.join(", ")}` : "必须是文本" });
-    else if (!sameSettingValue(current, candidate)) { setAt(next, change.path, candidate); diff.push({ path: change.path, before: redactValue(change.path, current), after: redactValue(change.path, candidate) }); }
+    else if (!sameSettingValue(current, candidate)) { setAt(next, change.path, candidate); diff.push({ path: change.path, ...(settingsFieldLabel(change.path) ? { label: settingsFieldLabel(change.path) } : {}), before: redactValue(change.path, current), after: redactValue(change.path, candidate) }); }
   }
   errors.push(...validateConditionalSettings(next, backupServers, new Set(changes.map(({ path }) => path))));
   return { next, diff, errors };
@@ -130,6 +134,7 @@ function settingFields(requested?: Set<string>) {
     if (requested && (!group || !requested.has(group))) return [];
     return [{
       path,
+      ...(settingsFieldLabel(path) ? { label: settingsFieldLabel(path) } : {}),
       group,
       writable: true,
       schema: {

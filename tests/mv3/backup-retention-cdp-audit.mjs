@@ -116,9 +116,7 @@ async function getExtensionSessions() {
   );
   const extensionId = optionsTarget?.url?.match(/^chrome-extension:\/\/([^/]+)/)?.[1];
   assert(extensionId, "the running options page identifies the extension under test", optionsTarget);
-  const extensionTargets = targets.filter((target) =>
-    target.url?.startsWith(`chrome-extension://${extensionId}/`),
-  );
+  const extensionTargets = targets.filter((target) => target.url?.startsWith(`chrome-extension://${extensionId}/`));
   assert(extensionTargets.length >= 2, "extension page and background targets are present", extensionTargets);
   const pageTarget = extensionTargets.find((target) => target.type === "page");
   assert(pageTarget, "options page target is present", extensionTargets);
@@ -275,6 +273,42 @@ async function setupPhase(page) {
         || backedUpServer.activeRestorePaths) {
         throw new Error("Browser-local cleanup state leaked into the metadata backup.");
       }
+
+      // Exercise the real remote-restore write path against the dedicated
+      // fixture.  Change one harmless, backed-up config value first, restore
+      // the generated config backup, then verify the value came back from the
+      // remote payload.  The encryption settings are intentionally preserved
+      // by restoreBackupData and are not part of this assertion.
+      let configBackup;
+      let remoteConfigBackup;
+      for (const file of automatic) {
+        const candidate = await send("getRemoteBackupData", {
+          backupServerId: server.id,
+          path: file.path,
+          decryptKey: config.backup.encryptionEnabled ? config.backup.encryptionKey : "",
+        });
+        if (candidate?.config?.backup?.retry) {
+          configBackup = file;
+          remoteConfigBackup = candidate;
+          break;
+        }
+      }
+      if (!configBackup || !remoteConfigBackup) throw new Error("No generated config backup is available for restore testing.");
+      const originalRetry = structuredClone(config.backup.retry ?? { max: 3, interval: 5 });
+      config.backup.retry = { ...originalRetry, max: Number(originalRetry.max ?? 3) + 17 };
+      await chrome.storage.local.set({ config });
+      const changedConfig = (await chrome.storage.local.get("config")).config;
+      if (changedConfig.backup.retry.max === originalRetry.max) {
+        throw new Error("Restore fixture mutation did not change the local config before restore.");
+      }
+      await send("restoreBackupData", {
+        restoreData: remoteConfigBackup,
+        restoreOptions: { fields: ["config"] },
+      });
+      const restoredConfig = (await chrome.storage.local.get("config")).config;
+      if (restoredConfig.backup.retry.max !== originalRetry.max) {
+        throw new Error("Remote config restore did not write the backed-up value.");
+      }
       const sample = automatic[0].filename;
       const foreign = sample.replace(/^PTPP_mv3_v1_[0-9a-f]{32}_/, "PTPP_mv3_v1_ffffffffffffffffffffffffffffffff_");
       const forged = sample.replace(/_([0-9a-f])([0-9a-f]{15})\\.zip$/, (_all, first, rest) =>
@@ -325,6 +359,8 @@ async function setupPhase(page) {
           protectedNames,
           initialCandidateCount: preview.candidateCount,
           baselineRemoteZipCount: classified.length,
+          remoteRestoreField: "config",
+          remoteRestoreWriteVerified: true,
         }
       });
       return {
@@ -552,7 +588,11 @@ async function verifyRestartAndFinish(page) {
 const { extensionId, page, sessions } = await getExtensionSessions();
 try {
   const manifest = await evaluate(page, `chrome.runtime.getManifest()`);
-  assert(manifest.manifest_version === 3 && manifest.version === "2.0.0", "runtime identity is MV3 2.0.0", manifest);
+  assert(
+    manifest.manifest_version === 3 && /^2\./.test(String(manifest.version ?? "")),
+    "runtime identity is an MV3 2.x build",
+    manifest,
+  );
   if (phase === "setup") {
     const setup = await setupPhase(page);
     await auditPreviewUi(page, extensionId, setup.serverId, setup.candidateCount, setup.baselineRemoteZipCount);

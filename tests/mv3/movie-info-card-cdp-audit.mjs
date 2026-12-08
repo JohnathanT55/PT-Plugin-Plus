@@ -263,6 +263,10 @@ async function configure(partial) {
     `(() => {
       const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('config');
       const patch = ${JSON.stringify(partial)};
+      store.searchEntity ??= {};
+      store.socialSiteInformation ??= {};
+      store.socialSiteInformation.movieEntityCache ??= {};
+      store.socialSiteInformation.socialSite ??= {};
       if (patch.theme) store.theme = patch.theme;
       if (patch.searchEntity) Object.assign(store.searchEntity, patch.searchEntity);
       if (patch.socialSiteInformation) {
@@ -273,6 +277,7 @@ async function configure(partial) {
         }
         if (socialSite) {
           for (const [provider, value] of Object.entries(socialSite)) {
+            store.socialSiteInformation.socialSite[provider] ??= {};
             Object.assign(store.socialSiteInformation.socialSite[provider], value);
           }
         }

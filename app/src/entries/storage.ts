@@ -24,6 +24,9 @@ export interface IExtensionStorageSchema {
   downloadBatchResults: IDownloadBatchStorageSchema; // 不进入备份的后台批量任务与结果
   // MCP operation journal; intentionally excluded from user-data backups.
   mcpOperations: IMcpOperationSnapshot;
+  // Random id of this browser profile's PTPP install for MCP session
+  // replacement; not user data and excluded from backups.
+  mcpInstanceId: string;
 }
 
 export type TExtensionStorageKey = keyof IExtensionStorageSchema;

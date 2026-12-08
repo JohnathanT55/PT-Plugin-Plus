@@ -18,6 +18,7 @@ interface SessionOptions {
   now?: () => number;
   schedule?: (callback: () => void, delay: number) => unknown;
   cancel?: (handle: unknown) => void;
+  createId?: () => string;
 }
 
 function browserStorage(key: "sessionStorage" | "localStorage"): Storage | undefined {
@@ -49,9 +50,13 @@ export function useAiSession(options: SessionOptions = {}) {
   const now = options.now ?? Date.now;
   const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
   const cancel = options.cancel ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const createId = options.createId ?? (() => crypto.randomUUID());
   const prompt = ref("");
   const messages = ref<AiSessionMessage[]>([]);
   const revision = ref(0);
+  // A browser tab can clone sessionStorage from its opener. Keep this ID in
+  // memory so two live tabs do not share implicit search/candidate references.
+  const conversationId = ref(createId());
   let updatedAt: number | undefined;
   let timer: unknown;
   let updating = false;
@@ -80,6 +85,7 @@ export function useAiSession(options: SessionOptions = {}) {
   function clear() {
     updating = true;
     revision.value += 1;
+    conversationId.value = createId();
     prompt.value = "";
     messages.value = [];
     updatedAt = undefined;
@@ -141,6 +147,7 @@ export function useAiSession(options: SessionOptions = {}) {
       // preserving the newly entered draft but not reviving the old conversation.
       if (updatedAt !== undefined && (now() - updatedAt >= AI_SESSION_TTL_MS || now() < updatedAt)) {
         revision.value += 1;
+        conversationId.value = createId();
         messages.value = [];
       }
       prompt.value = prompt.value.slice(0, AI_SESSION_MAX_PROMPT);
@@ -210,5 +217,5 @@ export function useAiSession(options: SessionOptions = {}) {
     stop();
   }
   if (getCurrentScope()) onScopeDispose(dispose);
-  return { prompt, messages, revision, clear, expireIfNeeded, beginTurn, submitTurn, completeTurn, dispose };
+  return { prompt, messages, revision, conversationId, clear, expireIfNeeded, beginTurn, submitTurn, completeTurn, dispose };
 }

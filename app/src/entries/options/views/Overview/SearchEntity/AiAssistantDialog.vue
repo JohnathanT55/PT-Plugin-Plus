@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { sendMessage } from "@/messages.ts";
 import { inspectAiConfirmationResult, type IAiAssistRequest, type IAiAssistResponse } from "@/shared/aiAssistant.ts";
-import { mcpOperationOutcomeKey } from "@/shared/mcpOperationPresentation.ts";
+import { mcpOperationLabel, mcpOperationOutcomeKey, visibleMcpConfirmationDiff } from "@/shared/mcpOperationPresentation.ts";
 import { useAiSession } from "@/options/utils/aiSession.ts";
 import MarkdownContent from "./utils/MarkdownContent.vue";
 
@@ -43,8 +43,10 @@ type OperationSummary = {
 };
 const recentOperations = ref<OperationSummary[]>([]);
 const operationsLoading = ref(false);
-function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]): Array<{ path: string; before?: unknown; after?: unknown }> {
-  return Array.isArray(item.diff) ? item.diff.filter((change): change is { path: string; before?: unknown; after?: unknown } => Boolean(change && typeof change === "object" && typeof (change as any).path === "string")) : [];
+// The full audit list lives on the log page; the panel only shows a one-line summary until expanded.
+const operationsExpanded = ref(false);
+function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]) {
+  return visibleMcpConfirmationDiff(item.diff, { translate: (key) => t(key) });
 }
 const chatLog = ref<HTMLElement>();
 const input = ref<{ focus: () => void }>();
@@ -161,7 +163,11 @@ async function hydratePendingConfirmations() {
         })
       : [];
     const validIds = new Set(pending.map((item) => item.confirmationId));
+    // A card that disappeared expired or was decided elsewhere; refresh the
+    // history line so it no longer shows the proposal as awaiting confirmation.
+    const removed = pendingConfirmations.value.some((item) => !validIds.has(item.confirmationId));
     pendingConfirmations.value = pending;
+    if (removed) void refreshOperationHistory();
     confirmationErrors.value = Object.fromEntries(Object.entries(confirmationErrors.value).filter(([id]) => validIds.has(id)));
   } catch {
     // A disconnected bridge simply leaves the current local list untouched.
@@ -294,15 +300,16 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [
-    conversationMessages.value.length,
-    loading.value,
-    pendingConfirmations.value.length,
-    errorMessage.value,
-    actionFeedback.value?.type,
-    actionFeedback.value?.message,
-    JSON.stringify(confirmationErrors.value),
-  ],
+  () =>
+    JSON.stringify([
+      conversationMessages.value.length,
+      loading.value,
+      pendingConfirmations.value.map((item) => item.confirmationId),
+      errorMessage.value,
+      actionFeedback.value?.type,
+      actionFeedback.value?.message,
+      confirmationErrors.value,
+    ]),
   scrollChatToLatest,
 );
 
@@ -323,6 +330,7 @@ async function ask() {
   try {
     const response = await sendMessage("runAiAssistant", {
       mode: "assist",
+      conversationId: session.conversationId.value,
       prompt: userPrompt,
       history,
       context: {
@@ -335,8 +343,7 @@ async function ask() {
         selection: props.selection,
       },
     });
-    if (!disposed) {
-      session.completeTurn(token, userPrompt, response.text);
+    if (!disposed && session.completeTurn(token, userPrompt, response.text)) {
       mergePendingConfirmations(response.pendingConfirmations);
       void refreshOperationHistory();
     }
@@ -407,6 +414,34 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <v-alert v-if="errorMessage" class="ai-chat-notice" density="compact" type="error" variant="tonal">{{ errorMessage }}</v-alert>
+      <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
+        <div class="d-flex align-center ga-2">
+          <v-btn
+            class="ai-operation-toggle px-1"
+            size="x-small"
+            variant="text"
+            :append-icon="operationsExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+            :aria-expanded="operationsExpanded"
+            @click="operationsExpanded = !operationsExpanded"
+          >
+            {{ t("Logger.operations.historyTitle") }}（{{ recentOperations.length }}）
+          </v-btn>
+          <span v-if="!operationsExpanded" class="text-caption text-medium-emphasis text-truncate">
+            {{ operationStatusLabel(recentOperations[0]) }} · {{ mcpOperationLabel(recentOperations[0].capability, recentOperations[0].summary) }}
+          </span>
+          <v-spacer />
+          <v-btn v-if="operationsExpanded" icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
+        </div>
+        <div v-for="operation in operationsExpanded ? recentOperations : []" :key="operation.operationId" class="ai-operation-row">
+          <div class="d-flex align-center ga-2">
+            <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
+              {{ operationStatusLabel(operation) }}
+            </v-chip>
+            <span class="text-caption text-truncate">{{ mcpOperationLabel(operation.capability, operation.summary) }}</span>
+          </div>
+          <div v-if="operation.error" class="text-caption text-medium-emphasis mt-1">{{ operation.error.message }}</div>
+        </div>
+      </section>
       <v-alert
         v-for="item in pendingConfirmations"
         :key="item.confirmationId"
@@ -417,7 +452,7 @@ onBeforeUnmount(() => {
       >
         <div class="font-weight-medium mb-2">{{ item.summary }}</div>
         <div v-for="change in diffChanges(item)" :key="change.path" class="text-caption mb-1">
-          <code>{{ change.path }}</code>：{{ String(change.before ?? "未设置") }} → {{ String(change.after ?? "未设置") }}
+          <span :title="change.path">{{ change.label }}</span>：{{ change.before }} → {{ change.after }}
         </div>
         <v-alert v-if="confirmationErrors[item.confirmationId]" class="mt-2" density="compact" type="error" variant="tonal">
           {{ confirmationErrors[item.confirmationId] }}
@@ -430,22 +465,6 @@ onBeforeUnmount(() => {
       <v-alert v-if="actionFeedback" class="ai-chat-notice" density="compact" :type="actionFeedback.type" variant="tonal">
         {{ actionFeedback.message }}
       </v-alert>
-      <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
-        <div class="d-flex align-center mb-1">
-          <span class="text-caption font-weight-medium">{{ t("Logger.operations.historyTitle") }}</span>
-          <v-spacer />
-          <v-btn icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
-        </div>
-        <div v-for="operation in recentOperations" :key="operation.operationId" class="ai-operation-row">
-          <div class="d-flex align-center ga-2">
-            <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
-              {{ operationStatusLabel(operation) }}
-            </v-chip>
-            <span class="text-caption text-truncate">{{ operation.summary }}</span>
-          </div>
-          <div v-if="operation.error" class="text-caption text-medium-emphasis mt-1">{{ operation.error.message }}</div>
-        </div>
-      </section>
     </div>
     <div class="ptpp-ai-panel__composer">
       <p v-if="contextLabel" class="text-caption text-medium-emphasis mb-2">{{ contextLabel }}</p>
@@ -491,9 +510,9 @@ onBeforeUnmount(() => {
   right: 20px;
   bottom: 88px;
   width: min(420px, calc(100vw - 32px));
-  height: min(620px, calc(100dvh - 108px));
-  max-height: calc(100dvh - 108px);
-  min-height: min(320px, calc(100dvh - 108px));
+  height: min(620px, calc(100dvh - 164px));
+  max-height: calc(100dvh - 164px);
+  min-height: min(320px, calc(100dvh - 164px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -549,6 +568,13 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   border-radius: 8px;
   background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.ai-operation-toggle {
+  letter-spacing: normal;
+  text-transform: none;
+}
+.ai-operation-row {
+  margin-top: 6px;
 }
 .ai-operation-row + .ai-operation-row {
   margin-top: 6px;

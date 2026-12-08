@@ -51,6 +51,8 @@ export interface IAiSelectionContext {
 
 export interface IAiAssistRequest {
   mode: TAiAssistMode;
+  /** Local bridge scope for transient tool references; never put in the model prompt. */
+  conversationId?: string;
   prompt?: string;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   context?: {

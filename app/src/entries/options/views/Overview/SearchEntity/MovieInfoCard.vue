@@ -57,6 +57,11 @@ const failedProviders = computed(() =>
     (status): status is IMovieProviderStatus => status?.state === "failed",
   ),
 );
+const skippedProviders = computed(() =>
+  Object.values(response.value?.providers ?? {}).filter(
+    (status): status is IMovieProviderStatus => status?.state === "skipped",
+  ),
+);
 
 function currentIdentityKey(identity = props.identity) {
   return identity ? `${identity.canonicalKey}:${identity.selectedAt}:${identity.boundSearchTerm}` : "";
@@ -254,6 +259,16 @@ watch([() => props.identity, () => props.enabled], loadMovieEntity, { immediate:
                 />
               </div>
             </div>
+
+            <div v-if="skippedProviders.length" class="provider-skips" role="status" aria-live="polite">
+              <div class="provider-skip-title">
+                <v-icon icon="mdi-information-outline" size="small" />
+                {{ t("MovieInfoCard.providerSkippedSummary") }}
+              </div>
+              <span v-for="status in skippedProviders" :key="status.provider" class="provider-skip-item">
+                {{ providerLabel(status.provider) }}：{{ t("MovieInfoCard.providerSkipped") }}
+              </span>
+            </div>
           </div>
         </template>
       </div>
@@ -401,6 +416,31 @@ watch([() => props.identity, () => props.enabled], loadMovieEntity, { immediate:
   align-items: center;
   display: flex;
   gap: 6px;
+}
+
+.provider-skips {
+  align-items: center;
+  background: rgba(var(--v-theme-on-surface), 0.045);
+  border-left: 3px solid rgba(var(--v-theme-on-surface), 0.28);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 8px;
+  padding: 6px 9px;
+}
+
+.provider-skip-title {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 100%;
+  font-size: 0.78rem;
+  font-weight: 600;
+  gap: 6px;
+}
+
+.provider-skip-item {
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.75rem;
 }
 
 .provider-failure-title {

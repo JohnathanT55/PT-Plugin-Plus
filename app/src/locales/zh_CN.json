@@ -449,11 +449,37 @@
         "plan": "搜索方案",
         "results": "共 {0} 条结果，",
         "searchProgress": "已接收 {0} 条结果，搜索仍在进行……",
+        "waitingForMcpPresentation": "AI 发起的搜索仍在进行。新结果就绪后会自动替换下方可能保留的上一次结果。",
         "searchStatus": "搜索情况",
         "searching": "搜索中…",
         "snapshot": "搜索快照"
       },
       "filterLabel": "过滤搜索结果",
+      "mcpView": {
+        "filterSummary": "MCP 筛选：{summary}",
+        "filteredCount": "筛选后 {visible} / {total} 条",
+        "unbounded": "不限",
+        "clearFilters": "清除筛选",
+        "clearFailed": "搜索页未连接或搜索任务已过期。请重新展示搜索结果后再清除筛选。",
+        "truncated": "当前展示 {visible} 条，共匹配 {total} 条；页面展示上限已截断。",
+        "jobTruncated": "搜索任务本身也已截断，当前结果不包含任务未返回的种子。",
+        "includeText": "包含文字",
+        "excludeText": "排除文字",
+        "resolution": "分辨率",
+        "source": "来源",
+        "codec": "编码",
+        "subtitle": "字幕",
+        "year": "年份",
+        "season": "季数",
+        "siteIds": "站点",
+        "status": "状态",
+        "tags": "标签",
+        "time": "发布时间",
+        "size": "体积",
+        "seeders": "做种数",
+        "leechers": "下载数",
+        "completed": "完成数"
+      },
       "limitTorrentTitleTdWidth": "限制种子标题宽度",
       "selectedTorrents": "已选择 {0} 个种子",
       "showSiteName": "显示站点名称",
@@ -498,6 +524,8 @@
       "tvmaze": "TVMaze"
     },
     "providerFailed": "请求失败",
+    "providerSkipped": "未返回可用资料",
+    "providerSkippedSummary": "部分资料来源没有匹配结果",
     "rating": {
       "douban": "豆瓣",
       "imdb": "IMDb",
@@ -1737,5 +1765,37 @@
     "queueConcurrency": "请求队列长度",
     "showDeadSite": "在概览中展示已被标记为死亡 （isDead） 的站点",
     "showPassedSite": "在概览中展示已被标记为离线 （isOffline） 或不允许查询用户信息的站点"
+  },
+  "runtimeUpdate": {
+    "manualReload": "PTPP 已更新，但后台仍在运行旧版本。请在浏览器的扩展管理页重新加载 PTPP。"
+  },
+  "settingsFieldLabels": {
+    "sections": {
+      "interface": "界面与交互",
+      "toolbar": "站点工具栏",
+      "browser": "浏览器集成",
+      "userData": "用户数据",
+      "search": "搜索",
+      "movies": "影片资料",
+      "download": "下载",
+      "backup": "备份与恢复",
+      "signIn": "站点签到",
+      "mcp": "AI 与 MCP"
+    },
+    "fields": {
+      "isNavBarOpen": "默认展开导航栏",
+      "ignoreWrongPixelRatio": "忽略浏览器缩放比例提示",
+      "contentScript_applyTheme": "工具栏跟随界面主题",
+      "contentScript_defaultOpenSpeedDial": "默认展开工具栏菜单",
+      "contentScript_stackedButtons": "工具栏按钮纵向堆叠",
+      "contentScript_fadeEnterStyle": "工具栏淡入显示",
+      "contentScript_edgeOffset": "工具栏与页面边缘的距离",
+      "contentScript_verticalRatio": "工具栏垂直位置",
+      "download_allowDownloaderFilterForSite": "允许按站点筛选可用下载器",
+      "backup_enabledAutoBackup": "启用自动备份",
+      "autoExtendCookies_triggerThreshold": "Cookie 剩余有效期少于（周）时延长",
+      "autoExtendCookies_extensionDuration": "Cookie 延长时长（月）",
+      "socialSiteInformation_movieEntityCache_negativeMinutes": "未找到资料时的缓存时长（分钟）"
+    }
   }
 }

@@ -60,6 +60,8 @@ function fixture(storage = new MemoryStorage()) {
 
 const f = fixture();
 const sending = fixture();
+const firstConversation = f.session.conversationId.value;
+assert.notEqual(firstConversation, sending.session.conversationId.value, "separate live tabs have separate tool scopes");
 sending.session.prompt.value = "Earlier draft";
 sending.advance(AI_SESSION_TTL_MS - 1000);
 const sendingToken = sending.session.beginTurn();
@@ -71,10 +73,12 @@ assert.equal(f.legacyStorage.getItem("unrelated"), "keep");
 f.session.prompt.value = "Please analyze selected sites";
 const first = f.session.beginTurn();
 assert(f.session.completeTurn(first, f.session.prompt.value, "Useful reply"));
+assert.equal(f.session.conversationId.value, firstConversation, "ordinary turns retain their tool scope");
 f.session.prompt.value = "Unsent follow-up";
 const restored = useAiSession(f.options);
 assert.equal(restored.prompt.value, "Unsent follow-up");
 assert.equal(restored.messages.value.length, 2);
+assert.notEqual(restored.conversationId.value, firstConversation, "restored chat text cannot share a live tab's implicit tool references");
 restored.dispose();
 f.advance(AI_SESSION_TTL_MS - 1);
 assert.equal(f.session.messages.value.length, 2);
@@ -82,6 +86,7 @@ f.advance(1);
 assert.equal(f.session.messages.value.length, 0, "idle state expires even without remount");
 assert.equal(f.session.prompt.value, "");
 assert.equal(f.storage.getItem(AI_SESSION_KEY), null);
+assert.notEqual(f.session.conversationId.value, firstConversation, "expiry rotates the tool scope");
 assert(!f.session.completeTurn(first, "old", "late"), "late response cannot resurrect expired history");
 
 f.session.prompt.value = "sent";
@@ -98,7 +103,9 @@ assert.deepEqual(f.session.messages.value.slice(-2), [
   { role: "user", content: "sent" },
   { role: "assistant", content: "reply" },
 ]);
+const beforeClear = f.session.conversationId.value;
 f.session.clear();
+assert.notEqual(f.session.conversationId.value, beforeClear, "clear rotates the tool scope");
 assert(!f.session.completeTurn(token, "sent", "late"), "clear invalidates pending turns");
 assert.equal(f.storage.getItem(AI_SESSION_KEY), null);
 

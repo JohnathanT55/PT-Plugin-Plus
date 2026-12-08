@@ -14,9 +14,11 @@ import ReleaseNoteDialog from "./views/Layout/ReleaseNoteDialog.vue";
 import AiAssistantFab from "./components/AiAssistantFab.vue";
 import { clearMcpPageState, setMcpPageState } from "./utils/aiContext.ts";
 import type { TMcpPageName } from "@/shared/mcpBridge.ts";
+import { sendMessage } from "@/messages.ts";
+import { reloadForInstalledBuild } from "@/shared/runtimeUpdate.ts";
 
 const { current: currentVuetifyLocal } = useVuetifyLocal();
-const { locale: currentVueI18nLocal } = useI18n({ useScope: "global" });
+const { locale: currentVueI18nLocal, t } = useI18n({ useScope: "global" });
 
 const configStore = useConfigStore();
 const runtimeStore = useRuntimeStore();
@@ -123,6 +125,37 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => externalLinkObserver?.disconnect());
+
+// This page is always loaded from the installed files. If the background still
+// runs an older build (files replaced without reloading the extension), reload
+// the whole extension once; the background reopens this page afterwards.
+async function ensureRuntimeMatchesPage() {
+  if (__BROWSER__ === "firefox") return;
+  const manifest = chrome.runtime.getManifest();
+  const loadedVersion = manifest.version_name ?? manifest.version;
+  let runningBuildId: string | undefined;
+  try {
+    const result = await Promise.race([
+      sendMessage("checkRuntimeBuild", {}),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3_000)),
+    ]);
+    if (result?.reloading) return;
+    runningBuildId = result?.runningBuildId;
+  } catch (error) {
+    // A background from a build before this check has no handler and answers
+    // "No response". Browsers may keep running such a cached background after
+    // a restart even though pages load the new files, so reload once.
+    if (error instanceof Error && error.message === "No response") runningBuildId = "legacy-background";
+  }
+  const stale = runningBuildId
+    ? runningBuildId !== __BUILD_ID__
+    : `v${loadedVersion}` !== __EXT_VERSION__;
+  if (!stale) return;
+  const reloading = await reloadForInstalledBuild(runningBuildId ?? `manifest:${loadedVersion}`, __BUILD_ID__).catch(() => false);
+  if (!reloading) runtimeStore.showSnakebar(t("runtimeUpdate.manualReload"), { color: "warning", timeout: -1 });
+}
+
+onMounted(() => void ensureRuntimeMatchesPage());
 
 // 由于App.vue是整个应用的根组件，此时 configStore 等 pinia store 可能还未初始化完成，所以需要监听 $onReady
 configStore.$onReady(() => {

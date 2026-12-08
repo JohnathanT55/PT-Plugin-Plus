@@ -3,7 +3,7 @@ import { BackupFields, type IConfigPiniaStorageSchema, type IKeepUploadTask, typ
 import type { IBackupData } from "@ptd/backupServer";
 import { entityList, getBackupServer, getBackupServerMetaData } from "@ptd/backupServer";
 import type { ITorrent } from "@ptd/site";
-import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
+import { getReseedTaskRevision, getReseedTaskRevisions, getReseedTargetRevision, reseedBaseTarget } from "@/shared/reseedRevision.ts";
 import {
   sanitizeAiContext,
   sanitizeAiHistory,
@@ -31,6 +31,8 @@ import { executeBoundedCapability, McpSessionManager } from "./mcpSession.ts";
 import { createMcpBusinessCapabilities } from "./mcpBusinessCapabilities.ts";
 import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import { createMcpSearchCapabilities } from "./mcpSearchCapabilities.ts";
+import { createMcpSearchViewRegistry } from "./mcpSearchViewRegistry.ts";
+import { MCP_SEARCH_VIEW_PORT } from "@/shared/mcpSearchView.ts";
 import { createMcpSettingsCapabilities } from "./mcpSettingsCapabilities.ts";
 import { createMcpReadCapabilities } from "./mcpReadCapabilities.ts";
 import { createMcpActionCapabilities } from "./mcpActionCapabilities.ts";
@@ -47,6 +49,8 @@ import { createMcpFileCapabilities } from "./mcpFileCapabilities.ts";
 import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
 import { createMcpUiCapabilities } from "./mcpUiCapabilities.ts";
 import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
+import { mcpOperationLabel } from "@/shared/mcpOperationPresentation.ts";
+import { runtimeBrowserName, safeBridgeErrorMessage } from "@/shared/runtimeBrowser.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 import { createMcpBackupCommandService } from "./mcpBackupService.ts";
 import { restoreBackupData } from "./backup.ts";
@@ -189,7 +193,14 @@ const backupCommandService = createMcpBackupCommandService((type, data) => sendM
 });
 onMessage("stageMcpLocalReference", async ({ data }) => mcpLocalReferences.put(data.kind, data.value, { targetId: data.targetId }));
 onMessage("releaseMcpLocalReference", async ({ data }) => mcpLocalReferences.remove(data));
-const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
+const searchView = createMcpSearchViewRegistry();
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== MCP_SEARCH_VIEW_PORT) return;
+  const from = port.sender?.url?.split(/[?#]/, 1)[0];
+  if (port.sender?.id !== chrome.runtime.id || from !== chrome.runtime.getURL("src/entries/options/index.html")) return;
+  searchView.attach(port);
+});
+const mcpSearch = createMcpSearchCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore, view: searchView });
 const mcpSettings = createMcpSettingsCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
 const mcpRead = createMcpReadCapabilities((type, data) => sendMessage(type as any, data as any));
 const mcpActions = createMcpActionCapabilities((type, data) => sendMessage(type as any, data as any), { confirmationStore });
@@ -347,7 +358,7 @@ function registerCapability(id: TMcpCapabilityName, handler: (input: unknown) =>
 registerCapability("ptpp.extension_info", async () => ({
   extensionId: chrome.runtime.id,
   extensionVersion: EXTENSION_VERSION,
-  browser: __BROWSER__,
+  browser: runtimeBrowserName(),
   capabilities: capabilityDescriptors.map((item) => item.id),
 }));
 registerCapability("ptpp.page_context", async (input) => {
@@ -355,11 +366,13 @@ registerCapability("ptpp.page_context", async (input) => {
   const request = parsePageContextInput(input);
   const page = request.page ?? "search";
   const stored = request.instanceId ? pageContexts.get(pageContextKey(page, request.instanceId)) : latestPageContext(page);
+  const search = page === "search" ? searchView.resolve({ instanceId: request.instanceId ?? stored?.instanceId }) : undefined;
+  const target = search?.status === "found" ? search.target : undefined;
   return {
     page,
-    instanceId: stored?.instanceId,
-    available: Boolean(stored),
-    state: stored?.state,
+    instanceId: target?.instanceId ?? stored?.instanceId,
+    available: Boolean(target || stored),
+    state: target?.state ?? stored?.state,
     context: limitPageContext(stored?.context, request),
   };
 });
@@ -409,7 +422,7 @@ function safeError(message: string): Error {
 
 function publicOperation(record: IMcpOperationRecord) {
   const { operationId, capability, source, summary, createdAt, updatedAt, status, result, error } = record;
-  return { operationId, capability, source, summary, createdAt, updatedAt, status, result, error };
+  return { operationId, capability, source, summary: mcpOperationLabel(capability, summary), createdAt, updatedAt, status, result, error };
 }
 
 function normalizeBridgeUrl(input: string): string {
@@ -446,6 +459,25 @@ function defaultStatus(config: IConfigPiniaStorageSchema): IMcpBridgeStatus {
     status: config.mcp?.enabled === true ? "error" : "disabled",
     capabilities: [],
   };
+}
+
+let instanceIdPromise: Promise<string | undefined> | undefined;
+
+/** Stable random id of this profile's install; never derived from user data. */
+async function getInstanceId(): Promise<string | undefined> {
+  instanceIdPromise ??= (async () => {
+    try {
+      const stored = await sendMessage("getExtStorage", "mcpInstanceId");
+      if (typeof stored === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(stored)) return stored;
+      const created = crypto.randomUUID().replace(/-/g, "");
+      await sendMessage("setExtStorage", { key: "mcpInstanceId", value: created });
+      return created;
+    } catch {
+      instanceIdPromise = undefined;
+      return undefined;
+    }
+  })();
+  return instanceIdPromise;
 }
 
 async function getConfig(): Promise<IConfigPiniaStorageSchema> {
@@ -639,10 +671,17 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       return { status: failedCount ? "partial_failure" : "executed", totalCount: items.length, successCount, pendingCount, failedCount };
     }
     case "reseed.create": {
-      const task = value.task;
-      if (!task || typeof task !== "object" || Array.isArray(task)) throw new Error("task is required");
-      await sendMessage("createKeepUploadTask", task as IKeepUploadTask);
-      return { status: "executed" };
+      const task = value.task as IKeepUploadTask | undefined;
+      if (!task || typeof task.id !== "string" || !Array.isArray(task.items) || !task.items.length) throw new Error("task is required");
+      if (typeof value.expectedTargetRevision === "string") {
+        const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
+        const emptyTarget = { ...task, downloadOptions: { downloaderId: "" } as IKeepUploadTask["downloadOptions"] };
+        const target = reseedBaseTarget(metadata, emptyTarget, 0);
+        if (!target.downloaderId || value.expectedTargetRevision !== await getReseedTargetRevision(target)) return { status: "conflict" };
+      }
+      if (await sendMessage("getKeepUploadTaskById", task.id)) return { status: "conflict" };
+      await sendMessage("createKeepUploadTask", task);
+      return { status: "executed", taskId: task.id };
     }
     case "snapshots.create": {
       const snapshotId = commandString(value, "snapshotId", 200);
@@ -763,31 +802,50 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
         const taskIds = [...new Set([...requested, ...fallback])];
         if (!taskIds.length) throw new Error("taskId or taskIds is required");
         if (taskIds.length > 100) throw new Error("At most 100 reseed tasks can be deleted per operation");
+        const tasks = await sendMessage("getKeepUploadTasks", undefined);
+        const targets = tasks.filter((task) => taskIds.includes(task.id));
+        if (typeof value.expectedTaskRevision === "string" && (taskIds.length !== 1 || targets.length !== 1 ||
+          value.expectedTaskRevision !== await getReseedTaskRevision(targets[0]))) {
+          return { status: "conflict", totalCount: taskIds.length, successCount: 0, failedCount: taskIds.length };
+        }
+        if (value.expectedRevisions !== undefined && (targets.length !== taskIds.length ||
+          JSON.stringify(value.expectedRevisions) !== JSON.stringify(await getReseedTaskRevisions(targets)))) {
+          return { status: "conflict", totalCount: taskIds.length, successCount: 0, failedCount: taskIds.length };
+        }
+        const existing = new Set(targets.map((task) => task.id));
         let successCount = 0;
         let failedCount = 0;
         for (const taskId of taskIds) {
+          if (!existing.has(taskId)) { failedCount += 1; continue; }
           try { await sendMessage("deleteKeepUploadTask", taskId); successCount += 1; }
           catch { failedCount += 1; }
         }
         return { status: failedCount ? "partial_failure" : "executed", totalCount: taskIds.length, successCount, failedCount };
       }
-    case "reseed.clear":
+    case "reseed.clear": {
+      if (value.expectedRevisions !== undefined) {
+        const tasks = await sendMessage("getKeepUploadTasks", undefined);
+        if (JSON.stringify(value.expectedRevisions) !== JSON.stringify(await getReseedTaskRevisions(tasks))) return { status: "conflict" };
+      }
       await sendMessage("clearKeepUploadTasks", undefined);
       return { status: "executed" };
+    }
     case "reseed.update": {
       const taskId = commandString(value, "taskId", 240);
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       const next = structuredClone(task);
       const changed: string[] = [];
       const options = { ...next.downloadOptions };
       if (typeof value.downloaderId === "string" && value.downloaderId.trim()) {
         const downloaderId = value.downloaderId.trim().slice(0, 240);
-        options.downloaderId = downloaderId;
         const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
         const downloader = metadata?.downloaders?.[downloaderId];
-        if (downloader) options.clientName = downloader.name;
+        if (!downloader) return { status: "not_found", taskId, downloaderId };
+        options.downloaderId = downloaderId;
+        options.clientName = downloader.name;
         changed.push("downloaderId");
       }
       if (typeof value.savePath === "string") {
@@ -820,28 +878,18 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (itemIndex === 0) return { status: "no_change", taskId, itemIndex };
+      const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
+      const target = reseedBaseTarget(metadata, task, itemIndex);
+      if (typeof value.expectedTargetRevision === "string" && value.expectedTargetRevision !== await getReseedTargetRevision(target)) return { status: "conflict", taskId };
       const next = structuredClone(task);
       const selected = next.items[itemIndex];
       next.items.splice(itemIndex, 1);
       next.items.unshift(selected);
       next.title = selected.title;
       next.size = selected.size;
-      const metadata = await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;
-      const target = resolveSiteDownloadTarget(metadata, selected.site);
-      if (!target.requiresSelection && target.downloaderId && target.downloader) {
-        next.downloadOptions = {
-          ...next.downloadOptions,
-          downloaderId: target.downloaderId,
-          savePath: target.savePath || undefined,
-          clientName: target.downloader.name,
-          addTorrentOptions: {
-            ...next.downloadOptions.addTorrentOptions,
-            addAtPaused: !target.autoStart,
-            label: target.label || undefined,
-          },
-        };
-      }
+      next.downloadOptions = target;
       await sendMessage("updateKeepUploadTask", next);
       return { status: "executed", taskId, itemIndex };
     }
@@ -852,6 +900,7 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
@@ -900,6 +949,7 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
       const tasks = await sendMessage("getKeepUploadTasks", undefined) as IKeepUploadTask[];
       const task = tasks.find((item) => item && item.id === taskId);
       if (!task) return { status: "not_found", taskId };
+      if (typeof value.expectedTaskRevision === "string" && value.expectedTaskRevision !== await getReseedTaskRevision(task)) return { status: "conflict", taskId };
       if (typeof value.expectedItemsSignature === "string" && value.expectedItemsSignature !== getReseedItemsSignature(task.items)) {
         return { status: "conflict", taskId, reason: "reseed task members changed" };
       }
@@ -1008,6 +1058,17 @@ async function executeLocalCommand(command: TMcpCommandName, input: unknown): Pr
   throw new Error("Unsupported PTPP command");
 }
 
+let reseedMutationTail: Promise<unknown> = Promise.resolve();
+function executeCommand(command: TMcpCommandName, input: unknown) {
+  if (command !== "reseed.create" && command !== "reseed.update" && command !== "reseed.set_base" && command !== "reseed.delete" && command !== "reseed.clear") {
+    return executeLocalCommand(command, input);
+  }
+  // All UI/MCP mutations read and replace the same storage object.
+  const execution = reseedMutationTail.then(() => executeLocalCommand(command, input));
+  reseedMutationTail = execution.catch(() => undefined);
+  return execution;
+}
+
 onMessage("executePtpCommand", async ({ data }) => {
   const requestedCommand = data?.command;
   if (typeof requestedCommand !== "string" || !Object.hasOwn(commandSummaries, requestedCommand)) throw new Error("Unknown PTPP command");
@@ -1017,9 +1078,9 @@ onMessage("executePtpCommand", async ({ data }) => {
   const capability = `ptpp.command.${command}`;
   // MCP action handlers already have the durable proposal/execute wrapper.
   // UI and scheduler calls enter here after their own visible confirmation.
-  if (source === "mcp" || source === "ai") return await executeLocalCommand(command, input);
+  if (source === "mcp" || source === "ai") return await executeCommand(command, input);
   try {
-    const result = await executeLocalCommand(command, input);
+    const result = await executeCommand(command, input);
     const classified = classifyMcpOperationOutcome(result);
     await operationService.recordCompleted({
       capability,
@@ -1063,7 +1124,7 @@ async function observeMcpProposal(
       confirmationId: item.confirmationId,
       capability: executionCapability,
       source: "mcp",
-      summary: executionDescriptor?.description ?? descriptor.description,
+      summary: mcpOperationLabel(executionCapability, executionDescriptor?.description ?? descriptor.description),
       expiresAt: typeof item.expiresAt === "number" ? item.expiresAt : undefined,
     });
     if (item.diff !== undefined) return { ...item, diff: redactOperationDiff(item.diff) };
@@ -1072,8 +1133,8 @@ async function observeMcpProposal(
 }
 
 class BridgeHttpError extends Error {
-  constructor(readonly status: number) {
-    super(`MCP bridge 返回 HTTP ${status}`);
+  constructor(readonly status: number, detail?: string) {
+    super(detail ? `MCP bridge 返回 HTTP ${status}：${detail}` : `MCP bridge 返回 HTTP ${status}`);
   }
 }
 
@@ -1106,9 +1167,9 @@ async function requestWithConfig<T>(
       body: JSON.stringify(body),
     });
     const payload = (await response.json().catch(() => undefined)) as { ok?: boolean; error?: string } | undefined;
-    // Never echo a remote error body; it may contain submitted credentials or
-    // a private provider URL. A structured status is sufficient for retry.
-    if (!response.ok) throw new BridgeHttpError(response.status);
+    // Never echo an arbitrary remote error body; it may contain submitted
+    // credentials or a private provider URL. Only fixed bridge texts are shown.
+    if (!response.ok) throw new BridgeHttpError(response.status, safeBridgeErrorMessage(payload?.error));
     if (payload?.ok !== true) throw safeError("MCP bridge 返回了无效响应");
     return payload as T;
   } catch (error) {
@@ -1123,6 +1184,7 @@ async function requestWithConfig<T>(
 
 const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
   open: async (config, signal) => {
+    const instanceId = await getInstanceId();
     const result = await requestWithConfig<IMcpSessionOpenResponse>(
       config,
       "/v1/session/open",
@@ -1130,7 +1192,8 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
         protocol: PROTOCOL_VERSION,
         extensionId: chrome.runtime.id,
         extensionVersion: EXTENSION_VERSION,
-        browser: __BROWSER__,
+        browser: runtimeBrowserName(),
+        ...(instanceId ? { instanceId } : {}),
         capabilities: capabilityDescriptors,
       } satisfies IMcpSessionOpenRequest,
       signal,
@@ -1176,7 +1239,7 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
         confirmationId: request.confirmationId!,
         capability: request.capability,
         source: "mcp",
-        summary: descriptor?.description,
+        summary: mcpOperationLabel(request.capability, descriptor?.description),
       }, async () => await handler?.(input, request)),
       descriptor?.maxResultBytes,
     );
@@ -1210,6 +1273,7 @@ async function requestBridge<T>(path: string, body: unknown): Promise<T> {
 function bridgeRequest(data: IAiAssistRequest): IAiAssistRequest {
   return {
     mode: data.mode,
+    ...(typeof data.conversationId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.conversationId) ? { conversationId: data.conversationId } : {}),
     ...(typeof data.prompt === "string" ? { prompt: data.prompt.trim().slice(0, 4_000) } : {}),
     ...(sanitizeAiHistory(data.history).length ? { history: sanitizeAiHistory(data.history) } : {}),
     ...(data.context ? { context: sanitizeAiContext(data.context) } : {}),
@@ -1228,7 +1292,7 @@ async function handshake(allowDisabled = false): Promise<IMcpBridgeStatus> {
       protocol: PROTOCOL_VERSION,
       extensionId: chrome.runtime.id,
       extensionVersion: EXTENSION_VERSION,
-      browser: __BROWSER__,
+      browser: runtimeBrowserName(),
       requestedCapabilities: ["assistant.chat", "assistant.test"],
     } satisfies IMcpBridgeHandshakeRequest);
     // Testing an unchecked configuration verifies connectivity only. It must
@@ -1342,6 +1406,12 @@ onMessage("setMcpPageContext", async ({ data }) => {
 onMessage("consumeMcpSearchPresentation", async ({ data }) => {
   if (!mcpSearch.consumePresentation) return { status: "expired" as const };
   return await mcpSearch.consumePresentation(data);
+});
+onMessage("clearMcpSearchViewFilter", async ({ data }) => {
+  const instanceId = data?.instanceId;
+  if (typeof instanceId !== "string" || !instanceId) return false;
+  const result = await mcpSearch.handlers.get("ptpp.search.filter")?.({ instanceId, filters: {} });
+  return (result as { status?: string } | undefined)?.status === "applied";
 });
 
 // The background storage-change notification is immediate. A low-frequency

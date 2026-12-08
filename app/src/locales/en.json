@@ -449,11 +449,37 @@
         "plan": "Search Plan",
         "results": "Total {0} results, ",
         "searchProgress": "Received {0} results, search is still in progress...",
+        "waitingForMcpPresentation": "The assistant's search is still running. Any previous results below will be replaced when the new results are ready.",
         "searchStatus": "Search Status",
         "searching": "Searching...",
         "snapshot": "Search Snapshot"
       },
       "filterLabel": "Filter search results",
+      "mcpView": {
+        "filterSummary": "MCP filters: {summary}",
+        "filteredCount": "Filtered: {visible} / {total}",
+        "unbounded": "Any",
+        "clearFilters": "Clear filters",
+        "clearFailed": "The search page is disconnected or the search job has expired. Reopen the search results and try clearing the filters again.",
+        "truncated": "Showing {visible} of {total} matching results; the page display limit was reached.",
+        "jobTruncated": "The search job itself was also truncated; results not returned by that job are unavailable.",
+        "includeText": "Include text",
+        "excludeText": "Exclude text",
+        "resolution": "Resolution",
+        "source": "Source",
+        "codec": "Codec",
+        "subtitle": "Subtitle",
+        "year": "Year",
+        "season": "Season",
+        "siteIds": "Sites",
+        "status": "Status",
+        "tags": "Tags",
+        "time": "Publish time",
+        "size": "Size",
+        "seeders": "Seeders",
+        "leechers": "Leechers",
+        "completed": "Completed"
+      },
       "limitTorrentTitleTdWidth": "Limit torrent title column width",
       "selectedTorrents": "Selected {0} torrents",
       "showSiteName": "Show Site Name",
@@ -498,6 +524,8 @@
       "tvmaze": "TVMaze"
     },
     "providerFailed": "Request failed",
+    "providerSkipped": "No usable data returned",
+    "providerSkippedSummary": "Some providers returned no match",
     "rating": {
       "douban": "Douban",
       "imdb": "IMDb",
@@ -1737,5 +1765,37 @@
     "queueConcurrency": "Request Queue Concurrency",
     "showDeadSite": "Show sites marked as dead (isDead) in the overview",
     "showPassedSite": "Show sites marked as offline (isOffline) or not allowing user info query in the overview"
+  },
+  "runtimeUpdate": {
+    "manualReload": "PTPP was updated, but its background is still running the old version. Reload PTPP on the browser's extensions page."
+  },
+  "settingsFieldLabels": {
+    "sections": {
+      "interface": "Interface",
+      "toolbar": "Site toolbar",
+      "browser": "Browser integration",
+      "userData": "User data",
+      "search": "Search",
+      "movies": "Movie info",
+      "download": "Download",
+      "backup": "Backup & restore",
+      "signIn": "Site sign-in",
+      "mcp": "AI & MCP"
+    },
+    "fields": {
+      "isNavBarOpen": "Keep the navigation bar open",
+      "ignoreWrongPixelRatio": "Ignore the display scaling warning",
+      "contentScript_applyTheme": "Toolbar follows the interface theme",
+      "contentScript_defaultOpenSpeedDial": "Open the toolbar menu by default",
+      "contentScript_stackedButtons": "Stack toolbar buttons vertically",
+      "contentScript_fadeEnterStyle": "Fade in the toolbar",
+      "contentScript_edgeOffset": "Toolbar distance from the page edge",
+      "contentScript_verticalRatio": "Toolbar vertical position",
+      "download_allowDownloaderFilterForSite": "Allow filtering downloaders by site",
+      "backup_enabledAutoBackup": "Enable automatic backup",
+      "autoExtendCookies_triggerThreshold": "Extend cookies expiring within (weeks)",
+      "autoExtendCookies_extensionDuration": "Cookie extension length (months)",
+      "socialSiteInformation_movieEntityCache_negativeMinutes": "Cache duration for missing movie info (minutes)"
+    }
   }
 }

@@ -9,6 +9,7 @@ import type { VNodeProps } from "vue";
 import type { VSnackbar } from "vuetify/components";
 import type { ISearchResult, ITorrent, TSiteID } from "@ptd/site";
 import type { IMovieSearchIdentity } from "@ptd/social";
+import type { SearchFilters, SearchSort } from "../../searchView.ts";
 
 import type { TSearchSnapshotKey, TSolutionKey } from "./metadata.ts";
 
@@ -46,7 +47,15 @@ export interface ISearchData {
   // explicitly saves this search as a snapshot.
   movieIdentity?: IMovieSearchIdentity;
   // Only MCP-presented results have job-scoped references. Never save these in a snapshot.
-  mcpSource?: { jobId: string; refsByRow: Record<string, string> };
+  mcpSource?: {
+    jobId: string;
+    refsByRow: Record<string, string>;
+    filters?: SearchFilters;
+    sort?: SearchSort;
+    totalResults?: number;
+    presentationTruncated?: boolean;
+    jobTruncated?: boolean;
+  };
 
   // 该搜索相关的搜索结果
   searchPlan: Record<TSearchSolutionKey, ISearchPlanStatus>;

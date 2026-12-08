@@ -41,6 +41,10 @@ const optionalPermissions: string[] = [];
 const git_count = git.count("HEAD");
 const base_version = pkg.version;
 const commit_version = `${base_version}+${git.short(__dirname)}`;
+// Nested extension builds may evaluate this config again in the same process;
+// keep one build id so every bundle and build-info.json agree.
+process.env.PTPP_BUILD_ID ||= `${commit_version}@${Date.now().toString(36)}`;
+const build_id = process.env.PTPP_BUILD_ID;
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -57,6 +61,14 @@ export default defineConfig({
     vitePluginGenerateWebextLocales(),
     vitePluginMdiSvgIcons(),
     vitePluginSiteCatalog(),
+    {
+      // Running contexts compare their compiled build id with this file to
+      // detect replaced extension files that have not been reloaded yet.
+      name: "ptpp-build-info",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "build-info.json", source: JSON.stringify({ version: commit_version, buildId: build_id }) });
+      },
+    },
     nodePolyfills({
       include: ["buffer"],
       globals: {
@@ -237,6 +249,7 @@ export default defineConfig({
       branch: git.branch(__dirname),
     },
     __BUILD_TIME__: +Date.now(),
+    __BUILD_ID__: JSON.stringify(build_id),
     __RESOURCE_SITE_ICONS__: fs.readdirSync(base_path("./public/icons/site")),
   },
 });

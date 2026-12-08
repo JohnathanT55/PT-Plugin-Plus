@@ -3,6 +3,7 @@ import { createMcpWriteCapabilities } from "../../app/src/entries/offscreen/util
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 import { projectBackupFile } from "../../app/src/entries/offscreen/utils/mcpBackupProjection.ts";
 import { getReseedItemsSignature } from "../../app/src/entries/shared/mcpBridge.ts";
+import { getReseedTaskRevision, reseedBaseTarget } from "../../app/src/entries/shared/reseedRevision.ts";
 
 const history = [{ id: "download-1", title: "fixture" }];
 const tasks = [{ id: "task-1", title: "fixture", size: 10, downloadOptions: { downloaderId: "qb", savePath: "/downloads" }, items: [{ title: "base", size: 10, site: "site-a", url: "https://tracker.invalid/base" }, { title: "alternate", size: 20, site: "site-a", url: "https://tracker.invalid/alternate" }] }];
@@ -17,7 +18,11 @@ const collection = {
   defaultGroupId: undefined,
   items: [{ siteId: "site-a", title: "fixture", time: 100, link: "https://example.invalid/torrent/1", groups: [] }],
 };
-const metadata = { snapshots: { snap1: { id: "snap1", name: "old" } }, backupServers: { webdav: { id: "webdav", name: "fixture" } } };
+const metadata = {
+  snapshots: { snap1: { id: "snap1", name: "old" } }, backupServers: { webdav: { id: "webdav", name: "fixture" } },
+  downloaders: { qb: { id: "qb", name: "fixture downloader", enabled: true } },
+  defaultDownloader: { id: "qb", folder: "/downloads/default", tags: "" },
+};
 const backupFiles = [{ path: "fixture-backup-1.zip", filename: "fixture-backup-1.zip", time: 100, size: 128, classification: "automatic", disposition: "candidate" }];
 let collectionCleared = false;
 const sendMessage = async (type: string, data?: unknown): Promise<unknown> => {
@@ -215,6 +220,7 @@ const deleteTask = handler("ptpp.reseed.delete");
 const missing: any = await deleteTask({ taskId: "missing" }, request("ptpp.reseed.delete", { taskId: "missing" }));
 assert.equal(missing.status, "not_found");
 await assert.rejects(() => deleteTask({ taskIds: [] }, request("ptpp.reseed.delete", { taskIds: [] })), /taskId or taskIds is required/);
+await assert.rejects(() => deleteTask({ taskIds: ["task-1", 2] }), /Invalid reseed task ID/);
 await assert.rejects(() => deleteTask({ taskIds: Array.from({ length: 101 }, (_, index) => `task-${index}`) }, request("ptpp.reseed.delete", { taskIds: Array.from({ length: 101 }, (_, index) => `task-${index}`) })), /At most 100/);
 const batchDeleteProposal: any = await deleteTask({ taskIds: ["task-1"] }, request("ptpp.reseed.delete", { taskIds: ["task-1"] }));
 assert.equal(batchDeleteProposal.status, "confirmation_required", "reseed deletion accepts canonical taskIds batches");
@@ -225,6 +231,7 @@ const updateTask = handler("ptpp.reseed.update");
 const taskInput = { taskId: "task-1", savePath: "/downloads/new", autoStart: true };
 const taskProposal: any = await updateTask(taskInput, request("ptpp.reseed.update", taskInput));
 assert.equal(taskProposal.status, "confirmation_required");
+assert.doesNotMatch(JSON.stringify(taskProposal), /\/downloads/, "the download path is never returned in a confirmation diff");
 const taskToken = confirmations.approve(taskProposal.confirmationId);
 const storedTaskExecution = confirmations.getExecution(taskProposal.confirmationId)!;
 assert.deepEqual(storedTaskExecution.input, { taskId: "task-1", patch: { savePath: "/downloads/new", autoStart: true } }, "reseed update stores its canonical patch input");
@@ -232,19 +239,33 @@ const taskResult: any = await updateTask(storedTaskExecution.input, request("ptp
 assert.equal(taskResult.status, "executed");
 assert.equal((tasks[0] as any).downloadOptions.savePath, "/downloads/new");
 assert.equal((tasks[0] as any).downloadOptions.addTorrentOptions.addAtPaused, false, "approved reseed update replays nested patch fields");
+const staleUpdate: any = await updateTask(taskInput);
+const staleUpdateToken = confirmations.approve(staleUpdate.confirmationId);
+tasks[0].downloadOptions.savePath = "/fixture/changed-after-preview";
+assert.equal((await updateTask(taskInput, request("ptpp.reseed.update", taskInput, staleUpdateToken)) as any).status, "conflict");
+assert.equal(tasks[0].downloadOptions.savePath, "/fixture/changed-after-preview");
 
 const setBase = handler("ptpp.reseed.set_base");
 const baseInput = { taskId: "task-1", itemIndex: 1 };
+assert.equal((await setBase({ ...baseInput, itemIndex: 0 }) as any).status, "no_change");
+const baseTarget = reseedBaseTarget({ ...metadata, siteDownloadProfiles: { "site-a": { defaultDownloaderId: "qb", byDownloader: { qb: { directories: ["/fixture/bound"], tags: ["bound"], autoStart: false } } } } } as any, tasks[0] as any, 1);
+assert.equal(baseTarget.savePath, "/fixture/bound", "switching basis resolves the basis site's download directory before the global default");
+assert.equal(baseTarget.addTorrentOptions?.label, "bound");
+assert.equal(baseTarget.addTorrentOptions?.addAtPaused, true);
+assert.notEqual(await getReseedTaskRevision(tasks[0] as any), await getReseedTaskRevision({ ...tasks[0], title: "edited" } as any));
 const staleBaseProposal: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput));
 assert.equal(staleBaseProposal.status, "confirmation_required");
 const staleBaseToken = confirmations.approve(staleBaseProposal.confirmationId);
 const taskItems = tasks[0].items;
 taskItems.reverse();
 const staleBaseAttempt: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput, staleBaseToken));
-assert.equal(staleBaseAttempt.status, "confirmation_required", "reseed set_base confirmation must be rebound when task membership/order changes");
-confirmations.revoke(staleBaseAttempt.confirmationId);
+assert.equal(staleBaseAttempt.status, "conflict", "reseed set_base rejects stale approval when task membership/order changes");
 taskItems.reverse();
-confirmations.revoke(staleBaseProposal.confirmationId);
+const staleTargetProposal: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput));
+const staleTargetToken = confirmations.approve(staleTargetProposal.confirmationId);
+metadata.defaultDownloader.folder = "/downloads/changed";
+assert.equal((await setBase(baseInput, request("ptpp.reseed.set_base", baseInput, staleTargetToken)) as any).status, "conflict", "base switch also binds the new target");
+metadata.defaultDownloader.folder = "/downloads/default";
 const baseProposal: any = await setBase(baseInput, request("ptpp.reseed.set_base", baseInput));
 assert.equal(baseProposal.status, "confirmation_required");
 const baseToken = confirmations.approve(baseProposal.confirmationId);
@@ -254,6 +275,12 @@ assert.equal((tasks[0] as any).items[0].title, "alternate");
 
 const sendReseed = handler("ptpp.reseed.send");
 const sendInput = { taskId: "task-1", mode: "base" };
+const staleSendProposal: any = await sendReseed(sendInput, request("ptpp.reseed.send", sendInput));
+const staleSendToken = confirmations.approve(staleSendProposal.confirmationId);
+const originalPath = tasks[0].downloadOptions.savePath;
+tasks[0].downloadOptions.savePath = "/somewhere-else";
+assert.equal((await sendReseed(sendInput, request("ptpp.reseed.send", sendInput, staleSendToken)) as any).status, "conflict", "send approval covers the destination");
+tasks[0].downloadOptions.savePath = originalPath;
 const sendProposal: any = await sendReseed(sendInput, request("ptpp.reseed.send", sendInput));
 assert.equal(sendProposal.status, "confirmation_required");
 const sendToken = confirmations.approve(sendProposal.confirmationId);
@@ -278,6 +305,11 @@ tasks.push(
 );
 failedReseedIds.add("task-fail");
 const batchInput = { taskIds: ["task-1", "task-2", "task-fail"] };
+const staleDeleteProposal: any = await deleteTask(batchInput, request("ptpp.reseed.delete", batchInput));
+const staleDeleteToken = confirmations.approve(staleDeleteProposal.confirmationId);
+tasks[1].title = "changed after approval";
+assert.equal((await deleteTask(batchInput, request("ptpp.reseed.delete", batchInput, staleDeleteToken)) as any).status, "conflict");
+assert.equal(reseedDeleteCalls.length, 0, "a changed task prevents the whole approved batch from starting");
 const batchProposal: any = await deleteTask(batchInput, request("ptpp.reseed.delete", batchInput));
 assert.equal(batchProposal.status, "confirmation_required");
 assert.equal(reseedDeleteCalls.length, 0, "batch delete must not execute before explicit approval");
@@ -290,6 +322,13 @@ assert.equal(batchResult.result.successCount, 2);
 assert.equal(batchResult.result.failedCount, 1);
 assert.deepEqual(reseedDeleteCalls, ["task-1", "task-2", "task-fail"]);
 assert.equal(tasks.some((task) => task.id === "task-fail"), true, "failed task remains available for retry");
+
+const clearReseed = handler("ptpp.reseed.clear");
+const clearProposal: any = await clearReseed({});
+const clearToken = confirmations.approve(clearProposal.confirmationId);
+tasks.push({ ...tasks[0], id: "new-after-clear-proposal" });
+assert.equal((await clearReseed({}, request("ptpp.reseed.clear", {}, clearToken)) as any).status, "conflict");
+assert.equal(tasks.length, 2, "confirmation for clear-all may not cover a newly added task");
 
 const openSites = handler("ptpp.sites.open");
 const openInput = { siteIds: ["site-a"] };

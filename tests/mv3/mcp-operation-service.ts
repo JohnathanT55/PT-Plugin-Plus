@@ -120,6 +120,16 @@ const afterRestart = await recovered.execute({ confirmationId: "confirmation-run
 assert.equal(afterRestart.status, "unknown");
 assert.equal(afterRestart.error?.code, "interrupted");
 
+// A proposal still pending at shutdown never ran: it expires instead of
+// being reported as an uncertain interrupted execution.
+snapshot = { version: 1, records: [{
+  operationId: "operation-proposal", confirmationId: "confirmation-proposal", capability: "ptpp.settings.apply_patch",
+  scope: "session-2", source: "mcp", summary: "应用设置修改", createdAt: clock, updatedAt: clock, status: "pending", expiresAt: clock + 120_000,
+}] };
+const reloadedProposal = (await service().list({ scope: "session-2" })).items[0];
+assert.equal(reloadedProposal.status, "failed");
+assert.equal(reloadedProposal.error?.code, "expired", "a proposal pending at shutdown is shown as expired, not interrupted");
+
 clock += 2 * 86_400_000;
 assert.equal((await recovered.list({ scope: "session-1" })).items.length, 0, "terminal unknown records follow the configured retention policy");
 

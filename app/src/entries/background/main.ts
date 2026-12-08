@@ -12,6 +12,7 @@ import "./utils/alarms.ts";
 import "./utils/webRequest.ts";
 import "./utils/legacyBackup.ts";
 import "./utils/contentBridge.ts";
+import "./utils/runtimeUpdate.ts";
 import { searchRuntimeSessionKey } from "@/shared/searchRuntimeSession.ts";
 
 chrome.tabs.onRemoved.addListener((tabId) => {
