@@ -12,3 +12,4 @@ import "./utils/movieSuggestions.ts";
 import "./utils/movieEntity.ts";
 import "./utils/keepUploadTask.ts";
 import "./utils/mcpBridge.ts";
+import "./utils/runtimeUpdate.ts";

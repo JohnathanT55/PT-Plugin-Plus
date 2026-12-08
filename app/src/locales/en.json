@@ -1845,6 +1845,9 @@
     "showDeadSite": "Show sites marked as dead (isDead) in the overview",
     "showPassedSite": "Show sites marked as offline (isOffline) or not allowing user info query in the overview"
   },
+  "runtimeUpdate": {
+    "manualReload": "PTPP was updated, but its background is still running the old version. Reload PTPP on the browser's extensions page."
+  },
   "settingsFieldLabels": {
     "sections": {
       "interface": "Interface",

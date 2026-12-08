@@ -95,6 +95,7 @@ interface ProtocolMap extends TMessageMap {
   releaseMcpLocalReference(ref: string): boolean;
   // 1. 与 chrome 相关的功能，需要在 service worker 中注册，主要供 offscreen, options 使用
   ping<T extends any>(data?: T): T extends undefined ? "pong" : T;
+  checkRuntimeBuild(data?: { runningBuildId?: string }): { runningBuildId: string; installedBuildId?: string; reloading: boolean };
   openOptionsPage(url?: string | { path: string; query?: Record<string, any>; reuseExisting?: boolean }): void;
   openSiteTabs(urls: string[]): number;
   captureNavigationDocument(data: { url: string; timeoutMs?: number }): INavigationDocument;

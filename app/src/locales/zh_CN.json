@@ -1842,6 +1842,9 @@
     "showDeadSite": "在概览中展示已被标记为死亡 （isDead） 的站点",
     "showPassedSite": "在概览中展示已被标记为离线 （isOffline） 或不允许查询用户信息的站点"
   },
+  "runtimeUpdate": {
+    "manualReload": "PTPP 已更新，但后台仍在运行旧版本。请在浏览器的扩展管理页重新加载 PTPP。"
+  },
   "settingsFieldLabels": {
     "sections": {
       "interface": "界面与交互",
