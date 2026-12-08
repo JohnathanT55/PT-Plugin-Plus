@@ -360,6 +360,8 @@ export interface IMcpSessionOpenRequest {
   extensionId: string;
   extensionVersion: string;
   browser: string;
+  /** Random per-profile id; lets the bridge replace this profile's stale session after a reload. */
+  instanceId?: string;
   capabilities: IMcpCapabilityDescriptor[];
 }
 

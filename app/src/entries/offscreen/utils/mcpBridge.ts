@@ -461,6 +461,25 @@ function defaultStatus(config: IConfigPiniaStorageSchema): IMcpBridgeStatus {
   };
 }
 
+let instanceIdPromise: Promise<string | undefined> | undefined;
+
+/** Stable random id of this profile's install; never derived from user data. */
+async function getInstanceId(): Promise<string | undefined> {
+  instanceIdPromise ??= (async () => {
+    try {
+      const stored = await sendMessage("getExtStorage", "mcpInstanceId");
+      if (typeof stored === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(stored)) return stored;
+      const created = crypto.randomUUID().replace(/-/g, "");
+      await sendMessage("setExtStorage", { key: "mcpInstanceId", value: created });
+      return created;
+    } catch {
+      instanceIdPromise = undefined;
+      return undefined;
+    }
+  })();
+  return instanceIdPromise;
+}
+
 async function getConfig(): Promise<IConfigPiniaStorageSchema> {
   return (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema;
 }
@@ -1165,6 +1184,7 @@ async function requestWithConfig<T>(
 
 const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
   open: async (config, signal) => {
+    const instanceId = await getInstanceId();
     const result = await requestWithConfig<IMcpSessionOpenResponse>(
       config,
       "/v1/session/open",
@@ -1173,6 +1193,7 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
         extensionId: chrome.runtime.id,
         extensionVersion: EXTENSION_VERSION,
         browser: runtimeBrowserName(),
+        ...(instanceId ? { instanceId } : {}),
         capabilities: capabilityDescriptors,
       } satisfies IMcpSessionOpenRequest,
       signal,

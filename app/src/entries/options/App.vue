@@ -141,8 +141,11 @@ async function ensureRuntimeMatchesPage() {
     ]);
     if (result?.reloading) return;
     runningBuildId = result?.runningBuildId;
-  } catch {
-    // Builds before this check do not answer; fall back to the loaded manifest.
+  } catch (error) {
+    // A background from a build before this check has no handler and answers
+    // "No response". Browsers may keep running such a cached background after
+    // a restart even though pages load the new files, so reload once.
+    if (error instanceof Error && error.message === "No response") runningBuildId = "legacy-background";
   }
   const stale = runningBuildId
     ? runningBuildId !== __BUILD_ID__
