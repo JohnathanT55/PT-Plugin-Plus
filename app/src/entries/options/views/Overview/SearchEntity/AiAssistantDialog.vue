@@ -43,6 +43,8 @@ type OperationSummary = {
 };
 const recentOperations = ref<OperationSummary[]>([]);
 const operationsLoading = ref(false);
+// The full audit list lives on the log page; the panel only shows a one-line summary until expanded.
+const operationsExpanded = ref(false);
 function diffChanges(item: NonNullable<IAiAssistResponse["pendingConfirmations"]>[number]) {
   return visibleMcpConfirmationDiff(item.diff, { translate: (key) => t(key) });
 }
@@ -409,12 +411,24 @@ onBeforeUnmount(() => {
       </div>
       <v-alert v-if="errorMessage" class="ai-chat-notice" density="compact" type="error" variant="tonal">{{ errorMessage }}</v-alert>
       <section v-if="recentOperations.length" class="ai-operation-history" aria-label="最近操作记录">
-        <div class="d-flex align-center mb-1">
-          <span class="text-caption font-weight-medium">{{ t("Logger.operations.historyTitle") }}</span>
+        <div class="d-flex align-center ga-2">
+          <v-btn
+            class="ai-operation-toggle px-1"
+            size="x-small"
+            variant="text"
+            :append-icon="operationsExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+            :aria-expanded="operationsExpanded"
+            @click="operationsExpanded = !operationsExpanded"
+          >
+            {{ t("Logger.operations.historyTitle") }}（{{ recentOperations.length }}）
+          </v-btn>
+          <span v-if="!operationsExpanded" class="text-caption text-medium-emphasis text-truncate">
+            {{ operationStatusLabel(recentOperations[0]) }} · {{ mcpOperationLabel(recentOperations[0].capability, recentOperations[0].summary) }}
+          </span>
           <v-spacer />
-          <v-btn icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
+          <v-btn v-if="operationsExpanded" icon="mdi-refresh" size="x-small" variant="text" :loading="operationsLoading" :aria-label="t('Logger.operations.refresh')" @click="refreshOperationHistory" />
         </div>
-        <div v-for="operation in recentOperations" :key="operation.operationId" class="ai-operation-row">
+        <div v-for="operation in operationsExpanded ? recentOperations : []" :key="operation.operationId" class="ai-operation-row">
           <div class="d-flex align-center ga-2">
             <v-chip size="x-small" :color="operationStatusColor(operation)" variant="tonal">
               {{ operationStatusLabel(operation) }}
@@ -550,6 +564,13 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   border-radius: 8px;
   background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.ai-operation-toggle {
+  letter-spacing: normal;
+  text-transform: none;
+}
+.ai-operation-row {
+  margin-top: 6px;
 }
 .ai-operation-row + .ai-operation-row {
   margin-top: 6px;

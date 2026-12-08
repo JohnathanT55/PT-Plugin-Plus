@@ -50,6 +50,7 @@ import { createMcpContentCapabilities } from "./mcpContentCapabilities.ts";
 import { createMcpUiCapabilities } from "./mcpUiCapabilities.ts";
 import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
 import { mcpOperationLabel } from "@/shared/mcpOperationPresentation.ts";
+import { runtimeBrowserName, safeBridgeErrorMessage } from "@/shared/runtimeBrowser.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
 import { createMcpBackupCommandService } from "./mcpBackupService.ts";
 import { restoreBackupData } from "./backup.ts";
@@ -357,7 +358,7 @@ function registerCapability(id: TMcpCapabilityName, handler: (input: unknown) =>
 registerCapability("ptpp.extension_info", async () => ({
   extensionId: chrome.runtime.id,
   extensionVersion: EXTENSION_VERSION,
-  browser: __BROWSER__,
+  browser: runtimeBrowserName(),
   capabilities: capabilityDescriptors.map((item) => item.id),
 }));
 registerCapability("ptpp.page_context", async (input) => {
@@ -1113,8 +1114,8 @@ async function observeMcpProposal(
 }
 
 class BridgeHttpError extends Error {
-  constructor(readonly status: number) {
-    super(`MCP bridge 返回 HTTP ${status}`);
+  constructor(readonly status: number, detail?: string) {
+    super(detail ? `MCP bridge 返回 HTTP ${status}：${detail}` : `MCP bridge 返回 HTTP ${status}`);
   }
 }
 
@@ -1147,9 +1148,9 @@ async function requestWithConfig<T>(
       body: JSON.stringify(body),
     });
     const payload = (await response.json().catch(() => undefined)) as { ok?: boolean; error?: string } | undefined;
-    // Never echo a remote error body; it may contain submitted credentials or
-    // a private provider URL. A structured status is sufficient for retry.
-    if (!response.ok) throw new BridgeHttpError(response.status);
+    // Never echo an arbitrary remote error body; it may contain submitted
+    // credentials or a private provider URL. Only fixed bridge texts are shown.
+    if (!response.ok) throw new BridgeHttpError(response.status, safeBridgeErrorMessage(payload?.error));
     if (payload?.ok !== true) throw safeError("MCP bridge 返回了无效响应");
     return payload as T;
   } catch (error) {
@@ -1171,7 +1172,7 @@ const sessionManager = new McpSessionManager<IMcpBridgeConfig>({
         protocol: PROTOCOL_VERSION,
         extensionId: chrome.runtime.id,
         extensionVersion: EXTENSION_VERSION,
-        browser: __BROWSER__,
+        browser: runtimeBrowserName(),
         capabilities: capabilityDescriptors,
       } satisfies IMcpSessionOpenRequest,
       signal,
@@ -1270,7 +1271,7 @@ async function handshake(allowDisabled = false): Promise<IMcpBridgeStatus> {
       protocol: PROTOCOL_VERSION,
       extensionId: chrome.runtime.id,
       extensionVersion: EXTENSION_VERSION,
-      browser: __BROWSER__,
+      browser: runtimeBrowserName(),
       requestedCapabilities: ["assistant.chat", "assistant.test"],
     } satisfies IMcpBridgeHandshakeRequest);
     // Testing an unchecked configuration verifies connectivity only. It must
