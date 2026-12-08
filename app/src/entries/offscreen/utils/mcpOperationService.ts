@@ -267,18 +267,22 @@ export class McpOperationService {
         for (const raw of stored.records) {
           const item = object(raw);
           if (!item || !identifier(item.operationId) || !identifier(item.confirmationId) || !identifier(item.capability) || typeof item.scope !== "string" || item.scope.length > 200 || !statuses.has(item.status as TMcpOperationStatus) || !Number.isFinite(item.createdAt) || !Number.isFinite(item.updatedAt)) continue;
-          const interrupted = item.status === "pending" || item.status === "running";
+          // Only a running side effect is uncertain after a restart. A pending
+          // proposal never executed and cannot be confirmed any more.
+          const interrupted = item.status === "running";
+          const staleProposal = item.status === "pending";
           const record: IMcpOperationRecord = {
             operationId: item.operationId, confirmationId: item.confirmationId, capability: item.capability,
             scope: item.scope, source: sources.has(item.source as TMcpOperationSource) ? item.source as TMcpOperationSource : "mcp",
             summary: redactOperationSummary(typeof item.summary === "string" ? item.summary : ""),
-            createdAt: item.createdAt as number, updatedAt: interrupted ? this.now() : item.updatedAt as number,
-            status: interrupted ? "unknown" : item.status as TMcpOperationStatus,
+            createdAt: item.createdAt as number, updatedAt: interrupted || staleProposal ? this.now() : item.updatedAt as number,
+            status: interrupted ? "unknown" : staleProposal ? "failed" : item.status as TMcpOperationStatus,
           };
           if (typeof item.expiresAt === "number" && Number.isFinite(item.expiresAt)) record.expiresAt = item.expiresAt;
           if (item.result) record.result = projectOutcome(item.result);
           const savedError = object(item.error);
           if (interrupted) record.error = error("interrupted");
+          else if (staleProposal) record.error = error("expired");
           else if (savedError && typeof savedError.code === "string" && Object.hasOwn(errors, savedError.code)) record.error = error(savedError.code);
           this.records.push(record);
         }
