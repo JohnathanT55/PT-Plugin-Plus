@@ -23,7 +23,10 @@ const configSource = readFileSync("app/src/entries/options/stores/config.ts", "u
 const movieService = readModuleWithSubdir("app/src/entries/offscreen/utils/movieEntity.ts");
 const snapshotStore = readFileSync("app/src/entries/options/stores/metadata.ts", "utf8");
 const runtimeTypes = readFileSync("app/src/entries/shared/types/storages/runtime.ts", "utf8");
-const mcpBridge = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+const mcpBridge = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  readFileSync("app/src/entries/offscreen/utils/commandBus.ts", "utf8"),
+].join("\n");
 
 assert(searchPage.includes("<MovieInfoCard"), "search results render the movie card component");
 assert(

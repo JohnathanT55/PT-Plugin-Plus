@@ -11,5 +11,6 @@ import "./utils/socialRecommendations.ts";
 import "./utils/movieSuggestions.ts";
 import "./utils/movieEntity.ts";
 import "./utils/keepUploadTask.ts";
-import "./utils/mcpBridge.ts";
+import "./utils/commandBus.ts";
+import "./utils/mcpLazyEntry.ts";
 import "./utils/runtimeUpdate.ts";

@@ -55,6 +55,10 @@ assert(
   "offscreen module excludes PTD-only media-server search",
 );
 assert(
+  !offscreenModule.includes("ptpp.settings.apply_patch") && !offscreenModule.includes("/v1/session/open"),
+  "eager offscreen entry excludes lazy-loaded MCP bridge capabilities and session transport",
+);
+assert(
   contentScriptBytes < 20_000 && !contentScript.includes("pt-plugin-plus-mv3.css") && !contentScript.includes("vuetify"),
   `content script probe must stay thin without UI bundles (got ${contentScriptBytes} bytes)`,
 );
