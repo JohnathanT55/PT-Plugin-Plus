@@ -163,7 +163,11 @@ async function hydratePendingConfirmations() {
         })
       : [];
     const validIds = new Set(pending.map((item) => item.confirmationId));
+    // A card that disappeared expired or was decided elsewhere; refresh the
+    // history line so it no longer shows the proposal as awaiting confirmation.
+    const removed = pendingConfirmations.value.some((item) => !validIds.has(item.confirmationId));
     pendingConfirmations.value = pending;
+    if (removed) void refreshOperationHistory();
     confirmationErrors.value = Object.fromEntries(Object.entries(confirmationErrors.value).filter(([id]) => validIds.has(id)));
   } catch {
     // A disconnected bridge simply leaves the current local list untouched.
