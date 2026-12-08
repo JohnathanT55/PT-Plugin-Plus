@@ -11,52 +11,59 @@ import type {
 
 import { logger } from "./logger.ts";
 import { getSiteInstance } from "./site.ts";
+import { siteSearchLimiter } from "./siteRateLimiter.ts";
 
 onMessage("getSiteSearchResult", async ({ data: { siteId, keyword = "", searchEntry = {} } }) => {
   const configStorage = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema;
 
-  logger({
-    msg: `getSiteSearchResult for site: ${siteId}`,
-    data: { siteId },
-  });
-  const site = await getSiteInstance<"public">(siteId);
+  return await siteSearchLimiter.schedule(
+    siteId,
+    async () => {
+      logger({
+        msg: `getSiteSearchResult for site: ${siteId}`,
+        data: { siteId },
+      });
+      const site = await getSiteInstance<"public">(siteId);
 
-  let searchResult = await site.getSearchResult(keyword, searchEntry);
+      const searchResult = await site.getSearchResult(keyword, searchEntry);
 
-  if (searchResult.data.length > 0) {
-    let autoDetectOfficialGroupFromTitlePattern: TPatterns | undefined;
-    if (configStorage?.searchEntity?.autoDetectOfficialGroupFromTitle && site.metadata.officialGroupPattern?.length) {
-      autoDetectOfficialGroupFromTitlePattern = site.metadata.officialGroupPattern;
-    }
-
-    searchResult.data = searchResult.data.map((item) => {
-      item.tags ??= [];
-
-      if (autoDetectOfficialGroupFromTitlePattern && autoDetectOfficialGroupFromTitlePattern.length > 0 && item.title) {
-        if (autoDetectOfficialGroupFromTitlePattern.some((pattern) => new RegExp(pattern!, "i").test(item.title))) {
-          item.tags.push({ name: "官方" });
+      if (searchResult.data.length > 0) {
+        let autoDetectOfficialGroupFromTitlePattern: TPatterns | undefined;
+        if (configStorage?.searchEntity?.autoDetectOfficialGroupFromTitle && site.metadata.officialGroupPattern?.length) {
+          autoDetectOfficialGroupFromTitlePattern = site.metadata.officialGroupPattern;
         }
+
+        searchResult.data = searchResult.data.map((item) => {
+          item.tags ??= [];
+
+          if (autoDetectOfficialGroupFromTitlePattern && autoDetectOfficialGroupFromTitlePattern.length > 0 && item.title) {
+            if (autoDetectOfficialGroupFromTitlePattern.some((pattern) => new RegExp(pattern!, "i").test(item.title))) {
+              item.tags.push({ name: "官方" });
+            }
+          }
+
+          // 尽可能将 tags 转换预定义的部分，去重并排序
+          item.tags = sortTorrentTags(
+            uniqBy(
+              item.tags.map((tag) => {
+                for (const normalizedTorrentTag of normalizedTorrentTagMap) {
+                  if (normalizedTorrentTag.from.test(tag.name)) {
+                    return normalizedTorrentTag.to;
+                  }
+                }
+                return tag;
+              }),
+              (tag) => tag.name,
+            ),
+          );
+          return item;
+        });
       }
 
-      // 尽可能将 tags 转换预定义的部分，去重并排序
-      item.tags = sortTorrentTags(
-        uniqBy(
-          item.tags.map((tag) => {
-            for (const normalizedTorrentTag of normalizedTorrentTagMap) {
-              if (normalizedTorrentTag.from.test(tag.name)) {
-                return normalizedTorrentTag.to;
-              }
-            }
-            return tag;
-          }),
-          (tag) => tag.name,
-        ),
-      );
-      return item;
-    });
-  }
-
-  return searchResult;
+      return searchResult;
+    },
+    { concurrency: configStorage?.searchEntity?.queueConcurrency },
+  );
 });
 
 async function getSnapshotData() {

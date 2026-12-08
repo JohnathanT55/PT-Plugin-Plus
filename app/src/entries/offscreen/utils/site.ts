@@ -33,6 +33,7 @@ import {
 
 import { logger } from "./logger.ts";
 import { ptdIndexDb } from "../adapter/indexdb.ts";
+import { siteSignInGate } from "./siteRateLimiter.ts";
 
 export async function getSiteUserConfig(siteId: TSiteID, flush = false) {
   const metadataStore = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
@@ -362,6 +363,10 @@ async function runHDSkySignIn(
 }
 
 export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean } = {}): Promise<ISiteSignInResult> {
+  return await siteSignInGate.run(siteId, async () => await executeSiteSignIn(siteId, options));
+}
+
+async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } = {}): Promise<ISiteSignInResult> {
   const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const appConfig = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema | undefined;
   const config = await getSiteUserConfig(siteId, true);
