@@ -289,6 +289,7 @@ for (const bar of [
   '<a href="attendance.php">[签到已得 30]</a>',
   '[<a href="#">已签到</a>]',
   '<a href="attendance.php">今日已签到</a>',
+  '36332.2[<a href="attendance.php?type=list">签到详情</a><span>(补签卡0枚)</span>]',
 ]) assert.equal(detectHeaderSignInState(bar), "signed", bar);
 assert.equal(detectHeaderSignInState('<p>今日已签到 120 人，签到排行</p><a href="index.php">首页</a>'), "unknown", "attendance statistics never decide the state");
 assert.equal(detectHeaderSignInState('<a>[签到得魔力]</a><a>[签到已得 5]</a>'), "unknown", "contradicting links are not trusted");

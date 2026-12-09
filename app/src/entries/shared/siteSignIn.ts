@@ -109,7 +109,8 @@ export function detectHeaderSignInState(html: string): THeaderSignInState {
   for (const raw of candidates) {
     const text = raw.replace(/^\[|\]$/g, "").replace(/\s+/g, "");
     if (!text.includes("签到")) continue;
-    if (/签到已得|已签到|已经签到|今日已签|签到成功/.test(text)) signed = true;
+    // PTTime replaces "签到领魔力" with a "签到详情" link once attendance is done.
+    if (/签到已得|已签到|已经签到|今日已签|签到成功|^签到详情/.test(text)) signed = true;
     else if (/^签到(?:得|领|领取|赚)?(?:魔力|积分|奖励|魔力值)?(?:\(.*\))?$/.test(text)) unsigned = true;
   }
   if (signed === unsigned) return "unknown";
