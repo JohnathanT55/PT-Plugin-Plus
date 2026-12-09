@@ -22,6 +22,9 @@ export interface IAiAssistantConfig {
 export interface ISiteSignInConfig {
   enabled: boolean;
   paused: boolean;
+  /** Local time (HH:mm) of the daily automatic sign-in. */
+  dailyTime: string;
+  /** @deprecated Replaced by dailyTime; kept so older backups still load. */
   intervalHours: number;
   /** Optional MoviePilot-compatible CAPTCHA OCR endpoint. Empty disables OCR. */
   ocrEndpoint: string;

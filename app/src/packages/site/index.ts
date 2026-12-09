@@ -81,8 +81,11 @@ export async function getDefinedSiteMetadata(definition: string): Promise<ISiteM
       path: "/attendance.php",
       method: "get",
       responseType: "document",
-      success: { statusCodes: [200], responseTextExcludes: ["login.php"] },
-      alreadySigned: { responseTextIncludesAny: ["已签到", "今日已签到", "已经签到", "签到已得"] },
+      // Explicit result sentences only: attendance pages also show counters
+      // such as "今日已签到 120 人", and HTTP 200 alone proves nothing. The
+      // user bar is checked before and after the request as the final word.
+      success: { responseTextIncludesAny: ["签到成功", "这是您的第", "本次签到获得"], responseTextExcludes: ["login.php"] },
+      alreadySigned: { responseTextIncludesAny: ["今天已经签到", "今日已经签到", "您今天已经签到过了", "已经签到过了", "请勿重复签到"] },
       notLoggedIn: { responseTextIncludes: ["login.php"] },
     };
   }

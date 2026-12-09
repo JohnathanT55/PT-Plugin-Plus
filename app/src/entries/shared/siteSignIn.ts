@@ -9,6 +9,13 @@ export interface ISiteSignInRecord {
   nextRunAt?: number;
   failureCount?: number;
   error?: string;
+  /**
+   * Whether the site's own header confirmed the outcome. Undefined marks a
+   * record from before header verification; such a success is re-checked once.
+   */
+  verified?: boolean;
+  /** Short, non-sensitive description of what decided the status. */
+  evidence?: string;
   /** Recent daily outcomes, newest first. Kept separately from the summary fields for compatibility. */
   history?: ISiteSignInHistoryEntry[];
 }
@@ -20,6 +27,8 @@ export interface ISiteSignInHistoryEntry {
   attemptedAt?: number;
   successAt?: number;
   error?: string;
+  verified?: boolean;
+  evidence?: string;
 }
 
 export interface ISiteSignInResult extends ISiteSignInRecord {
@@ -41,6 +50,70 @@ export function signInCalendarDay(timestamp: number): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export const DEFAULT_SIGN_IN_DAILY_TIME = "00:00";
+/** Failed automatic attempts are retried on the same day this many times. */
+export const SIGN_IN_DAILY_RETRY_LIMIT = 3;
+export const SIGN_IN_RETRY_MINUTES = 60;
+
+export function normalizeSignInDailyTime(value: unknown): string {
+  return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : DEFAULT_SIGN_IN_DAILY_TIME;
+}
+
+/** The next local occurrence of HH:mm strictly after `now`. */
+export function nextDailySignInAt(now: number, dailyTime: string): number {
+  const [hours, minutes] = normalizeSignInDailyTime(dailyTime).split(":").map(Number);
+  const next = new Date(now);
+  next.setHours(hours, minutes, 0, 0);
+  if (next.getTime() <= now) next.setDate(next.getDate() + 1);
+  return next.getTime();
+}
+
+/**
+ * When to try again after an automatic attempt. A confirmed or manual-only
+ * outcome waits for the next daily time; an unconfirmed failure retries later
+ * the same day a bounded number of times.
+ */
+export function nextSignInRunAt(status: TSiteSignInStatus, now: number, dailyTime: string, failedAttemptsToday: number): number {
+  const nextDaily = nextDailySignInAt(now, dailyTime);
+  if (status !== "failed" || failedAttemptsToday >= SIGN_IN_DAILY_RETRY_LIMIT) return nextDaily;
+  return Math.min(nextDaily, now + SIGN_IN_RETRY_MINUTES * 60_000);
+}
+
+export type THeaderSignInState = "signed" | "unsigned" | "unknown";
+
+function visibleText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Read the attendance link that NexusPHP-style sites render in the user bar,
+ * for example "[签到得魔力]" before and "[签到已得 30]" after attendance.
+ * Only short link or bracket texts count, so statistics such as
+ * "今日已签到 120 人" on an attendance page never decide the state.
+ */
+export function detectHeaderSignInState(html: string): THeaderSignInState {
+  const candidates: string[] = [];
+  for (const match of html.slice(0, 400_000).matchAll(/<a\b[^>]*>([\s\S]{0,160}?)<\/a>/gi)) {
+    const text = visibleText(match[1]).trim();
+    if (text && text.length <= 40) candidates.push(text);
+  }
+  for (const match of visibleText(html.slice(0, 400_000)).matchAll(/\[([^\[\]]{1,40})\]/g)) candidates.push(match[1].trim());
+  let signed = false;
+  let unsigned = false;
+  for (const raw of candidates) {
+    const text = raw.replace(/^\[|\]$/g, "").replace(/\s+/g, "");
+    if (!text.includes("签到")) continue;
+    if (/签到已得|已签到|已经签到|今日已签|签到成功/.test(text)) signed = true;
+    else if (/^签到(?:得|领|领取|赚)?(?:魔力|积分|奖励|魔力值)?(?:\(.*\))?$/.test(text)) unsigned = true;
+  }
+  if (signed === unsigned) return "unknown";
+  return signed ? "signed" : "unsigned";
 }
 
 export function isSuccessfulSignIn(status: TSiteSignInStatus): boolean {
@@ -177,6 +250,8 @@ export function canRunSiteSignIn(
   options: { now?: number; cooldownMinutes: number; enabled: boolean; paused: boolean },
 ): boolean {
   if (!options.enabled || options.paused) return false;
+  // A success recorded before header verification existed is re-checked once.
+  if (state && isSuccessfulSignIn(state.status) && state.verified === undefined) return true;
   if (state?.nextRunAt && state.nextRunAt > (options.now ?? Date.now())) return false;
   return true;
 }
@@ -187,6 +262,7 @@ export function updateSiteSignInState(
   now: number,
   cooldownMinutes: number,
   error?: unknown,
+  extra: { nextRunAt?: number; verified?: boolean; evidence?: string } = {},
 ): ISiteSignInRecord {
   previous = previous ? normalizeSiteSignInRecord(previous) : undefined;
   const succeeded = isSuccessfulSignIn(status);
@@ -212,19 +288,24 @@ export function updateSiteSignInState(
     attemptedAt: now,
     ...(succeeded ? { successAt: now } : {}),
     ...(failureMessage ? { error: failureMessage } : {}),
+    ...(extra.verified !== undefined ? { verified: extra.verified } : {}),
+    ...(extra.evidence ? { evidence: extra.evidence.slice(0, 120) } : {}),
   };
   // A later failed verification does not undo an attendance already confirmed
   // today. The summary still describes the latest attempt and its real error.
-  const confirmedToday = oldHistory.find((entry) => entry.date === day && isSuccessfulSignIn(entry.status));
+  // Only a header-confirmed (or legacy) success is kept over a later failure.
+  const confirmedToday = oldHistory.find((entry) => entry.date === day && isSuccessfulSignIn(entry.status) && entry.verified !== false);
   const history = [!succeeded && confirmedToday ? confirmedToday : dailyEntry, ...oldHistory.filter((entry) => entry.date !== day)].slice(0, MAX_HISTORY_DAYS);
   const lastSuccessAt = succeeded ? now : previous?.lastSuccessAt;
   return {
     status,
     lastAttemptAt: now,
     ...(lastSuccessAt !== undefined ? { lastSuccessAt } : {}),
-    nextRunAt: now + cooldownMinutes * 60_000,
+    nextRunAt: extra.nextRunAt ?? now + cooldownMinutes * 60_000,
     failureCount: failed ? (previous?.failureCount ?? 0) + 1 : 0,
     ...(failureMessage ? { error: failureMessage } : {}),
+    ...(extra.verified !== undefined ? { verified: extra.verified } : {}),
+    ...(extra.evidence ? { evidence: extra.evidence.slice(0, 120) } : {}),
     history,
   };
 }

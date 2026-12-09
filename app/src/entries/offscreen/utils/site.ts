@@ -24,10 +24,16 @@ import {
 import {
   classifySignInError,
   classifySignInResponse,
+  detectHeaderSignInState,
+  isSuccessfulSignIn,
+  nextSignInRunAt,
+  normalizeSignInDailyTime,
   normalizeSignInDefinition,
   normalizeSiteSignInRecord,
+  signInCalendarDay,
   updateSiteSignInState,
   type ISiteSignInResult,
+  type THeaderSignInState,
 } from "@/shared/siteSignIn.ts";
 
 import { logger } from "./logger.ts";
@@ -359,6 +365,18 @@ async function runHDSkySignIn(
   return { status: "failed", error: "HDSky 签到响应未确认成功。" };
 }
 
+type TSignInSite = Awaited<ReturnType<typeof getSiteInstance<"private">>>;
+
+/** Read the attendance state shown in a NexusPHP user bar. Never throws. */
+async function readHeaderSignInState(site: TSignInSite): Promise<THeaderSignInState> {
+  try {
+    const response = await site.request({ url: "/index.php", method: "get", responseType: "text" }, false);
+    return typeof response.data === "string" ? detectHeaderSignInState(response.data) : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean } = {}): Promise<ISiteSignInResult> {
   const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const appConfig = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema | undefined;
@@ -374,9 +392,19 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
       definition = undefined;
     }
   }
-  const emptyResult = (status: ISiteSignInResult["status"], error?: string): ISiteSignInResult => ({
+  const dailyTime = normalizeSignInDailyTime(appConfig?.signIn?.dailyTime);
+  const today = signInCalendarDay(now);
+  const failedToday = previous?.lastAttemptAt && signInCalendarDay(previous.lastAttemptAt) === today ? previous.failureCount ?? 0 : 0;
+  const emptyResult = (
+    status: ISiteSignInResult["status"],
+    error?: string,
+    extra: { verified?: boolean; evidence?: string } = {},
+  ): ISiteSignInResult => ({
     siteId,
-    ...updateSiteSignInState(previous, status, now, definition?.cooldownMinutes ?? 24 * 60, error),
+    ...updateSiteSignInState(previous, status, now, definition?.cooldownMinutes ?? 24 * 60, error, {
+      ...extra,
+      nextRunAt: nextSignInRunAt(status, now, dailyTime, failedToday + (status === "failed" ? 1 : 0)),
+    }),
   });
   // A manual-only or expired-session result is actionable: the user may have
   // just passed a browser challenge or refreshed the site's cookies. Do not
@@ -388,7 +416,9 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
     previous?.nextRunAt &&
     previous.nextRunAt > now &&
     previous.status !== "needsManual" &&
-    previous.status !== "notLoggedIn"
+    previous.status !== "notLoggedIn" &&
+    // A success recorded before header verification existed is re-checked.
+    !(isSuccessfulSignIn(previous.status) && previous.verified === undefined)
   ) {
     // No request was made: preserve the last actual outcome and timestamps.
     // nextRunAt already describes scheduling; it must not become an error.
@@ -422,13 +452,30 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
     return result;
   }
 
+  // NexusPHP renders the attendance state in its user bar. Read it before
+  // and after the request: a page marker alone is not proof of attendance.
+  let verifiable = false;
+  try {
+    verifiable = (await getDefinedSiteMetadata(siteId)).schema === "NexusPHP";
+  } catch {
+    verifiable = false;
+  }
+  const headerBefore: THeaderSignInState = verifiable ? await readHeaderSignInState(site) : "unknown";
+  if (headerBefore === "signed") {
+    const result = emptyResult("alreadySigned", undefined, { verified: true, evidence: "首页顶栏显示今日已签到" });
+    await saveSignInState(siteId, result);
+    return result;
+  }
+
   let status: ISiteSignInResult["status"] = "failed";
   let errorMessage: string | undefined;
+  let evidence: string | undefined;
   try {
     if (siteId === "hdsky") {
       const hDskyResult = await runHDSkySignIn(site, appConfig);
       status = hDskyResult.status;
       errorMessage = hDskyResult.error;
+      evidence = "验证码签到接口响应";
     } else {
       const response = await site.request(
         {
@@ -441,6 +488,7 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
         false,
       );
       status = classifySignInResponse(definition, { status: response.status, data: response.data });
+      evidence = "签到页响应";
       if (status === "failed" && definition.form) {
         const data = buildSignInFormData(definition, response.data);
         if (!data) {
@@ -456,6 +504,7 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
             false,
           );
           status = classifySignInResponse(definition, { status: formResponse.status, data: formResponse.data });
+          evidence = "签到表单提交响应";
         }
       }
     }
@@ -465,17 +514,7 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
     errorMessage = classified.error;
   }
 
-  // MoviePilot's generic handler can render the attendance URL in a browser
-  // session when an XHR is challenged.  Reuse the extension's existing
-  // navigation capture so the user's Chrome cookies/UA/Cloudflare clearance
-  // are used without uploading them or running remote scripts.  This fallback
-  // is only enabled by an explicit site definition or the NexusPHP generic
-  // rule, and a challenge page is never considered a successful sign-in.
-  // HDSky has a dedicated image-CAPTCHA flow above.  Do not run the generic
-  // browser-navigation fallback afterwards: it would replace a meaningful
-  // OCR/submit result (for example, "验证码识别错误") with a vague manual-only
-  // status and make it look as if the CAPTCHA flow was never attempted.
-  if (definition.browserNavigation && siteId !== "hdsky" && status !== "success" && status !== "alreadySigned") {
+  const browserFallback = async () => {
     try {
       const navigationUrl = new URL(definition.path, site.url).href;
       const captured = await captureNavigationDocument(navigationUrl);
@@ -486,6 +525,7 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
           : "浏览器签到页面没有返回内容。";
       } else {
         status = classifySignInResponse(definition, { status: 200, data: captured.html });
+        evidence = "浏览器签到页面";
         errorMessage =
           status === "needsManual"
             ? "签到页面需要验证码或页面操作，请打开站点完成签到。"
@@ -498,11 +538,44 @@ export async function runSiteSignIn(siteId: TSiteID, options: { force?: boolean 
       status = classified.status;
       errorMessage = classified.error;
     }
+  };
+
+  // MoviePilot's generic handler can render the attendance URL in a browser
+  // session when an XHR is challenged. Reuse the extension's navigation
+  // capture so the user's own session is used without uploading cookies.
+  // HDSky has a dedicated CAPTCHA flow and never falls back to it.
+  const canUseBrowserFallback = definition.browserNavigation && siteId !== "hdsky";
+  if (canUseBrowserFallback && !isSuccessfulSignIn(status)) await browserFallback();
+
+  // Closures above may change `status`; read it through a helper so the
+  // compiler does not keep the narrowing from the initial assignment.
+  const needsUser = () => ["notLoggedIn", "needsManual"].includes(status as string);
+  let verified = false;
+  if (verifiable && !needsUser()) {
+    let header = await readHeaderSignInState(site);
+    // A request can look successful while the site did not record attendance.
+    if (header === "unsigned" && canUseBrowserFallback && evidence !== "浏览器签到页面") {
+      await browserFallback();
+      if (!needsUser()) header = await readHeaderSignInState(site);
+    }
+    if (header === "signed") {
+      verified = true;
+      // The bar showed "not signed" before this run, so this run signed in.
+      if (headerBefore === "unsigned" || !isSuccessfulSignIn(status)) status = "success";
+      errorMessage = undefined;
+      evidence = `首页顶栏确认已签到（${evidence ?? "签到请求"}）`;
+    } else if (header === "unsigned" && !needsUser()) {
+      verified = true;
+      status = "failed";
+      errorMessage = "已发送签到请求，但站点首页仍显示未签到。";
+      evidence = `首页顶栏仍显示未签到（${evidence ?? "签到请求"}）`;
+    }
   }
 
   const result = emptyResult(
     status,
     errorMessage ?? (status === "failed" ? "签到响应未匹配成功或已签到标记。" : undefined),
+    { verified, evidence },
   );
   await saveSignInState(siteId, result);
   return result;

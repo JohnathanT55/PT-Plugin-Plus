@@ -961,6 +961,8 @@
       "siteSignInEnabled": "Enable low-frequency site sign-in",
       "siteSignInPaused": "Pause all automatic sign-ins",
       "siteSignInInterval": "Automatic sign-in interval (hours)",
+      "siteSignInDailyTime": "Daily sign-in time",
+      "siteSignInDailyTimeHint": "Signs in once a day after this local time, then confirms it on the site's home page; unconfirmed attempts retry up to 3 times that day.",
       "siteSignInOcrEndpoint": "CAPTCHA OCR service URL (optional)",
       "siteSignInOcrHint": "Used for HDSky image CAPTCHA. MoviePilot OCR is used by default; clear it to require manual completion. Only the CAPTCHA image is sent to this URL, never site cookies.",
       "siteSignInHint": "Only sign-in flows declared by a site definition or the NexusPHP fallback are supported. HDSky can use the configured OCR service for its image CAPTCHA; other JavaScript, Cloudflare, or automatic-login flows remain manual.",

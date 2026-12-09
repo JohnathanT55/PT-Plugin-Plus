@@ -166,7 +166,7 @@ export const SETTINGS_FIELD_LABELS: Record<string, Label> = {
   "autoExtendCookies.extensionDuration": ["settingsFieldLabels.fields.autoExtendCookies_extensionDuration", "Cookie 延长时长（月）"],
   "signIn.enabled": ["SetBase.userInfo.siteSignInEnabled", "启用低频站点签到"],
   "signIn.paused": ["SetBase.userInfo.siteSignInPaused", "暂停所有自动签到"],
-  "signIn.intervalHours": ["SetBase.userInfo.siteSignInInterval", "自动签到间隔（小时）"],
+  "signIn.dailyTime": ["SetBase.userInfo.siteSignInDailyTime", "每日签到时间"],
   "socialSiteInformation.preferPtGen": ["socialConfig.preferPtgenLabel", "优先使用 PtGen 提供的数据"],
   "socialSiteInformation.timeout": ["socialConfig.requestTimeoutMs", "请求超时时间 (毫秒)"],
   "socialSiteInformation.cacheDay": ["socialConfig.cacheValidityDays", "缓存有效期（天）"],

@@ -35,7 +35,7 @@ export const siteMetadata: ISiteMetadata = {
     method: "get",
     responseType: "document",
     success: { responseTextIncludes: ["签到成功"] },
-    alreadySigned: { responseTextIncludesAny: ["已签到", "今日已签到", "已经签到", "签到已得"] },
+    alreadySigned: { responseTextIncludesAny: ["今天已经签到", "今日已经签到", "您今天已经签到过了", "已经签到过了", "请勿重复签到"] },
     notLoggedIn: { responseTextIncludes: ["login.php"] },
     cooldownMinutes: 24 * 60,
   },

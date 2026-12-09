@@ -159,6 +159,12 @@ onMounted(() => void loadSites());
                   <div v-if="metadataStore.siteSignIns[item.id]?.error" class="site-signin-error text-warning">
                     {{ metadataStore.siteSignIns[item.id].error }}
                   </div>
+                  <div
+                    v-else-if="metadataStore.siteSignIns[item.id]?.evidence"
+                    class="site-signin-last-attempt text-medium-emphasis"
+                  >
+                    {{ metadataStore.siteSignIns[item.id].evidence }}
+                  </div>
                   <div class="site-signin-days" :aria-label="t('MyData.index.siteSignInDailyHistory')">
                     <v-chip
                       v-for="entry in recentHistory(item.id)"
@@ -223,17 +229,24 @@ onMounted(() => void loadSites());
               :label="t('SetBase.userInfo.siteSignInPaused')"
               @update:model-value="configStore.$save()"
             />
-            <v-number-input
+            <v-text-field
               v-if="configStore.signIn.enabled"
-              v-model="configStore.signIn.intervalHours"
+              :model-value="configStore.signIn.dailyTime"
               class="mt-3"
-              hint="6–168"
-              :label="t('SetBase.userInfo.siteSignInInterval')"
-              :max="168"
-              :min="6"
+              :hint="t('SetBase.userInfo.siteSignInDailyTimeHint')"
+              :label="t('SetBase.userInfo.siteSignInDailyTime')"
+              max-width="260"
               persistent-hint
-              @update:model-value="configStore.$save()"
-            />
+              readonly
+            >
+              <v-menu :close-on-content-click="false" activator="parent" min-width="0">
+                <v-time-picker
+                  v-model="configStore.signIn.dailyTime"
+                  format="24hr"
+                  @update:model-value="configStore.$save()"
+                ></v-time-picker>
+              </v-menu>
+            </v-text-field>
             <v-text-field
               v-if="configStore.signIn.enabled"
               v-model="configStore.signIn.ocrEndpoint"

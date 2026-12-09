@@ -115,7 +115,11 @@ export const useConfigStore = defineStore("config", {
         };
         needsSave = true;
       }
-      state.signIn ??= { enabled: false, paused: false, intervalHours: 24, ocrEndpoint: "https://movie-pilot.org" };
+      state.signIn ??= { enabled: false, paused: false, dailyTime: "00:00", intervalHours: 24, ocrEndpoint: "https://movie-pilot.org" };
+      if (typeof state.signIn.dailyTime !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(state.signIn.dailyTime)) {
+        state.signIn.dailyTime = "00:00";
+        needsSave = true;
+      }
       if (typeof state.signIn.enabled !== "boolean") {
         state.signIn.enabled = false;
         needsSave = true;
@@ -488,6 +492,7 @@ export const useConfigStore = defineStore("config", {
     signIn: {
       enabled: false,
       paused: false,
+      dailyTime: "00:00",
       intervalHours: 24,
       ocrEndpoint: "https://movie-pilot.org",
     },

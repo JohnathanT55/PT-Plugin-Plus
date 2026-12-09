@@ -42,7 +42,7 @@ import {
   type IBackupCleanupResult,
   type IBackupExportResult,
 } from "@foundation/backup/retention";
-import { canRunSiteSignIn } from "@/shared/siteSignIn.ts";
+import { canRunSiteSignIn, nextDailySignInAt, normalizeSignInDailyTime } from "@/shared/siteSignIn.ts";
 
 import { setupOffscreenDocument } from "./offscreen.ts";
 export enum EJobType {
@@ -227,6 +227,34 @@ async function autoSignInTick(): Promise<void> {
     }
   }
 }
+
+// Fire exactly at the configured daily time; the 10-minute job below only
+// catches up when the browser was closed or an attempt needs a retry.
+const SIGN_IN_DAILY_ALARM = "ptpp-signin-daily";
+
+async function scheduleDailySignInAlarm(): Promise<void> {
+  const config = (await extStorage.getItem("config")) as IConfigPiniaStorageSchema | undefined;
+  if (!config?.signIn?.enabled) {
+    await chrome.alarms.clear(SIGN_IN_DAILY_ALARM);
+    return;
+  }
+  const when = nextDailySignInAt(Date.now(), normalizeSignInDailyTime(config.signIn.dailyTime));
+  const existing = await chrome.alarms.get(SIGN_IN_DAILY_ALARM);
+  if (existing?.scheduledTime !== when) await chrome.alarms.create(SIGN_IN_DAILY_ALARM, { when });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== SIGN_IN_DAILY_ALARM) return;
+  autoSignInTick()
+    .catch(() => undefined)
+    .finally(() => void scheduleDailySignInAlarm().catch(() => undefined));
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.config) void scheduleDailySignInAlarm().catch(() => undefined);
+});
+
+void scheduleDailySignInAlarm().catch(() => undefined);
 
 jobs.scheduleJob({
   id: EJobType.AutoSignIn,
