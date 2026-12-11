@@ -124,4 +124,27 @@ for (const [relPath, maxLines] of lineCaps) {
   assert(count <= maxLines, `${relPath} should stay <= ${maxLines} lines after Phase 4C split, got ${count}`);
 }
 
-console.log("Phase 4C store migration & view split governance tests passed.");
+// 4. Anti-regression guard: zero @ts-ignore directives remaining in app/src/entries
+function walkEntries(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...walkEntries(abs));
+    } else if (/\.(ts|tsx|vue)$/.test(entry.name)) {
+      files.push(abs);
+    }
+  }
+  return files;
+}
+
+const tsIgnoreFiles: string[] = [];
+for (const file of walkEntries(path.join(repoRoot, "app/src/entries"))) {
+  const content = fs.readFileSync(file, "utf8");
+  if (/@ts-ignore/.test(content)) {
+    tsIgnoreFiles.push(path.relative(repoRoot, file).replaceAll("\\", "/"));
+  }
+}
+assert.deepEqual(tsIgnoreFiles, [], `Expected 0 @ts-ignore directives in app/src/entries, found: ${tsIgnoreFiles.join(", ")}`);
+
+console.log("Phase 4C store migration, view split & type debt governance tests passed.");

@@ -4,7 +4,12 @@
 import { defineStore } from "pinia";
 import { usePreferredDark } from "@vueuse/core";
 
-import type { IConfigPiniaStorageSchema, supportThemeType, ToolbarDockSide } from "@/shared/types.ts";
+import type {
+  IConfigPiniaStorageSchema,
+  supportThemeType,
+  ToolbarDockSide,
+  UiTableBehaviorItem,
+} from "@/shared/types.ts";
 import {
   DEFAULT_TOOLBAR_EDGE_OFFSET,
   normalizeToolbarPlacement,
@@ -384,8 +389,8 @@ export const useConfigStore = defineStore("config", {
     },
   },
   actions: {
-    updateTableBehavior(table: string, key: string, data: any) {
-      // @ts-ignore
+    updateTableBehavior<K extends keyof UiTableBehaviorItem>(table: string, key: K, data: UiTableBehaviorItem[K]) {
+      this.tableBehavior[table] ??= {};
       this.tableBehavior[table][key] = data;
       if (this.saveTableBehavior) {
         this.$save();

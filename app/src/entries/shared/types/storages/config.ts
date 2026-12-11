@@ -29,8 +29,8 @@ export interface ISiteSignInConfig {
   /** Optional MoviePilot-compatible CAPTCHA OCR endpoint. Empty disables OCR. */
   ocrEndpoint: string;
 }
-type UiTableBehaviorKey = "SetSite" | "SearchEntity" | "MyData" | "DownloadHistory" | "MyClient" | string;
-interface UiTableBehaviorItem<T = string> {
+export type UiTableBehaviorKey = "SetSite" | "SearchEntity" | "MyData" | "DownloadHistory" | "MyClient" | string;
+export interface UiTableBehaviorItem<T = string> {
   itemsPerPage?: number;
   columns?: T[];
   sortBy?: { key: T; order: "asc" | "desc" }[];

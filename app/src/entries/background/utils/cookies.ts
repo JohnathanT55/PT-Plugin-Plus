@@ -36,6 +36,14 @@ onMessage("getCookie", async ({ data: detail }) => {
   return await chrome.cookies.get(detail);
 });
 
+function assignCookieDetail<K extends keyof chrome.cookies.SetDetails>(
+  target: chrome.cookies.SetDetails,
+  source: chrome.cookies.SetDetails,
+  key: K,
+) {
+  target[key] = source[key];
+}
+
 /**
  * 设置cookie
  * @param cookie cookie详细信息
@@ -61,8 +69,7 @@ export async function setCookie(cookie: chrome.cookies.SetDetails, force: boolea
       // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/cookies/SameSiteStatus
       new_cookie["sameSite"] = "no_restriction";
     } else {
-      // @ts-ignore
-      new_cookie[key] = cookie[key];
+      assignCookieDetail(new_cookie, cookie, key);
     }
   });
 

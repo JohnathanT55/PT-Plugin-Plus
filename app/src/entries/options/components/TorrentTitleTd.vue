@@ -23,8 +23,7 @@ interface ISocialInformationData extends ISocialInformation {
   loading?: boolean;
 }
 
-// @ts-ignore
-const socialInformation = reactive<Record<TSupportSocialSite | string, ISocialInformationData>>({});
+const socialInformation = reactive<Record<string, ISocialInformationData>>({});
 
 const tagsExpanded = ref(false);
 

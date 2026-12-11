@@ -64,7 +64,7 @@ function publishMcpState() {
     sortBy: configStore.tableBehavior["MyClient"]?.sortBy,
     page: tablePage.value,
     itemsPerPage: configStore.tableBehavior["MyClient"]?.itemsPerPage ?? 25,
-    columns: (configStore.tableBehavior["MyClient"] as any)?.columns ?? [],
+    columns: configStore.tableBehavior["MyClient"]?.columns ?? [],
   });
 }
 
@@ -143,7 +143,7 @@ const fullTableHeader = computed(
 const tableHeader = computed(
   () =>
     fullTableHeader.value.filter(
-      (item) => item?.props?.disabled || (configStore.tableBehavior["MyClient"] as any)?.columns?.includes(item.key),
+      (item) => item?.props?.disabled || configStore.tableBehavior["MyClient"]?.columns?.includes(item.key!),
     ) as DataTableHeader[],
 );
 

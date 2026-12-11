@@ -131,7 +131,7 @@ function matchFilterValue(itemValue: string, rawFilterValue: unknown): boolean {
   return regex ? regex.test(itemValue) : itemValue === filterValue;
 }
 
-const getRaw = (x: any) => x;
+const getRaw = <T>(x: T): T => x;
 function getValueFormat(key: string, format: TFormat = {}): Required<IValueFormat> {
   let valueFormatFn: IValueFormat = {};
 
@@ -183,7 +183,12 @@ export function setDateRangeByDatePicker(value: unknown[]): [number, number] {
   return [dateRange[0].getTime(), dateRange[dateRange.length - 1].getTime()];
 }
 
-type TRawItem = { [key: string]: any };
+type TRawItem = Record<string, unknown>;
+
+interface IRangeFilterBound {
+  from?: string | number;
+  to?: string | number;
+}
 
 export function checkKeywordValue(
   filter: TFilter,
@@ -191,7 +196,6 @@ export function checkKeywordValue(
   keyword: string,
   format: TFormat = {},
   exclude = false,
-  // @ts-ignore
 ): boolean | undefined {
   const itemValue = get(rawItem, keyword); // true    filter[keyword] = ['1']
   if (filter[keyword]) {
@@ -202,17 +206,18 @@ export function checkKeywordValue(
 
     const valueFormat = getValueFormat(keyword as string, format);
     if (Array.isArray(itemValue)) {
-      const parsedValues = itemValue.map((v: any) => valueFormat.parse(v) as string);
+      const parsedValues = itemValue.map((v) => String(valueFormat.parse(v)));
       const filterVals = filter[keyword] as string[];
       // 如果是正向关键词则要求全部包含，如果是排除关键词则要求有任意一个包含
       return exclude
         ? filterVals.some((k) => parsedValues.some((v) => matchFilterValue(v, k)))
         : filterVals.every((k) => parsedValues.some((v) => matchFilterValue(v, k)));
     } else {
-      const itemParsedValue = valueFormat.parse(itemValue) as string;
-      return filter[keyword].some((k: string) => matchFilterValue(itemParsedValue, k));
+      const itemParsedValue = String(valueFormat.parse(itemValue));
+      return (filter[keyword] as string[]).some((k: string) => matchFilterValue(itemParsedValue, k));
     }
   }
+  return undefined;
 }
 
 export function checkRangeValue(
@@ -220,20 +225,21 @@ export function checkRangeValue(
   rawItem: TRawItem,
   keyword: string,
   format: TFormat = {},
-  // @ts-ignore
 ): boolean | undefined {
   const itemValue = get(rawItem, keyword);
-  if (filter[keyword] && typeof itemValue !== "undefined") {
+  const rangeFilter = filter[keyword] as IRangeFilterBound | undefined;
+  if (rangeFilter && typeof itemValue !== "undefined") {
     const valueFormat = getValueFormat(keyword, format);
     const value = valueFormat.parse(itemValue) as number;
-    const from = valueFormat.parse((filter[keyword] as any).from || -Infinity) as number;
-    const to = valueFormat.parse((filter[keyword] as any).to || Infinity) as number;
+    const from = valueFormat.parse(rangeFilter.from || -Infinity) as number;
+    const to = valueFormat.parse(rangeFilter.to || Infinity) as number;
 
     return Boolean(from && value >= from && to && value <= to);
   }
+  return undefined;
 }
 
-interface TableCustomFilterOptions<ItemType> {
+interface TableCustomFilterOptions<ItemType extends object> {
   parseOptions: SearchParserOptions;
   titleFields: string[]; // item的那些部分作为title
 
@@ -247,7 +253,7 @@ interface TableCustomFilterOptions<ItemType> {
   autoUpdateFilter?: boolean; // 是否在 advanceFilterDictRef 变化时自动更新过滤器字符串（需要传入的为ref）
 }
 
-export function useTableCustomFilter<ItemType extends Record<string, any>>(
+export function useTableCustomFilter<ItemType extends object>(
   options: TableCustomFilterOptions<ItemType>,
 ) {
   const {
@@ -303,12 +309,14 @@ export function useTableCustomFilter<ItemType extends Record<string, any>>(
       const valueFormat = getValueFormat(keyword, format);
 
       advanceItemPropsRef.value[keyword] = uniqBy(
-        flatten(unRefedItems.map((item) => item[keyword]).filter(Boolean)),
+        flatten(unRefedItems.map((item) => (item as Record<string, unknown>)[keyword]).filter(Boolean)),
         (x) => valueFormat.parse(x),
       );
     });
     parseOptions.ranges?.forEach((keyword) => {
-      advanceItemPropsRef.value[keyword] = generateRangeField(unRefedItems.map((item) => item[keyword]));
+      advanceItemPropsRef.value[keyword] = generateRangeField(
+        unRefedItems.map((item) => (item as Record<string, unknown>)[keyword] as number | undefined),
+      );
     });
   }
 
@@ -342,12 +350,12 @@ export function useTableCustomFilter<ItemType extends Record<string, any>>(
 
       const thisRequired = parsedFilter[key];
       if (Array.isArray(thisRequired) && thisRequired.length > 0) {
-        required = uniq(flattenDeep(thisRequired.map((v: any) => valueFormat.parse(unEscapeQueryValue(v)))));
+        required = uniq(flattenDeep(thisRequired.map((v) => valueFormat.parse(unEscapeQueryValue(v)))));
       }
 
       const thisExclude = parsedFilter.exclude?.[key];
       if (Array.isArray(thisExclude) && thisExclude.length > 0) {
-        exclude = uniq(flattenDeep(thisExclude.map((v: any) => valueFormat.parse(unEscapeQueryValue(v)))));
+        exclude = uniq(flattenDeep(thisExclude.map((v) => valueFormat.parse(unEscapeQueryValue(v)))));
       }
 
       advanceFilterDictRef.value[key] = { required, exclude };
@@ -435,8 +443,9 @@ export function useTableCustomFilter<ItemType extends Record<string, any>>(
     }
   }
 
-  function tableFilterFn(value: any, query: string, item: any): boolean {
-    const rawItem = item.raw as ItemType;
+  function tableFilterFn(_value: unknown, _query: string, item?: { raw: ItemType }): boolean {
+    if (!item) return true;
+    const rawItem = item.raw as unknown as Record<string, unknown>;
 
     const { text, exclude } = tableParsedFilterRef.value;
 

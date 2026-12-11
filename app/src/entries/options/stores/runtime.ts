@@ -76,8 +76,7 @@ export const useRuntimeStore = defineStore("runtime", {
     },
 
     showSnakebar(text: string, options: SnackbarMessageOptions = {}) {
-      // @ts-ignore
-      this.uiGlobalSnakebar.push({ text, ...options });
+      Array.prototype.push.call(this.uiGlobalSnakebar, { text, ...options });
     },
   },
 });

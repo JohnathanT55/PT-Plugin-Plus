@@ -211,8 +211,13 @@ const totalSiteSeedingInfoChartOptions = computed(() => {
 // Echart 不支持在 tooltip 中直接获取鼠标悬停的系列索引，所以我们需要通过 mousemove 事件手动记录
 const lastHoveredSeriesIndex = ref<number>(-1);
 
-function updateLastHoveredSeriesIndex(data: any) {
+function updateLastHoveredSeriesIndex(data: { seriesIndex?: number } | undefined) {
   lastHoveredSeriesIndex.value = data?.seriesIndex ?? -1; // 获取鼠标悬停的系列索引
+}
+
+function isPerSiteChartVisible(field: string, incremental = false): boolean {
+  const showChart = configStore.userStatisticControl.showChart as Record<string, boolean>;
+  return Boolean(showChart[`perSiteK${field}${incremental ? "Incr" : ""}`]);
 }
 
 const createPerSiteChartOptionsFn = (
@@ -451,10 +456,7 @@ function saveControl() {
         <!-- 分站点上传、下载、做种、做种量、积分、时魔值数据 -->
         <template v-for="[field, format] in perSiteChartField" :key="field">
           <v-chart
-            v-if="
-              // @ts-ignore
-              configStore.userStatisticControl.showChart[`perSiteK${field}`]
-            "
+            v-if="isPerSiteChartVisible(String(field))"
             :group="`perSiteK${field}`"
             :option="createPerSiteChartOptionsFn(field, format).value"
             :style="{ height: `${perChartHeight}px` }"
@@ -463,10 +465,7 @@ function saveControl() {
             @mousemove="updateLastHoveredSeriesIndex"
           />
           <v-chart
-            v-if="
-              // @ts-ignore
-              configStore.userStatisticControl.showChart[`perSiteK${field}Incr`]
-            "
+            v-if="isPerSiteChartVisible(String(field), true)"
             :group="`perSiteK${field}Incr`"
             :option="createPerSiteChartOptionsFn(field, format, true).value"
             :style="{ height: `${perChartHeight}px` }"
