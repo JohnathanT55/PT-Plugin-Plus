@@ -14,6 +14,7 @@ import type {
 import { hasSiteDownloadDirectoryBinding, normalizeSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import { validateSiteConfiguration } from "@/shared/configurationValidation.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
@@ -276,7 +277,7 @@ function profileInput(raw: unknown): { siteId: string; downloaderId: string; tar
 }
 
 export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: SiteOptions = {}): IMcpBusinessRegistry {
-  const confirmations = options.confirmationStore ?? new McpConfirmationStore();
+  const guard = createMcpMutationGuard(options.confirmationStore ?? new McpConfirmationStore());
   const loadSiteMetadata = options.getSiteMetadata ?? (async (siteId: string) => (await import("@ptd/site")).getDefinedSiteMetadata(siteId));
   const descriptors: IMcpCapabilityDescriptor[] = [
     { id: "ptpp.site_catalog.list", version: 1, kind: "query", sensitivity: "private", description: "读取已添加站点的安全目录摘要，不返回站点地址、Cookie 或输入凭据。", confirmation: "none", inputSchema: objectSchema({ ...pageSchema, query: { type: "string", maxLength: 120 }, includeOffline: { type: "boolean" } }), outputSchema: { type: "object" }, maxResultBytes: 65_536 },
@@ -290,26 +291,22 @@ export function createMcpSiteCapabilities(sendMessage: TMcpMessage, options: Sit
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
   const read = async () => structuredClone(await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const save = async (metadata: IMetadataPiniaStorageSchema) => await sendMessage("setExtStorage", { key: "metadata", value: metadata });
-  const revisions = new Map<string, string>();
-  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) => {
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? confirmations.consume(token, capability, input) : undefined;
-    if (!approved) {
-      const pending = confirmations.create(capability, input, summary, diff);
-      if (revision) revisions.set(pending.confirmationId, await revision());
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, summary: pending.summary, diff: pending.diff, expiresAt: pending.expiresAt, requiresConfirmation: true };
-    }
-    if (revision) {
-      const expected = revisions.get(approved.confirmationId);
-      revisions.delete(approved.confirmationId);
-      if (expected !== await revision()) return { status: "conflict", capability, error: "站点配置在确认期间发生变化，请重新确认" };
-    }
-    try {
-      return { status: "executed", capability, result: await run() };
-    } catch (error) {
-      return { status: "failed", capability, error: error instanceof Error ? error.message.slice(0, 240) : "操作失败" };
-    }
-  };
+  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) =>
+    await guard.executeGuarded({
+      capability,
+      input,
+      request,
+      summary,
+      diff,
+      revision: revision
+        ? {
+            read: revision,
+            onConflict: (cap) => ({ status: "conflict", capability: cap, error: "站点配置在确认期间发生变化，请重新确认" }),
+          }
+        : undefined,
+      run: async () => await run(),
+      formatError: (error, cap) => ({ status: "failed", capability: cap, error: error instanceof Error ? error.message.slice(0, 240) : "操作失败" }),
+    });
 
   handlers.set("ptpp.site_catalog.list", async (input) => {
     const metadata = await read();

@@ -2,6 +2,7 @@ import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } fr
 import type { IMetadataPiniaStorageSchema, ISearchSolutionMetadata } from "@/shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import { executeConfigurationCommand } from "./mcpConfigurationService.ts";
@@ -95,11 +96,6 @@ function revision(value: unknown): string {
   return confirmationFingerprint(revisionValue(value));
 }
 
-interface PendingRevision {
-  capability: TMcpCapabilityName;
-  expected: string;
-}
-
 function safeSolutionSummary(solution: ISearchSolutionMetadata, defaultId?: string): JsonObject {
   const items = Array.isArray(solution.solutions) ? solution.solutions : [];
   const siteIds = [...new Set(items.map((item) => typeof item.siteId === "string" ? item.siteId : "").filter(Boolean))];
@@ -183,13 +179,9 @@ export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, op
     maxResultBytes: 65_536,
   }));
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
-  const pendingRevisions = new Map<string, PendingRevision>();
+  const guard = createMcpMutationGuard(options.confirmationStore);
   const read = async () => structuredClone(await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const save = async (metadata: IMetadataPiniaStorageSchema) => { await sendMessage("setExtStorage", { key: "metadata", value: metadata }); };
-  const prunePendingRevisions = () => {
-    const active = new Set(options.confirmationStore.list().map((item) => item.confirmationId));
-    for (const confirmationId of pendingRevisions.keys()) if (!active.has(confirmationId)) pendingRevisions.delete(confirmationId);
-  };
   const guarded = async (
     capability: TMcpCapabilityName,
     input: JsonObject,
@@ -199,27 +191,20 @@ export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, op
     expectedRevision: string,
     readCurrentRevision: () => Promise<string>,
     run: () => Promise<unknown>,
-  ) => {
-    prunePendingRevisions();
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, summary, diff);
-      pendingRevisions.set(pending.confirmationId, { capability, expected: expectedRevision });
-      while (pendingRevisions.size > 100) pendingRevisions.delete(pendingRevisions.keys().next().value!);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    const pendingRevision = pendingRevisions.get(approved.confirmationId);
-    pendingRevisions.delete(approved.confirmationId);
-    if (!pendingRevision || pendingRevision.capability !== capability || pendingRevision.expected !== await readCurrentRevision()) {
-      return { status: "conflict", capability, error: "确认期间搜索方案已变化，请重新预览并确认" };
-    }
-    try {
-      return { status: "executed", capability, result: await run() };
-    } catch (error) {
-      return { status: "failed", capability, error: error instanceof Error ? redactMcpText(error.message, 240) : "operation failed" };
-    }
-  };
+  ) =>
+    await guard.executeGuarded({
+      capability,
+      input,
+      request,
+      summary,
+      diff,
+      revision: {
+        expectedOnPropose: expectedRevision,
+        read: readCurrentRevision,
+        onConflict: (cap) => ({ status: "conflict", capability: cap, error: "确认期间搜索方案已变化，请重新预览并确认" }),
+      },
+      run: async () => await run(),
+    });
   const getSolution = async (metadata: IMetadataPiniaStorageSchema, solutionId: string) => metadata.solutions?.[solutionId] as ISearchSolutionMetadata | undefined;
 
   handlers.set("ptpp.search_solutions.list", async (input) => {

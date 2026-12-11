@@ -1,6 +1,7 @@
 import type { IMcpCapabilityDescriptor, TMcpCapabilityName, IMcpToolRequest } from "@/shared/mcpBridge.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
-import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import type { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -26,6 +27,7 @@ const snapshotInputSchema = {
  * the one-time token; the adapter never creates or guesses one.
  */
 export function createMcpActionCapabilities(sendMessage: TMcpMessage, options: Options): IMcpBusinessRegistry {
+  const guard = createMcpMutationGuard(options.confirmationStore);
   const actionDefinitions = [
     {
       id: "ptpp.snapshots.open" as TMcpCapabilityName,
@@ -74,26 +76,20 @@ export function createMcpActionCapabilities(sendMessage: TMcpMessage, options: O
       return { status: "not_found", snapshotId };
     }
 
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore.consume(token, snapshotDeleteId, { snapshotId }) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore.create(
-        snapshotDeleteId,
-        { snapshotId },
-        "删除搜索快照",
-        [{ path: "snapshotId", before: snapshotId, after: "删除" }],
-      );
-      return {
-        status: "confirmation_required",
-        confirmationId: pending.confirmationId,
-        expiresAt: pending.expiresAt,
-        summary: pending.summary,
-        requiresConfirmation: true,
-      };
-    }
-
-    await sendMessage("executePtpCommand", { command: "snapshots.delete", input: { snapshotId }, source: "mcp" });
-    return { status: "deleted", snapshotId };
+    return await guard.executeGuarded({
+      capability: snapshotDeleteId,
+      input: { snapshotId },
+      request,
+      summary: "删除搜索快照",
+      diff: [{ path: "snapshotId", before: snapshotId, after: "删除" }],
+      omitDiffInResponse: true,
+      rethrowErrors: true,
+      run: async () => {
+        await sendMessage("executePtpCommand", { command: "snapshots.delete", input: { snapshotId }, source: "mcp" });
+        return { status: "deleted", snapshotId };
+      },
+      formatSuccess: (result) => result,
+    });
   });
 
   return { descriptors, handlers };

@@ -4,6 +4,7 @@ import { BackupFields } from "@/shared/types.ts";
 import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } from "@/shared/mcpBridge.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard, normalizeMutationError } from "./mcpMutationPipeline.ts";
 import { projectBackupFile } from "./mcpBackupProjection.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { availableBackupFields, type IBackupRestoreProgress } from "@/shared/backupRestore.ts";
@@ -84,20 +85,30 @@ export function createMcpBackupCapabilities(send: TMcpMessage, options: Options)
   ];
   const descriptors = definitions.map(([name, kind, description, inputSchema]) => ({ id: name as TMcpCapabilityName, version: 1, kind, sensitivity: "private", description, confirmation: kind === "action" ? "required" : "none", inputSchema, outputSchema: { type: "object" }, maxResultBytes: 65_536 })) as IMcpCapabilityDescriptor[];
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
+  const guard = createMcpMutationGuard(options.confirmationStore);
   const register = (name: string, handler: (input: unknown, request?: IMcpToolRequest) => Promise<unknown>) => handlers.set(name as TMcpCapabilityName, handler);
   const guarded = async (name: string, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown[], revision: string | undefined, run: (approvedRevision?: string) => Promise<unknown>) => {
     const capability = name as TMcpCapabilityName;
-    const token = request?.confirmationToken;
-    const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
-    if (token && !approved) return { status: "invalid", error: "Confirmation expired, changed or already used; prepare the operation again" };
-    if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, summary, [...diff, ...(revision !== undefined ? [{ path: "revision", before: revision, after: "执行前不得变化" }] : [])]);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    const approvedRevision = Array.isArray(approved.diff) ? approved.diff.find((item) => record(item).path === "revision")?.before : undefined;
-    if (revision !== undefined && approvedRevision !== revision) return { status: "conflict", requiresConfirmation: true, error: "Backup configuration changed after preview" };
-    try { const result = await run(typeof approvedRevision === "string" ? approvedRevision : undefined); return { status: outcome(result), capability, result }; }
-    catch (error) { return { status: "failed", capability, error: redactMcpText(error instanceof Error ? error.message : "Operation failed", 240) }; }
+    return await guard.executeGuarded({
+      capability,
+      input,
+      request,
+      summary,
+      diff,
+      onInvalidToken: () => ({ status: "invalid", error: "Confirmation expired, changed or already used; prepare the operation again" }),
+      revision:
+        revision !== undefined
+          ? {
+              expectedOnPropose: revision,
+              read: () => revision,
+              appendDiffEntry: true,
+              onConflict: () => ({ status: "conflict", requiresConfirmation: true, error: "Backup configuration changed after preview" }),
+            }
+          : undefined,
+      run: async ({ approvedRevision }) => await run(approvedRevision),
+      formatSuccess: (result, { capability: cap }) => ({ status: outcome(result), capability: cap, result }),
+      formatError: (error, cap) => ({ status: "failed", capability: cap, error: normalizeMutationError(error, "Operation failed") }),
+    });
   };
   const configForRef = (ref: string, targetId: string) => references.get<IBackupServerMetadata>(ref, "backup-server", targetId);
 

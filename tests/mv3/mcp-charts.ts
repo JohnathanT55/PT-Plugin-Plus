@@ -151,9 +151,11 @@ assert.match(businessSource, /resolveHistoryMetric/);
 assert.match(businessSource, /image\/png/);
 assert.match(businessSource, /outputRef: output\.ref/);
 const filesSource = readFileSync("app/src/entries/offscreen/utils/mcpFileCapabilities.ts", "utf8");
+const mutationPipelineSource = readFileSync("app/src/entries/offscreen/utils/mcpMutationPipeline.ts", "utf8");
 assert.match(filesSource, /ptpp-user-data-\(\?:timeline\|statistic\)/);
 assert.match(filesSource, /decodeMcpChartPng/);
-assert.match(filesSource, /confirmation_required/);
+assert.match(filesSource, /executeGuarded/);
+assert.match(mutationPipelineSource, /confirmation_required/);
 
 console.log(
   "MCP chart tests passed: bounded line/bar projections, local PNG rendering, outputRef staging, confirmed export and image validation.",

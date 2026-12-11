@@ -3,6 +3,7 @@ import type { IDownloadTorrentOption, IMetadataPiniaStorageSchema } from "@/shar
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 
 type Json = Record<string, any>;
 type Send = (type: string, data?: any) => Promise<any>;
@@ -61,26 +62,31 @@ function safeMovie(item: Json) {
 export function createMcpContentCapabilities(send: Send, options: { confirmationStore: McpConfirmationStore }) {
   const descriptors: IMcpCapabilityDescriptor[] = [];
   const handlers = new Map<TMcpCapabilityName, Handler>();
-  const pending = new Map<string, string>();
+  const guard = createMcpMutationGuard(options.confirmationStore);
   const register = (name: string, kind: "query" | "action", description: string, schema: Json, handler: Handler, confirmation: "none" | "required" = "none") => {
     const id = name as TMcpCapabilityName;
     descriptors.push({ id, version: 1, kind, description, inputSchema: schema, outputSchema: { type: "object" }, sensitivity: "private", confirmation, maxResultBytes: 131_072 }); handlers.set(id, handler);
   };
   const page = async (tab: number, input: Json): Promise<Json> => (await send("requestContentPage", { tabId: tab, input })) ?? { status: "unavailable" };
   const resolve = async (input: ReturnType<typeof refs>) => await page(input.tabId, { action: "resolve", snapshotId: input.snapshotId, itemKeys: input.itemKeys });
-  const guarded = async (capability: string, input: Json, request: IMcpToolRequest | undefined, summary: string, fingerprint: string, run: () => Promise<unknown>) => {
-    const approved = request?.confirmationToken ? options.confirmationStore.consume(request.confirmationToken, capability, input) : undefined;
-    if (!approved) {
-      if (request?.confirmationToken) return { status: "conflict", reason: "confirmation_expired_or_used" };
-      const proposal = options.confirmationStore.create(capability, input, summary, [{ path: "selection", after: summary }]);
-      pending.set(proposal.confirmationId, fingerprint);
-      while (pending.size > 100) pending.delete(pending.keys().next().value!);
-      return { status: "confirmation_required", ...proposal, requiresConfirmation: true };
-    }
-    const expected = pending.get(approved.confirmationId); pending.delete(approved.confirmationId);
-    if (!expected || expected !== fingerprint) return { status: "conflict", reason: "content_or_download_target_changed" };
-    return await run();
-  };
+  const guarded = async (capability: string, input: Json, request: IMcpToolRequest | undefined, summary: string, fingerprint: string, run: () => Promise<unknown>) =>
+    await guard.executeGuarded({
+      capability: capability as TMcpCapabilityName,
+      input,
+      request,
+      summary,
+      diff: [{ path: "selection", after: summary }],
+      onInvalidToken: () => ({ status: "conflict", reason: "confirmation_expired_or_used" }),
+      includeProposalMetadata: true,
+      revision: {
+        expectedOnPropose: fingerprint,
+        read: () => fingerprint,
+        onConflict: () => ({ status: "conflict", reason: "content_or_download_target_changed" }),
+      },
+      rethrowErrors: true,
+      run: async () => await run(),
+      formatSuccess: (result) => result,
+    });
   register("ptpp.browser.tabs", "query", "列出已启用 PTPP 工具栏的网页标签；只返回 tabId 和站点/页面类型，不读取地址或 DOM。", object({}), async () => {
     const result = await send("listContentTabs"); return { items: (result?.items ?? []).map((item: Json) => ({ tabId: item.tabId, active: item.active === true, ...safeContext(item) })) };
   });

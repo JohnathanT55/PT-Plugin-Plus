@@ -2,6 +2,7 @@ import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } fr
 import type { IConfigPiniaStorageSchema, supportThemeType } from "@/shared/types.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 
 type Json = Record<string, any>;
 type Send = (type: string, data?: any) => Promise<any>;
@@ -30,6 +31,7 @@ function safeLog(value: unknown): Json | undefined {
 }
 
 export function createMcpUiCapabilities(send: Send, options: { confirmationStore: McpConfirmationStore; extensionVersion: string }) {
+  const guard = createMcpMutationGuard(options.confirmationStore);
   const descriptors: IMcpCapabilityDescriptor[] = [];
   const handlers = new Map<TMcpCapabilityName, Handler>();
   const register = (name: TMcpCapabilityName, kind: "query" | "action", description: string, inputSchema: Json, handler: Handler, confirmation: "none" | "required" = "none", sensitivity: "public" | "account" | "private" = "private") => {
@@ -64,9 +66,21 @@ export function createMcpUiCapabilities(send: Send, options: { confirmationStore
   register("ptpp.ui.theme.set", "action", "修改 PTPP 界面主题；应用前需要用户确认。", { type: "object", properties: { theme: { enum: themes } }, required: ["theme"], additionalProperties: false }, async (input, request) => {
     const theme = object(input).theme as supportThemeType; if (!themes.includes(theme)) throw new Error("Unsupported theme");
     const config = await send("getExtStorage", "config") as IConfigPiniaStorageSchema; const current = config?.theme ?? "auto"; if (current === theme) return { status: "no_change", theme };
-    const canonical = { theme, before: current }; const token = request?.confirmationToken ? options.confirmationStore.consume(request.confirmationToken, "ptpp.ui.theme.set", { theme }) : undefined;
-    if (!token) { const proposal = options.confirmationStore.create("ptpp.ui.theme.set", { theme }, `将界面主题改为 ${theme}`, [{ path: "theme", before: current, after: theme }]); return { status: "confirmation_required", ...proposal, requiresConfirmation: true }; }
-    await send("setExtStorage", { key: "config", value: { ...config, theme } }); return { status: "applied", ...canonical };
+    const canonical = { theme, before: current };
+    return await guard.executeGuarded({
+      capability: "ptpp.ui.theme.set",
+      input: { theme },
+      request,
+      summary: `将界面主题改为 ${theme}`,
+      diff: [{ path: "theme", before: current, after: theme }],
+      includeProposalMetadata: true,
+      rethrowErrors: true,
+      run: async () => {
+        await send("setExtStorage", { key: "config", value: { ...config, theme } });
+        return { status: "applied", ...canonical };
+      },
+      formatSuccess: (result) => result,
+    });
   }, "required");
   return { descriptors, handlers };
 }

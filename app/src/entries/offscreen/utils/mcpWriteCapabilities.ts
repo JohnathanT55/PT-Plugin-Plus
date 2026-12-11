@@ -1,6 +1,7 @@
 import { getReseedItemsSignature, type IMcpCapabilityDescriptor, type TMcpCapabilityName, type IMcpToolRequest } from "@/shared/mcpBridge.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import { resolveSiteDownloadTarget } from "@/shared/downloadTarget.ts";
 import type { IDownloadTorrentOption, IKeepUploadTask, IKeepUploadTaskDownloadOptions, IMetadataPiniaStorageSchema } from "@/shared/types.ts";
@@ -191,30 +192,30 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
   }));
   const handlers = new Map<TMcpCapabilityName, Handler>();
 
-  const pendingReseedRevisions = new Map<string, string>();
-  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: string) => {
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, summary, diff);
-      if (revision !== undefined) {
-        pendingReseedRevisions.set(pending.confirmationId, revision);
-        while (pendingReseedRevisions.size > 100) pendingReseedRevisions.delete(pendingReseedRevisions.keys().next().value!);
-      }
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    if (revision !== undefined) {
-      const expected = pendingReseedRevisions.get(approved.confirmationId);
-      pendingReseedRevisions.delete(approved.confirmationId);
-      if (expected !== revision) return { status: "conflict", capability, reason: "reseed task or download target changed" };
-    }
-    try {
-      const result = await run();
-      return { status: "executed", capability, result: safeSummary(result) };
-    } catch (error) {
-      return { status: "failed", capability, error: revision !== undefined ? "辅种操作未完成，请检查任务状态。" : error instanceof Error ? error.message.slice(0, 240) : "operation failed" };
-    }
-  };
+  const guard = createMcpMutationGuard(options.confirmationStore);
+  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: string) =>
+    await guard.executeGuarded({
+      capability,
+      input,
+      request,
+      summary,
+      diff,
+      revision:
+        revision !== undefined
+          ? {
+              expectedOnPropose: revision,
+              read: () => revision,
+              onConflict: (cap) => ({ status: "conflict", capability: cap, reason: "reseed task or download target changed" }),
+            }
+          : undefined,
+      run: async () => await run(),
+      formatSuccess: (result, { capability: cap }) => ({ status: "executed", capability: cap, result: safeSummary(result) }),
+      formatError: (error, cap) => ({
+        status: "failed",
+        capability: cap,
+        error: revision !== undefined ? "辅种操作未完成，请检查任务状态。" : error instanceof Error ? error.message.slice(0, 240) : "operation failed",
+      }),
+    });
 
   handlers.set("ptpp.sites.open", async (raw, request) => {
     const value = record(raw);
@@ -289,7 +290,6 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
 
   handlers.set("ptpp.download_history.delete", async (raw, request) => { const downloadId = stringValue(raw, "downloadId"); const history = await sendMessage("getDownloadHistory") as unknown[]; if (!history.some((item) => item && typeof item === "object" && String((item as JsonObject).id) === downloadId)) return { status: "not_found", downloadId }; return guarded("ptpp.download_history.delete", { downloadId }, request, "删除下载历史", [{ path: "downloadId", before: downloadId, after: "删除" }], async () => { await sendMessage("executePtpCommand", { command: "download_history.delete", input: { downloadId }, source: "mcp" }); return { downloadId }; }); });
   handlers.set("ptpp.download_history.clear", async (raw, request) => guarded("ptpp.download_history.clear", {}, request, "清空下载历史", [{ path: "history", before: "当前历史", after: "空" }], async () => { await sendMessage("executePtpCommand", { command: "download_history.clear", input: {}, source: "mcp" }); return { cleared: true }; }));
-  const pendingRetryPlans = new Map<string, string>();
   handlers.set("ptpp.download_history.retry", async (raw, request) => {
     const value = record(raw);
     const downloadIds = Array.isArray(value.downloadIds) ? [...new Set(value.downloadIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 240)))] : [];
@@ -332,33 +332,38 @@ export function createMcpWriteCapabilities(sendMessage: TMcpMessage, options: Op
     const plan = { count: items.length, totalBytes: history.filter((item) => item && typeof item === "object" && successfulIds.has(String((item as JsonObject).id))).reduce<number>((sum, item) => sum + sizeOf(item as JsonObject), 0), targets: [...targetGroups.values()], failures: failures.length };
     const planFingerprint = JSON.stringify(targetFingerprintParts);
     if (failures.length) return { status: "partial", plan, failures };
-    const capability = "ptpp.download_history.retry" as TMcpCapabilityName;
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, `重新排队 ${items.length} 条下载历史`, [
+    return await guard.executeGuarded({
+      capability: "ptpp.download_history.retry",
+      input,
+      request,
+      summary: `重新排队 ${items.length} 条下载历史`,
+      diff: [
         { path: "count", before: 0, after: items.length },
         { path: "totalBytes", before: 0, after: plan.totalBytes },
         { path: "targets", before: undefined, after: plan.targets },
-      ]);
-      pendingRetryPlans.set(pending.confirmationId, planFingerprint);
-      while (pendingRetryPlans.size > 50) pendingRetryPlans.delete(pendingRetryPlans.keys().next().value!);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, plan, requiresConfirmation: true };
-    }
-    const expected = pendingRetryPlans.get(approved.confirmationId);
-    pendingRetryPlans.delete(approved.confirmationId);
-    if (expected && expected !== planFingerprint) return { status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan };
-    const result = await sendMessage("executePtpCommand", {
-      command: "download_history.retry",
-      input: { items, intervalSeconds },
-      source: "mcp",
-    }) as { batchId?: string; totalCount?: number; status?: string; pendingCount?: number } | undefined;
-    return {
-      status: result?.status === "partial_failure" ? "partial" : result?.status === "executed" ? "executed" : "queued",
-      batchId: result?.batchId,
-      queued: result?.totalCount ?? result?.pendingCount ?? items.length,
-      targets: plan.targets,
-    };
+      ],
+      extraProposalFields: { plan },
+      revision: {
+        expectedOnPropose: planFingerprint,
+        read: () => planFingerprint,
+        onConflict: () => ({ status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan }),
+      },
+      rethrowErrors: true,
+      run: async () => {
+        const result = await sendMessage("executePtpCommand", {
+          command: "download_history.retry",
+          input: { items, intervalSeconds },
+          source: "mcp",
+        }) as { batchId?: string; totalCount?: number; status?: string; pendingCount?: number } | undefined;
+        return {
+          status: result?.status === "partial_failure" ? "partial" : result?.status === "executed" ? "executed" : "queued",
+          batchId: result?.batchId,
+          queued: result?.totalCount ?? result?.pendingCount ?? items.length,
+          targets: plan.targets,
+        };
+      },
+      formatSuccess: (result) => result,
+    });
   });
   const readReseedTasks = async () => await sendMessage("getKeepUploadTasks") as IKeepUploadTask[];
   const readReseedMetadata = async () => await sendMessage("getExtStorage", "metadata") as IMetadataPiniaStorageSchema;

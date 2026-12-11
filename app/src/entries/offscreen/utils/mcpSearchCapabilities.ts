@@ -17,6 +17,7 @@ import type { IMcpCapabilityDescriptor, IMcpSearchPresentationPayload, TMcpCapab
 import type { IMetadataPiniaStorageSchema } from "../../shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { matchesSearchFilters, sortSearchRows, normalizeSearchColumns, SEARCH_STATUSES, SEARCH_COLUMNS, SEARCH_PAGE_SIZES, type SearchFilters, type SearchSort } from "../../shared/searchView.ts";
 import type { IMcpSearchViewTarget, IMcpSearchViewPatch } from "../../shared/mcpSearchView.ts";
 
@@ -220,8 +221,7 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   // must not multiply the user's configured per-site request concurrency.
   const requestQueue = new PQueue({ concurrency: 3 });
   let expirationTimer: ReturnType<typeof setTimeout> | undefined;
-  const pendingSnapshotPlans = new Map<string, string>();
-  const pendingReseedPlans = new Map<string, { fingerprint: string; task: IKeepUploadTask; expiresAt: number }>();
+  const guard = options.confirmationStore ? createMcpMutationGuard(options.confirmationStore) : undefined;
   const handlers = new Map<TMcpCapabilityName, (input: unknown) => Promise<unknown>>();
   const descriptors: IMcpCapabilityDescriptor[] = [];
   const register = (id: string, kind: "query" | "action", description: string, inputSchema: JsonObject, handler: (input: unknown, request?: import("../../shared/mcpBridge.ts").IMcpToolRequest) => Promise<unknown>, confirmation: "none" | "required" = "none") => {
@@ -232,11 +232,10 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     for (const [id, job] of jobs) if (job.expiresAt <= now()) { job.status = "cancelled"; job.queue.clear(); jobs.delete(id); }
     for (const [id, candidate] of candidates) if (candidate.expiresAt <= now()) candidates.delete(id);
     for (const [id, presentation] of presentations) if (presentation.expiresAt <= now()) presentations.delete(id);
-    for (const [id, plan] of pendingReseedPlans) if (plan.expiresAt <= now()) pendingReseedPlans.delete(id);
   }
   function scheduleExpiry() {
     if (expirationTimer) clearTimeout(expirationTimer);
-    const expiryDates = [...jobs.values(), ...candidates.values(), ...presentations.values(), ...pendingReseedPlans.values()].map((value) => value.expiresAt);
+    const expiryDates = [...jobs.values(), ...candidates.values(), ...presentations.values()].map((value) => value.expiresAt);
     if (!expiryDates.length) return;
     expirationTimer = setTimeout(() => { prune(); scheduleExpiry(); }, Math.max(1, Math.min(...expiryDates) - now()));
     // Browser timers need no special handling; deterministic Node tests should
@@ -393,7 +392,6 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     const totalCount = result.totalCount ?? plan.items.length;
     return { status: "queued" as const, batchId: result.batchId, totalCount, queued: totalCount, targets: plan.summary.targets };
   };
-  const pendingDownloadPlans = new Map<string, string>();
   const snapshotSchema = objectSchema({
     jobId: idSchema,
     name: { type: "string", minLength: 1, maxLength: 240 },
@@ -410,40 +408,40 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
     const projectedResults = projection.data.searchResult as JsonObject[];
     if (!projectedResults.length) throw new Error("Cannot save an empty filtered search as a snapshot");
 
-    const capability = "ptpp.snapshots.create" as TMcpCapabilityName;
-    const confirmationInput = { jobId: job.jobId, name };
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore?.consume(token, capability, confirmationInput) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore?.create(capability, confirmationInput, `保存 ${projectedResults.length} 个搜索结果为快照`, [
+    if (!guard) throw new Error("confirmation store unavailable");
+    return await guard.executeGuarded({
+      capability: "ptpp.snapshots.create",
+      input: { jobId: job.jobId, name },
+      request,
+      summary: `保存 ${projectedResults.length} 个搜索结果为快照`,
+      diff: [
         { path: "name", before: undefined, after: name },
         { path: "recordCount", before: 0, after: projectedResults.length },
-      ]);
-      if (!pending) throw new Error("confirmation store unavailable");
-      pendingSnapshotPlans.set(pending.confirmationId, projection.fingerprint);
-      while (pendingSnapshotPlans.size > 50) pendingSnapshotPlans.delete(pendingSnapshotPlans.keys().next().value!);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    const expectedFingerprint = pendingSnapshotPlans.get(approved.confirmationId);
-    pendingSnapshotPlans.delete(approved.confirmationId);
-    if (expectedFingerprint !== projection.fingerprint) {
-      return { status: "conflict", message: "搜索筛选或排序在确认后发生变化，请重新确认快照内容。", recordCount: projectedResults.length };
-    }
-
-    // The raw result rows are persisted only after the one-time approval.
-    // Torrent links and request metadata remain inside PTPP extension storage.
-    const snapshotId = createId();
-    const saved = await sendMessage("executePtpCommand", {
-      command: "snapshots.create",
-      input: {
-        snapshotId,
-        name,
-        data: projection.data,
+      ],
+      revision: {
+        expectedOnPropose: projection.fingerprint,
+        read: () => projection.fingerprint,
+        onConflict: () => ({ status: "conflict", message: "搜索筛选或排序在确认后发生变化，请重新确认快照内容。", recordCount: projectedResults.length }),
       },
-      source: "mcp",
-    }) as { status?: string; createdAt?: number; recordCount?: number } | undefined;
-    if (saved?.status !== "executed") throw new Error("Search snapshot was not saved");
-    return { status: "executed", snapshot: { id: snapshotId, name, createdAt: saved.createdAt ?? now(), recordCount: saved.recordCount ?? projectedResults.length } };
+      rethrowErrors: true,
+      run: async () => {
+        // The raw result rows are persisted only after the one-time approval.
+        // Torrent links and request metadata remain inside PTPP extension storage.
+        const snapshotId = createId();
+        const saved = await sendMessage("executePtpCommand", {
+          command: "snapshots.create",
+          input: {
+            snapshotId,
+            name,
+            data: projection.data,
+          },
+          source: "mcp",
+        }) as { status?: string; createdAt?: number; recordCount?: number } | undefined;
+        if (saved?.status !== "executed") throw new Error("Search snapshot was not saved");
+        return { status: "executed", snapshot: { id: snapshotId, name, createdAt: saved.createdAt ?? now(), recordCount: saved.recordCount ?? projectedResults.length } };
+      },
+      formatSuccess: (result) => result,
+    });
   }, "required");
   const downloadSchema = objectSchema({
     jobId: idSchema,
@@ -460,25 +458,33 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   });
   register("ptpp.downloads.submit", "action", "将搜索结果按站点绑定或默认下载器策略批量排队；必须明确确认后执行，不返回种子链接。", downloadSchema, async (input, request) => {
     const plan = await buildDownloadPlan(input);
-    const capability = "ptpp.downloads.submit" as TMcpCapabilityName;
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore?.consume(token, capability, plan.input) : undefined;
-    if (!approved) {
+    if (!guard) {
       if (plan.missingRefs.length || plan.failures.length) return { status: "partial", plan: plan.summary, missingRefs: plan.missingRefs, failures: plan.failures };
-      const pending = options.confirmationStore?.create(capability, plan.input, `批量下载 ${plan.items.length} 个种子`, [
+      throw new Error("confirmation store unavailable");
+    }
+    const hasMissingOrFailed = Boolean(plan.missingRefs.length || plan.failures.length);
+    return await guard.executeGuarded({
+      capability: "ptpp.downloads.submit",
+      input: plan.input,
+      request,
+      summary: `批量下载 ${plan.items.length} 个种子`,
+      diff: [
         { path: "count", before: 0, after: plan.items.length },
         { path: "totalBytes", before: 0, after: plan.summary.totalBytes },
         { path: "targets", before: undefined, after: plan.summary.targets },
-      ]);
-      if (!pending) throw new Error("confirmation store unavailable");
-      pendingDownloadPlans.set(pending.confirmationId, plan.fingerprint);
-      while (pendingDownloadPlans.size > 50) pendingDownloadPlans.delete(pendingDownloadPlans.keys().next().value!);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, plan: plan.summary, requiresConfirmation: true };
-    }
-    const expected = pendingDownloadPlans.get(approved.confirmationId);
-    pendingDownloadPlans.delete(approved.confirmationId);
-    if (expected !== plan.fingerprint || plan.missingRefs.length || plan.failures.length) return { status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan: plan.summary };
-    return await executeDownloadPlan(plan);
+      ],
+      extraProposalFields: { plan: plan.summary },
+      beforePropose: () =>
+        hasMissingOrFailed ? { status: "partial", plan: plan.summary, missingRefs: plan.missingRefs, failures: plan.failures } : undefined,
+      revision: {
+        expectedOnPropose: plan.fingerprint,
+        read: () => (hasMissingOrFailed ? "__PARTIAL__" : plan.fingerprint),
+        onConflict: () => ({ status: "conflict", message: "下载目标在确认后发生变化，请重新预检并确认。", plan: plan.summary }),
+      },
+      rethrowErrors: true,
+      run: async () => await executeDownloadPlan(plan),
+      formatSuccess: (result) => result,
+    });
   }, "required");
 
   type ReseedInput = { jobId: string; resultRefs: string[] };
@@ -647,39 +653,48 @@ export function createMcpSearchCapabilities(sendMessage: TMcpMessage, options: S
   });
   register("ptpp.reseed.create", "action", "仅对至少两个种子校验通过的搜索结果创建辅种任务；固定采用首个结果的站点下载目标，确认后会重新校验，失败或目标变化均不会创建。", reseedSchema, async (input, request) => {
     const plan = await buildReseedPlan(input);
-    const capability = "ptpp.reseed.create" as TMcpCapabilityName;
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore?.consume(token, capability, plan.input) : undefined;
     const ready = plan.verifiedCount === plan.input.resultRefs.length && plan.targetReady && !Object.keys(plan.reasonCounts).length;
-    if (!ready) {
-      if (approved) pendingReseedPlans.delete(approved.confirmationId);
-      return { status: approved ? "conflict" : "not_ready", ...publicReseedReport(plan) };
+    if (!guard) {
+      if (!ready) return { status: "not_ready", ...publicReseedReport(plan) };
+      throw new Error("confirmation store unavailable");
     }
-    if (!approved) {
-      const pending = options.confirmationStore?.create(capability, plan.input, `创建包含 ${plan.verifiedCount} 个一致种子的辅种任务`, [
+    return await guard.executeGuarded<unknown, IKeepUploadTask>({
+      capability: "ptpp.reseed.create",
+      input: plan.input,
+      request,
+      summary: `创建包含 ${plan.verifiedCount} 个一致种子的辅种任务`,
+      diff: [
         { path: "verifiedTorrentCount", before: 0, after: plan.verifiedCount },
         { path: "siteCount", before: undefined, after: plan.siteCount },
         { path: "downloaderId", before: undefined, after: plan.task.downloadOptions.downloaderId },
         { path: "savePathConfigured", before: undefined, after: Boolean(plan.task.downloadOptions.savePath) },
-      ]);
-      if (!pending) throw new Error("confirmation store unavailable");
-      pendingReseedPlans.set(pending.confirmationId, { fingerprint: plan.fingerprint, task: plan.task, expiresAt: pending.expiresAt });
-      while (pendingReseedPlans.size > 50) pendingReseedPlans.delete(pendingReseedPlans.keys().next().value!);
-      scheduleExpiry();
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, ...publicReseedReport(plan), requiresConfirmation: true };
-    }
-    const expected = pendingReseedPlans.get(approved.confirmationId);
-    pendingReseedPlans.delete(approved.confirmationId);
-    if (!expected || expected.fingerprint !== plan.fingerprint) return { status: "conflict", message: "种子校验或下载目标在确认后发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
-    const expectedTargetRevision = await getReseedTargetRevision(expected.task.downloadOptions);
-    const saved = await sendMessage("executePtpCommand", {
-      command: "reseed.create",
-      input: { task: expected.task, expectedTargetRevision },
-      source: "mcp",
-    }) as { status?: string } | undefined;
-    if (saved?.status === "conflict") return { status: "conflict", message: "下载目标在写入时发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
-    if (saved?.status !== "executed") throw new Error("Reseed task was not created");
-    return { status: "executed", taskId: expected.task.id, createdCount: expected.task.items.length, siteCount: plan.siteCount };
+      ],
+      extraProposalFields: publicReseedReport(plan),
+      beforePropose: () => (!ready ? { status: "not_ready", ...publicReseedReport(plan) } : undefined),
+      revision: {
+        expectedOnPropose: plan.fingerprint,
+        read: () => (ready ? plan.fingerprint : "__NOT_READY__"),
+        meta: plan.task,
+        onConflict: (_cap, current) =>
+          current === "__NOT_READY__"
+            ? { status: "conflict", ...publicReseedReport(plan) }
+            : { status: "conflict", message: "种子校验或下载目标在确认后发生变化，请重新验证并确认。", ...publicReseedReport(plan) },
+      },
+      rethrowErrors: true,
+      run: async ({ meta: task }) => {
+        if (!task) return { status: "conflict", message: "种子校验或下载目标在确认后发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
+        const expectedTargetRevision = await getReseedTargetRevision(task.downloadOptions);
+        const saved = await sendMessage("executePtpCommand", {
+          command: "reseed.create",
+          input: { task, expectedTargetRevision },
+          source: "mcp",
+        }) as { status?: string } | undefined;
+        if (saved?.status === "conflict") return { status: "conflict", message: "下载目标在写入时发生变化，请重新验证并确认。", ...publicReseedReport(plan) };
+        if (saved?.status !== "executed") throw new Error("Reseed task was not created");
+        return { status: "executed", taskId: task.id, createdCount: task.items.length, siteCount: plan.siteCount };
+      },
+      formatSuccess: (result) => result,
+    });
   }, "required");
 
   register("ptpp.movies.search", "query", "查询影片候选（片名、年份、IMDb/豆瓣 ID）。多个同名候选时请让用户选择，不猜测影片。", objectSchema({ query: stringSchema, count: { type: "integer", minimum: 1, maximum: 10 } }, ["query"]), async (input) => {

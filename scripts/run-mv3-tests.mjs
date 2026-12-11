@@ -79,6 +79,7 @@ export const TEST_FILES = [
   "tests/mv3/rpc-integrity.ts",
   "tests/mv3/site-rate-limiter.ts",
   "tests/mv3/phase4a-mcp-lazy.ts",
+  "tests/mv3/phase4b-mcp-governance.ts",
 ];
 
 function parseArgs(argv) {

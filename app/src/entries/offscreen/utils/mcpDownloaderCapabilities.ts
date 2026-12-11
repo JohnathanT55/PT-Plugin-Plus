@@ -2,6 +2,7 @@ import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } fr
 import type { IMetadataPiniaStorageSchema, IDownloaderMetadata } from "@/shared/types.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { confirmationFingerprint, McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { redactMcpText } from "@/shared/mcpRedaction.ts";
 import type { TorrentClientMetaData } from "@ptd/downloader";
 import { validateDownloaderConfiguration } from "@/shared/configurationValidation.ts";
@@ -180,27 +181,22 @@ export function createMcpDownloaderCapabilities(sendMessage: TMcpMessage, option
   const handlers = new Map<TMcpCapabilityName, (input: unknown, request?: IMcpToolRequest) => Promise<unknown>>();
   const read = async () => structuredClone(await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   const save = async (metadata: IMetadataPiniaStorageSchema) => { await sendMessage("setExtStorage", { key: "metadata", value: metadata }); };
-  const revisions = new Map<string, string>();
-  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) => {
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? options.confirmationStore.consume(token, capability, input) : undefined;
-    if (!approved) {
-      const pending = options.confirmationStore.create(capability, input, summary, diff);
-      if (revision) revisions.set(pending.confirmationId, await revision());
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    if (revision) {
-      const expected = revisions.get(approved.confirmationId);
-      revisions.delete(approved.confirmationId);
-      if (expected !== await revision()) return { status: "conflict", capability, error: "下载器在确认期间发生变化，请重新确认" };
-    }
-    try {
-      const result = await run();
-      return { status: "executed", capability, result };
-    } catch (error) {
-      return { status: "failed", capability, error: error instanceof Error ? redactMcpText(error.message, 240) : "operation failed" };
-    }
-  };
+  const guard = createMcpMutationGuard(options.confirmationStore);
+  const guarded = async (capability: TMcpCapabilityName, input: JsonObject, request: IMcpToolRequest | undefined, summary: string, diff: unknown, run: () => Promise<unknown>, revision?: () => Promise<string>) =>
+    await guard.executeGuarded({
+      capability,
+      input,
+      request,
+      summary,
+      diff,
+      revision: revision
+        ? {
+            read: revision,
+            onConflict: (cap) => ({ status: "conflict", capability: cap, error: "下载器在确认期间发生变化，请重新确认" }),
+          }
+        : undefined,
+      run: async () => await run(),
+    });
 
   handlers.set("ptpp.downloader_configs.list", async (input) => {
     const metadata = await read(); const defaults = metadata.defaultDownloader?.id; const value = record(input); const query = typeof value.query === "string" ? value.query.trim().toLocaleLowerCase() : ""; const enabled = typeof value.enabled === "boolean" ? value.enabled : undefined; const items = Object.values(downloaderMap(metadata)).map((config) => safeDownloaderSummary(config, defaults)).filter((item) => enabled === undefined || item.enabled === enabled).filter((item) => !query || `${item.id} ${item.name} ${item.type}`.toLocaleLowerCase().includes(query)); const { offset, limit } = page(input); return { items: items.slice(offset, offset + limit), total: items.length, offset, limit, ...(offset + limit < items.length ? { nextOffset: offset + limit } : {}) };

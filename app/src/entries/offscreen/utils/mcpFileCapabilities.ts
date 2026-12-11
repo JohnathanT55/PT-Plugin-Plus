@@ -2,6 +2,7 @@ import type { IMcpCapabilityDescriptor, IMcpToolRequest, TMcpCapabilityName } fr
 import { mcpReferenceKinds, type IMcpLocalOutput, type TMcpReferenceKind } from "@/shared/mcpLocalReferences.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 import type { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import type { TMcpMessage, IMcpBusinessRegistry } from "./mcpBusinessCapabilities.ts";
 import { decodeMcpChartPng } from "./mcpChartExport.ts";
 
@@ -9,6 +10,7 @@ export function createMcpFileCapabilities(
   sendMessage: TMcpMessage,
   confirmations: McpConfirmationStore,
 ): IMcpBusinessRegistry {
+  const guard = createMcpMutationGuard(confirmations);
   const schema = (properties: object, required: string[] = []) => ({
     type: "object",
     properties,
@@ -82,19 +84,27 @@ export function createMcpFileCapabilities(
       blob = new Blob([output.text], { type: output.mimeType });
     }
     const bound = { outputRef };
-    if (!request?.confirmationToken || !confirmations.consume(request.confirmationToken, "ptpp.files.export", bound)) {
-      const proposal = confirmations.create("ptpp.files.export", bound, "保存导出文件到本机", [
-        { path: "outputRef", after: outputRef },
-      ]);
-      return { ...proposal, status: "confirmation_required" };
-    }
-    const url = URL.createObjectURL(blob);
-    try {
-      const downloadId = await sendMessage("downloadFile", { url, filename: output.filename, saveAs: false });
-      return { status: "queued", downloadId, outputRef, fileCreated: false };
-    } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    }
+    return await guard.executeGuarded({
+      capability: "ptpp.files.export",
+      input: bound,
+      request,
+      summary: "保存导出文件到本机",
+      diff: [{ path: "outputRef", after: outputRef }],
+      includeProposalMetadata: true,
+      includeRequiresConfirmation: false,
+      rethrowErrors: true,
+      run: async () => {
+        const url = URL.createObjectURL(blob);
+        try {
+          const downloadId = await sendMessage("downloadFile", { url, filename: output.filename, saveAs: false });
+          return { status: "queued", downloadId, outputRef, fileCreated: false };
+        } finally {
+          const timer = setTimeout(() => URL.revokeObjectURL(url), 60_000) as unknown as { unref?: () => void };
+          timer?.unref?.();
+        }
+      },
+      formatSuccess: (result) => result,
+    });
   });
   return { descriptors, handlers };
 }

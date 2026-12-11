@@ -5,6 +5,7 @@ import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
 import { normalizeJoinTime, projectLevelStats, projectRegistrationProgress, redactMcpText } from "@/shared/mcpRedaction.ts";
 import type { IMcpBusinessRegistry, TMcpMessage } from "./mcpBusinessCapabilities.ts";
 import { McpConfirmationStore } from "./mcpConfirmation.ts";
+import { createMcpMutationGuard } from "./mcpMutationPipeline.ts";
 import { mcpLocalReferences } from "./mcpLocalReferences.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -138,11 +139,10 @@ function recordDates(history: Record<string, IUserInfo>): string[] {
 }
 
 export function createMcpUserDataHistoryCapabilities(sendMessage: TMcpMessage, options: Options = {}): IMcpBusinessRegistry {
-  const confirmations = options.confirmationStore ?? new McpConfirmationStore();
+  const guard = createMcpMutationGuard(options.confirmationStore ?? new McpConfirmationStore());
   const now = options.now ?? (() => new Date());
   const loadSiteMetadata = options.getSiteMetadata ?? (async (siteId: string) => (await import("@ptd/site")).getDefinedSiteMetadata(siteId));
   // Original records stay inside the extension; only the date/count diff leaves it.
-  const deletionRevisions = new Map<string, { revision: string; expiresAt: number }>();
   const descriptors: IMcpCapabilityDescriptor[] = [
     { id: "ptpp.user_data.history", version: 1, kind: "query", sensitivity: "private", description: "读取指定站点的用户数据历史和下一等级缺口；不返回用户名、用户 ID、头像、Cookie、URL 或原始站点响应。提供 date 时返回该日详情。", confirmation: "none", inputSchema: objectSchema(pageSchema, ["siteId"]), outputSchema: { type: "object" }, maxResultBytes: 131_072 },
     { id: "ptpp.user_data.export", version: 1, kind: "query", sensitivity: "private", description: "生成有界、脱敏的用户数据历史导出预览和短期本地 outputRef；文件正文不会返回 MCP，需另行调用 files.export 保存。", confirmation: "none", inputSchema: objectSchema({ siteIds: { type: "array", items: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,120}$" }, maxItems: 50 }, fields: { type: "array", items: { type: "string", enum: [...exportFields] }, minItems: 1, maxItems: exportFields.length }, format: { enum: ["json", "csv"] }, offset: pageSchema.offset, limit: pageSchema.limit }), outputSchema: { type: "object" }, maxResultBytes: 131_072 },
@@ -214,20 +214,24 @@ export function createMcpUserDataHistoryCapabilities(sendMessage: TMcpMessage, o
     if (missingDates.length) return { status: "not_found", siteId, missingDates };
     const input = { siteId, dates };
     const revision = JSON.stringify(dates.map((date) => history[date]));
-    const token = typeof request?.confirmationToken === "string" ? request.confirmationToken : "";
-    const approved = token ? confirmations.consume(token, "ptpp.user_data.history_delete", input) : undefined;
-    if (!approved) {
-      const pending = confirmations.create("ptpp.user_data.history_delete", input, "删除站点用户数据历史", dates.map((date) => ({ path: date, before: "已保存", after: "删除" })));
-      for (const [id, item] of deletionRevisions) if (item.expiresAt <= Date.now()) deletionRevisions.delete(id);
-      deletionRevisions.set(pending.confirmationId, { revision, expiresAt: pending.expiresAt });
-      if (deletionRevisions.size > 100) deletionRevisions.delete(deletionRevisions.keys().next().value!);
-      return { status: "confirmation_required", confirmationId: pending.confirmationId, expiresAt: pending.expiresAt, summary: pending.summary, diff: pending.diff, requiresConfirmation: true };
-    }
-    const original = deletionRevisions.get(approved.confirmationId);
-    deletionRevisions.delete(approved.confirmationId);
-    if (!original || original.revision !== revision) return { status: "conflict", siteId, reason: "history_changed" };
-    await sendMessage("removeSiteUserInfo", { siteId, date: dates });
-    return { status: "executed", siteId, deleted: dates };
+    return await guard.executeGuarded({
+      capability: "ptpp.user_data.history_delete",
+      input,
+      request,
+      summary: "删除站点用户数据历史",
+      diff: dates.map((date) => ({ path: date, before: "已保存", after: "删除" })),
+      revision: {
+        expectedOnPropose: revision,
+        read: () => revision,
+        onConflict: () => ({ status: "conflict", siteId, reason: "history_changed" }),
+      },
+      rethrowErrors: true,
+      run: async () => {
+        await sendMessage("removeSiteUserInfo", { siteId, date: dates });
+        return { status: "executed", siteId, deleted: dates };
+      },
+      formatSuccess: (result) => result,
+    });
   });
   return { descriptors, handlers };
 }
