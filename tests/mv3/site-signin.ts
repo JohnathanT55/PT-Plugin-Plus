@@ -4,6 +4,10 @@ import { readFileSync } from "node:fs";
 import type { ISiteSignInDefinition } from "../../app/src/packages/site/types/site.ts";
 import {
   canRunSiteSignIn,
+  detectHeaderSignInState,
+  nextDailySignInAt,
+  nextSignInRunAt,
+  SIGN_IN_DAILY_RETRY_LIMIT,
   classifySignInError,
   classifySignInResponse,
   isSuccessfulSignIn,
@@ -256,7 +260,13 @@ assert.equal(successThenFailureSameDay.lastSuccessAt, now, "a later failed retry
 assert.equal(successThenFailureSameDay.history?.[0].status, "success", "a failed retry does not overwrite a confirmed same-day attendance");
 assert.equal(successThenFailureSameDay.history?.[0].successAt, now, "the successful daily record retains its success timestamp");
 assert.equal(successThenFailureSameDay.error, "second request failed", "the summary may show the actual latest failed attempt");
-assert(!canRunSiteSignIn(success, { now: now + 1, cooldownMinutes: 360, enabled: true, paused: false }));
+assert(canRunSiteSignIn(success, { now: now + 1, cooldownMinutes: 360, enabled: true, paused: false }), "a success recorded before header verification is re-checked once");
+const verifiedSuccess = updateSiteSignInState(undefined, "success", now, 360, undefined, { verified: true, evidence: "首页顶栏确认已签到" });
+assert.equal(verifiedSuccess.verified, true);
+assert.equal(verifiedSuccess.history?.[0].verified, true);
+assert(!canRunSiteSignIn(verifiedSuccess, { now: now + 1, cooldownMinutes: 360, enabled: true, paused: false }), "a header-confirmed success is not repeated");
+const unverifiedFailure = updateSiteSignInState(undefined, "failed", now, 360, "x", { verified: false });
+assert(!canRunSiteSignIn(unverifiedFailure, { now: now + 1, cooldownMinutes: 360, enabled: true, paused: false }), "an explicit unverified record follows nextRunAt instead of looping");
 assert(!canRunSiteSignIn(undefined, { now, cooldownMinutes: 360, enabled: false, paused: false }));
 assert(!canRunSiteSignIn(undefined, { now, cooldownMinutes: 360, enabled: true, paused: true }));
 assert(canRunSiteSignIn(undefined, { now, cooldownMinutes: 360, enabled: true, paused: false }));
@@ -266,4 +276,51 @@ assert.equal(failed.failureCount, 1);
 assert(!failed.error?.includes("secret-token"));
 assert.equal(classifySignInError(new Error("Cloudflare challenge")).status, "needsManual");
 
-console.log("Site sign-in capability, status, cooldown, and redaction tests passed.");
+// User bars from real NexusPHP sites before attendance.
+const unsignedBars = [
+  '<a href="attendance.php" class="faqlink">[签到得魔力]</a>',
+  '魔力值 [<a href="mybonus.php">使用</a>]: 32,040.9 <a href="attendance.php">[签到得魔力]</a> [<a href="medal.php">勋章</a>]',
+  '邀请 [<a href="invite.php">发送</a>]: 0 [<a href="#" id="showup">签到</a>]',
+  '<a href="attendance.php"><b>[签到得魔力]</b></a> 做种积分: 3,209',
+  '35595.4[<a href="attendance.php">签到领魔力</a>(补签卡0枚)]',
+];
+for (const bar of unsignedBars) assert.equal(detectHeaderSignInState(bar), "unsigned", bar);
+for (const bar of [
+  '<a href="attendance.php">[签到已得 30]</a>',
+  '[<a href="#">已签到</a>]',
+  '<a href="attendance.php">今日已签到</a>',
+  '36332.2[<a href="attendance.php?type=list">签到详情</a><span>(补签卡0枚)</span>]',
+]) assert.equal(detectHeaderSignInState(bar), "signed", bar);
+assert.equal(detectHeaderSignInState('<p>今日已签到 120 人，签到排行</p><a href="index.php">首页</a>'), "unknown", "attendance statistics never decide the state");
+assert.equal(detectHeaderSignInState('<a>[签到得魔力]</a><a>[签到已得 5]</a>'), "unknown", "contradicting links are not trusted");
+
+// The generic NexusPHP rule no longer treats counters or plain HTTP 200 as attendance.
+const genericSource = readFileSync(new URL("../../app/src/packages/site/index.ts", import.meta.url), "utf8");
+assert(!genericSource.includes('success: { statusCodes: [200]'), "generic sign-in success requires a result sentence");
+const strictGeneric: ISiteSignInDefinition = {
+  enabled: true,
+  source: "generic",
+  path: "/attendance.php",
+  success: { responseTextIncludesAny: ["签到成功", "这是您的第", "本次签到获得"], responseTextExcludes: ["login.php"] },
+  alreadySigned: { responseTextIncludesAny: ["今天已经签到", "今日已经签到", "您今天已经签到过了", "已经签到过了", "请勿重复签到"] },
+  notLoggedIn: { responseTextIncludes: ["login.php"] },
+};
+assert.notEqual(classifySignInResponse(strictGeneric, { status: 200, data: "<p>今日已签到 120 人</p><a>[签到得魔力]</a>" }), "alreadySigned");
+assert.notEqual(classifySignInResponse(strictGeneric, { status: 200, data: "<p>欢迎</p>" }), "success");
+assert.equal(classifySignInResponse(strictGeneric, { status: 200, data: "签到成功，这是您的第 12 次签到，本次签到获得 30 魔力" }), "success");
+assert.equal(classifySignInResponse(strictGeneric, { status: 200, data: "您今天已经签到过了，请勿重复刷新" }), "alreadySigned");
+
+// Daily schedule: exactly at the configured local time, retries the same day.
+const base = new Date(2026, 11, 8, 13, 30, 0).getTime();
+assert.equal(new Date(nextDailySignInAt(base, "00:00")).getDate(), 9);
+assert.equal(new Date(nextDailySignInAt(base, "00:00")).getHours(), 0);
+assert.equal(new Date(nextDailySignInAt(base, "18:15")).getHours(), 18, "a later time today is used the same day");
+assert.equal(nextDailySignInAt(new Date(2026, 11, 8, 0, 0, 0).getTime(), "00:00"), new Date(2026, 11, 9, 0, 0, 0).getTime(), "the current minute schedules tomorrow");
+assert.equal(nextDailySignInAt(base, "bad"), nextDailySignInAt(base, "00:00"), "invalid times fall back to midnight");
+assert.equal(nextSignInRunAt("failed", base, "00:00", 1), base + 60 * 60_000, "a failed attempt retries an hour later");
+assert.equal(nextSignInRunAt("failed", base, "00:00", SIGN_IN_DAILY_RETRY_LIMIT), nextDailySignInAt(base, "00:00"), "retries stop after the daily limit");
+assert.equal(nextSignInRunAt("success", base, "00:00", 0), nextDailySignInAt(base, "00:00"));
+assert.equal(nextSignInRunAt("needsManual", base, "00:00", 0), nextDailySignInAt(base, "00:00"), "manual-only results are not retried automatically");
+assert.equal(nextSignInRunAt("failed", new Date(2026, 11, 8, 23, 30).getTime(), "00:00", 1), new Date(2026, 11, 9, 0, 0).getTime(), "a retry never skips the next daily run");
+
+console.log("Site sign-in capability, status, cooldown, header verification, schedule and redaction tests passed.");

@@ -905,6 +905,8 @@
       "siteSignInEnabled": "启用低频站点签到",
       "siteSignInPaused": "暂停所有自动签到",
       "siteSignInInterval": "自动签到间隔（小时）",
+      "siteSignInDailyTime": "每日签到时间",
+      "siteSignInDailyTimeHint": "每天到点后自动签到一次（本机时间）；签到后读取站点首页确认，未确认时当天最多重试 3 次。",
       "siteSignInOcrEndpoint": "验证码 OCR 服务地址（可选）",
       "siteSignInOcrHint": "用于 HDSky 图片验证码；默认使用 MoviePilot OCR。清空后回退为手动输入/操作。验证码图片只发送到此地址，不会发送站点 Cookie。",
       "siteSignInHint": "仅对站点定义或 NexusPHP 通用规则声明的签到流程生效；HDSky 可使用配置的 OCR 服务识别图片验证码，其余需要页面 JavaScript、Cloudflare 或自动登录的站点仍需手动完成。",

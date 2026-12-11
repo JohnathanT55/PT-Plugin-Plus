@@ -253,6 +253,8 @@ const businessSchemas: Partial<Record<TMcpCapabilityName, { inputSchema: TJsonSc
       lastSuccessAt: { type: "integer" },
       nextRunAt: { type: "integer" },
       failureCount: { type: "integer" },
+      verified: { type: "boolean" },
+      evidence: { type: "string" },
       history: { type: "array" },
       observedAt: { type: "integer" },
     }),
@@ -503,6 +505,8 @@ function projectSignInState(
     ...(nextRunAt ? { nextRunAt, cooldownRemainingMs } : {}),
     ...(typeof record?.failureCount === "number" ? { failureCount: record.failureCount } : {}),
     ...(typeof record?.error === "string" ? { error: redactMcpText(record.error, 240) } : {}),
+    ...(typeof record?.verified === "boolean" ? { verified: record.verified } : {}),
+    ...(typeof record?.evidence === "string" ? { evidence: redactMcpText(record.evidence, 120) } : {}),
     history,
     observedAt: now,
   };

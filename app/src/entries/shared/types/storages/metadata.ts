@@ -58,6 +58,8 @@ export interface ISiteSignInState {
   nextRunAt?: number;
   failureCount?: number;
   error?: string;
+  verified?: boolean;
+  evidence?: string;
   history?: ISiteSignInHistoryEntry[];
 }
 

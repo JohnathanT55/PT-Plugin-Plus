@@ -13,7 +13,7 @@ import {
 
 import { setupOffscreenDocument } from "./offscreen.ts";
 import { createAutoFlushUserInfoJob } from "./alarms/userInfoJob.ts";
-import { autoSignInTick } from "./alarms/signInJob.ts";
+import { autoSignInTick, initDailySignInAlarm } from "./alarms/signInJob.ts";
 import { createBackupSchedulerCoordinator, serializeBackupServerOperation } from "./alarms/backupJob.ts";
 import {
   DOWNLOAD_BATCH_TASK_PREFIX,
@@ -116,6 +116,8 @@ jobs.scheduleJob({
   immediate: true,
   execute: autoFlushUserInfo(),
 });
+
+initDailySignInAlarm();
 
 jobs.scheduleJob({
   id: EJobType.AutoSignIn,
