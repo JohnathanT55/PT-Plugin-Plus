@@ -49,6 +49,7 @@ const display = useDisplay();
 const showAdvanceFilterGenerateDialog = ref<boolean>(false);
 const showSearchStatusDialog = ref<boolean>(false);
 const showSaveSnapshotDialog = ref<boolean>(false);
+const mcpViewColumns = ref<string[] | undefined>();
 const tablePage = ref(1);
 
 const {
@@ -69,37 +70,6 @@ const selectedTorrentTitles = computed(() =>
     .filter((title): title is string => Boolean(title))
     .slice(0, 20),
 );
-
-const {
-  presentationSort,
-  mcpViewColumns,
-  mcpViewItemsPerPage,
-  mcpViewFilters,
-  ordinaryViewActive,
-  waitingForMcpPresentation,
-  searchItemsPerPage,
-  effectiveSearchResults,
-  visibleMcpResults,
-  mcpViewInstanceId,
-  consumeMcpPresentation,
-  cancelPendingPresentation,
-  resetSearchViewOverrides,
-} = useSearchMcpBridge({
-  t,
-  router,
-  route,
-  configStore,
-  runtimeStore,
-  tableSelectedRaw,
-  selectedTorrentTitles,
-  tablePage,
-  getTableHeaders: () => tableHeader.value,
-  tableFilterRef,
-  tableFilterFn,
-  buildAdvanceItemPropsFn,
-  clearTableFilterFn,
-  beginSearchRun,
-});
 
 const fullTableHeader = computed(
   () =>
@@ -142,6 +112,37 @@ const tableHeader = computed(() => {
   return fullTableHeader.value.filter(
     (item) => item?.props?.disabled || (selectedColumns ?? configStore.tableBehavior.SearchEntity.columns!).includes(item.key!),
   ) as DataTableHeader[];
+});
+
+const {
+  presentationSort,
+  mcpViewItemsPerPage,
+  mcpViewFilters,
+  ordinaryViewActive,
+  waitingForMcpPresentation,
+  searchItemsPerPage,
+  effectiveSearchResults,
+  visibleMcpResults,
+  mcpViewInstanceId,
+  consumeMcpPresentation,
+  cancelPendingPresentation,
+  resetSearchViewOverrides,
+} = useSearchMcpBridge({
+  t,
+  router,
+  route,
+  configStore,
+  runtimeStore,
+  tableSelectedRaw,
+  selectedTorrentTitles,
+  tablePage,
+  mcpViewColumns,
+  getTableHeaders: () => tableHeader.value,
+  tableFilterRef,
+  tableFilterFn,
+  buildAdvanceItemPropsFn,
+  clearTableFilterFn,
+  beginSearchRun,
 });
 
 function searchResultRowProps({ item }: { item: ISearchResultTorrent }) {

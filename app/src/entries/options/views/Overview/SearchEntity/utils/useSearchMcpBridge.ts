@@ -56,6 +56,7 @@ interface IUseSearchMcpBridgeOptions {
   tableSelectedRaw: Ref<ISearchResultTorrent[]>;
   selectedTorrentTitles: ComputedRef<string[]>;
   tablePage: Ref<number>;
+  mcpViewColumns: Ref<string[] | undefined>;
   getTableHeaders: () => DataTableHeader[];
   tableFilterRef: Ref<string>;
   tableFilterFn: (value: unknown, query: string, item?: { raw: ISearchResultTorrent }) => boolean;
@@ -73,6 +74,7 @@ export function useSearchMcpBridge({
   tableSelectedRaw,
   selectedTorrentTitles,
   tablePage,
+  mcpViewColumns,
   getTableHeaders,
   tableFilterRef,
   tableFilterFn,
@@ -81,7 +83,6 @@ export function useSearchMcpBridge({
   beginSearchRun,
 }: IUseSearchMcpBridgeOptions) {
   const presentationSort = ref<Array<{ key: string; order: "asc" | "desc" }> | undefined>();
-  const mcpViewColumns = ref<string[] | undefined>();
   const mcpViewItemsPerPage = ref<SearchPageSize | undefined>();
   const mcpViewFilters = ref<SearchFilters>({});
   const ordinaryViewActive = ref(false);
