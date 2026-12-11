@@ -160,7 +160,9 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
 
   chrome.storage.onChanged.addListener(onChanged);
 
-  const $save = async (newState = store.$state) => {
+  let activeSave: Promise<void> | null = null;
+
+  const performSave = async (newState = store.$state) => {
     const localValue = clonePersisted(newState);
     const stored = await chrome.storage[storageArea].get(key);
     const remoteValue = stored[key];
@@ -175,6 +177,17 @@ export function piniaWebExtPersistencePlugin(context: PiniaPluginContext) {
     // Do not replace state here: the user may have edited the form while the
     // storage write was in flight. The next save rebases those edits on the
     // acknowledged snapshot instead of discarding them.
+  };
+
+  const $save = (newState = store.$state) => {
+    const run = activeSave
+      ? activeSave.catch(() => undefined).then(() => performSave(newState))
+      : performSave(newState);
+    const tracked = run.finally(() => {
+      if (activeSave === tracked) activeSave = null;
+    });
+    activeSave = tracked;
+    return tracked;
   };
 
   if (autoSaveType && Array.isArray(autoSaveType)) {

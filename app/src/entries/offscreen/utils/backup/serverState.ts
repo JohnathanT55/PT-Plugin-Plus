@@ -26,11 +26,20 @@ export async function patchBackupServer(
   backupServerId: string,
   patch: (server: TBackupServerRecord) => void,
 ): Promise<TBackupServerRecord> {
+  let nextServer: TBackupServerRecord | undefined;
   const updated = await patchBackupServerRecord({
     serverId: backupServerId,
     getMetadata: () => sendMessage("getExtStorage", "metadata") as Promise<IMetadataPiniaStorageSchema>,
-    setMetadata: (value) => sendMessage("setExtStorage", { key: "metadata", value }),
-    patch,
+    setMetadata: async () => {
+      await sendMessage("patchExtStorage", {
+        key: "metadata",
+        ops: [{ op: "set", path: ["backupServers", backupServerId], value: nextServer }],
+      });
+    },
+    patch: (server) => {
+      patch(server);
+      nextServer = server;
+    },
   });
   if (!updated) throw new Error("Backup server no longer exists.");
   return updated;

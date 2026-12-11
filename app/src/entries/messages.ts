@@ -33,6 +33,7 @@ import type { ISiteSignInResult } from "@/shared/siteSignIn.ts";
 import type { IMcpBridgeStatus, IMcpCommandRequest, IMcpSearchPresentationPayload } from "@/shared/mcpBridge.ts";
 import type { IMcpUserDataRefreshProgress } from "@/shared/mcpUserDataRefreshProgress.ts";
 import type { IMcpConfirmationExecution } from "@/offscreen/utils/mcpConfirmation.ts";
+import type { TStoragePatchOp } from "@/shared/storagePatch.ts";
 
 // 可序列化的种子信息，用于辅种检测
 export interface ITorrentInfoForVerification {
@@ -106,6 +107,10 @@ interface ProtocolMap extends TMessageMap {
   // 1.2 chrome.storage
   getExtStorage<T extends TExtensionStorageKey>(key: T): IExtensionStorageSchema[T];
   setExtStorage<T extends TExtensionStorageKey>(data: { key: T; value: IExtensionStorageSchema[T] }): void;
+  patchExtStorage<T extends TExtensionStorageKey>(data: {
+    key: T;
+    ops: readonly TStoragePatchOp[];
+  }): IExtensionStorageSchema[T];
 
   // 1.3 chrome.declarativeNetRequest
   updateDNRSessionRules(data: { rule: chrome.declarativeNetRequest.Rule; extOnly?: boolean }): void;

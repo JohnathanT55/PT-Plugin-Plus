@@ -1,6 +1,7 @@
 import { defineJobScheduler } from "@webext-core/job-scheduler";
 
 import { extStorage } from "@/storage.ts";
+import { serializedSetExtStorage } from "./storageQueue.ts";
 import { onMessage, sendMessage } from "@/messages.ts";
 import { sanitizeDownloadErrorMessage } from "@/shared/downloadError.ts";
 import type { TDurableTaskPayload } from "@/shared/types.ts";
@@ -22,7 +23,7 @@ import {
   projectDownloadBatchPage,
   projectDownloadBatchStatus,
   queueDownloadBatchJob,
-  saveDownloadBatchStore,
+  updateDownloadBatchStore,
 } from "./alarms/downloadBatchJob.ts";
 
 export enum EJobType {
@@ -39,7 +40,7 @@ const durableTasks = createDurableTaskCoordinator<TDurableTaskPayload>({
     return (await extStorage.getItem("pendingOneShotTasks")) ?? createEmptyDurableTaskStore<TDurableTaskPayload>();
   },
   async save(store) {
-    await extStorage.setItem("pendingOneShotTasks", store);
+    await serializedSetExtStorage("pendingOneShotTasks", store);
   },
   async createAlarm(name, when) {
     await chrome.alarms.create(name, { when });
@@ -174,11 +175,15 @@ onMessage("cancelBackupRetry", async ({ data: serverId }) => {
 onMessage("reDownloadTorrent", async ({ data }) => {
   const runAt = Date.now() + Math.max(0, data.leftInterval);
   if (data.backgroundBatchId) {
-    const store = await loadDownloadBatchStore();
-    const batch = store.batches[data.backgroundBatchId];
-    if (batch && batch.status === "pending" && batch.items[batch.currentIndex]) {
-      batch.items[batch.currentIndex] = { ...data, leftInterval: 0 };
-      await saveDownloadBatchStore(store);
+    let shouldSchedule = false;
+    await updateDownloadBatchStore((store) => {
+      const batch = store.batches[data.backgroundBatchId!];
+      if (batch && batch.status === "pending" && batch.items[batch.currentIndex]) {
+        batch.items[batch.currentIndex] = { ...data, leftInterval: 0 };
+        shouldSchedule = true;
+      }
+    });
+    if (shouldSchedule) {
       await scheduleTask({
         id: `${DOWNLOAD_BATCH_TASK_PREFIX}${data.backgroundBatchId}`,
         runAt,

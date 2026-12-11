@@ -86,8 +86,10 @@ export async function getSiteUserConfig(siteId: TSiteID, flush = false) {
     setDefault("signInEnabled", false);
   }
   if (changed && metadataStore?.sites?.[siteId]) {
-    metadataStore.sites[siteId] = storedSiteUserConfig;
-    await sendMessage("setExtStorage", { key: "metadata", value: metadataStore });
+    await sendMessage("patchExtStorage", {
+      key: "metadata",
+      ops: [{ op: "set", path: ["sites", siteId], value: storedSiteUserConfig }],
+    });
   }
 
   logger({ msg: `getSiteUserConfig for ${siteId}`, data: storedSiteUserConfig });
@@ -161,10 +163,10 @@ export async function clearSiteFaviconCache() {
 }
 
 async function saveSignInState(siteId: TSiteID, state: ISiteSignInResult) {
-  const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
-  metadata.siteSignIns ??= {};
-  metadata.siteSignIns[siteId] = state;
-  await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+  await sendMessage("patchExtStorage", {
+    key: "metadata",
+    ops: [{ op: "set", path: ["siteSignIns", siteId], value: state }],
+  });
 }
 
 function signInDocument(data: unknown): Document | undefined {

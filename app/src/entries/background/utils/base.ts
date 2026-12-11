@@ -1,6 +1,7 @@
 import { stringify } from "urlencode";
 import { onMessage, sendMessage } from "@/messages.ts";
 import { extStorage } from "@/storage.ts";
+import { patchExtStorage, serializedSetExtStorage } from "./storageQueue.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
 import { chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
 import { MCP_USER_DATA_REFRESH_PROGRESS_KEY } from "@/shared/mcpUserDataRefreshProgress.ts";
@@ -132,13 +133,16 @@ onMessage("downloadFile", async ({ data: downloadOptions }) => {
   return await chrome.downloads.download(downloadOptions);
 });
 
-// @ts-ignore
 onMessage("getExtStorage", async ({ data: key }) => {
-  return await extStorage.getItem(key);
+  return (await extStorage.getItem(key)) as never;
 });
 
 onMessage("setExtStorage", async ({ data: { key, value } }) => {
-  await extStorage.setItem(key, value);
+  await serializedSetExtStorage(key, value);
+});
+
+onMessage("patchExtStorage", async ({ data: { key, ops } }) => {
+  return (await patchExtStorage(key, ops)) as never;
 });
 
 onMessage("setMcpUserDataRefreshProgress", async ({ data }) => {

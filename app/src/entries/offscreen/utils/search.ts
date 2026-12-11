@@ -76,19 +76,21 @@ onMessage("getSearchResultSnapshotData", async ({ data: snapshotId }) => {
 });
 
 onMessage("saveSearchResultSnapshotData", async ({ data: { snapshotId, data } }) => {
-  const snapshotData = await getSnapshotData();
-  snapshotData[snapshotId] = data;
   logger({
     msg: `A new SearchResult Snapshot will be added at: ${snapshotId}`,
     data: { snapshotId, recordCount: Array.isArray(data.searchResult) ? data.searchResult.length : 0 },
   });
-  await sendMessage("setExtStorage", { key: "searchResultSnapshot", value: snapshotData });
+  await sendMessage("patchExtStorage", {
+    key: "searchResultSnapshot",
+    ops: [{ op: "set", path: [snapshotId], value: data }],
+  });
 });
 
 onMessage("removeSearchResultSnapshotData", async ({ data: snapshotId }) => {
-  const snapshotData = await getSnapshotData();
-  delete snapshotData[snapshotId];
-  await sendMessage("setExtStorage", { key: "searchResultSnapshot", value: snapshotData });
+  await sendMessage("patchExtStorage", {
+    key: "searchResultSnapshot",
+    ops: [{ op: "delete", path: [snapshotId] }],
+  });
   logger({ msg: `SearchResult Snapshot ${snapshotId} is removed.` });
 });
 
@@ -96,20 +98,24 @@ onMessage("removeSearchResultSnapshotData", async ({ data: snapshotId }) => {
 // snapshot metadata pointing at a deleted body. The options store keeps its
 // existing split calls for backwards compatibility.
 onMessage("removeSearchResultSnapshot", async ({ data: snapshotId }) => {
-  const snapshotData = await getSnapshotData();
-  delete snapshotData[snapshotId];
-  const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
-  if (metadata?.snapshots) delete metadata.snapshots[snapshotId];
-  await sendMessage("setExtStorage", { key: "searchResultSnapshot", value: snapshotData });
-  await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+  await sendMessage("patchExtStorage", {
+    key: "searchResultSnapshot",
+    ops: [{ op: "delete", path: [snapshotId] }],
+  });
+  await sendMessage("patchExtStorage", {
+    key: "metadata",
+    ops: [{ op: "delete", path: ["snapshots", snapshotId] }],
+  });
   logger({ msg: `SearchResult Snapshot ${snapshotId} and metadata are removed.` });
 });
 
 onMessage("renameSearchResultSnapshot", async ({ data: { snapshotId, name } }) => {
   const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
   if (!metadata?.snapshots?.[snapshotId]) throw new Error("Search snapshot not found");
-  metadata.snapshots[snapshotId].name = name.trim().slice(0, 240);
-  await sendMessage("setExtStorage", { key: "metadata", value: metadata });
+  await sendMessage("patchExtStorage", {
+    key: "metadata",
+    ops: [{ op: "set", path: ["snapshots", snapshotId, "name"], value: name.trim().slice(0, 240) }],
+  });
 });
 
 onMessage("clearSearchResultSnapshotData", async () => {

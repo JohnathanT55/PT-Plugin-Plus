@@ -2,6 +2,7 @@ import { format } from "date-fns";
 import { EResultParseStatus, type TSiteID } from "@ptd/site/types/base.ts";
 
 import { extStorage } from "@/storage.ts";
+import { patchExtStorage } from "../storageQueue.ts";
 import { sendMessage } from "@/messages.ts";
 import type { IConfigPiniaStorageSchema, TBackupTrigger } from "@/shared/types.ts";
 import type { IDurableTask } from "@foundation/tasks/durable";
@@ -96,9 +97,9 @@ export function createAutoFlushUserInfoJob(deps: IUserInfoJobDeps) {
         data: { failFlushSites },
       }).catch();
 
-      metadataStore = (await extStorage.getItem("metadata"))!;
-      metadataStore.lastUserInfoAutoFlushAt = new Date().getTime();
-      await extStorage.setItem("metadata", metadataStore);
+      await patchExtStorage("metadata", [
+        { op: "set", path: ["lastUserInfoAutoFlushAt"], value: Date.now() },
+      ]);
 
       if (failFlushSites.length > 0 && retryIndex < retryMax) {
         sendMessage("logger", {

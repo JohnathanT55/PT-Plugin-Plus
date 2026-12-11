@@ -1,6 +1,6 @@
 import PQueue from "p-queue";
 import { format } from "date-fns";
-import { isEmpty, unset } from "es-toolkit/compat";
+import { isEmpty } from "es-toolkit/compat";
 import type { IUserInfo } from "@ptd/site";
 import { EResultParseStatus } from "@ptd/site";
 
@@ -94,19 +94,19 @@ export async function setSiteLastUserInfo(userData: IUserInfo) {
     logger({ msg: `setSiteLastUserInfo for ${userData.site}`, data: userData });
     const site = userData.site;
 
-    // 存储用户信息到 metadata 中（ pinia/webExtPersistence 会自动同步该部分信息 ）
-    const metadataStore = ((await sendMessage("getExtStorage", "metadata")) ?? {}) as IMetadataPiniaStorageSchema;
-    (metadataStore as IMetadataPiniaStorageSchema).lastUserInfo ??= {};
-    (metadataStore as IMetadataPiniaStorageSchema).lastUserInfo[site] = userData;
-    await sendMessage("setExtStorage", { key: "metadata", value: metadataStore });
+    // 仅原子补丁单站 lastUserInfo，避免与签到或备份配置写入互相覆写 metadata
+    await sendMessage("patchExtStorage", {
+      key: "metadata",
+      ops: [{ op: "set", path: ["lastUserInfo", site], value: userData }],
+    });
 
     // 存储用户信息到 userInfo 中（仅当获取成功时）
     if (userData.status === EResultParseStatus.success) {
-      const userInfoStore = ((await sendMessage("getExtStorage", "userInfo")) ?? {}) as TUserInfoStorageSchema;
-      userInfoStore[site] ??= {};
       const dateTime = format(userData.updateAt, "yyyy-MM-dd");
-      userInfoStore[site][dateTime] = userData;
-      await sendMessage("setExtStorage", { key: "userInfo", value: userInfoStore });
+      await sendMessage("patchExtStorage", {
+        key: "userInfo",
+        ops: [{ op: "set", path: [site, dateTime], value: userData }],
+      });
     }
   });
 }
@@ -119,9 +119,9 @@ onMessage("getSiteUserInfo", async ({ data: siteId }) => {
 });
 
 onMessage("removeSiteUserInfo", async ({ data: { siteId, date } }) => {
-  const userInfoStore = ((await sendMessage("getExtStorage", "userInfo")) ?? {}) as TUserInfoStorageSchema;
-  for (const day of date) {
-    unset(userInfoStore, `${siteId}.${day}`);
-  }
-  await sendMessage("setExtStorage", { key: "userInfo", value: userInfoStore! });
+  if (!date.length) return;
+  await sendMessage("patchExtStorage", {
+    key: "userInfo",
+    ops: date.map((day) => ({ op: "delete" as const, path: [siteId, day] })),
+  });
 });

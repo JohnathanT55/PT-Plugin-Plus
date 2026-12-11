@@ -34,9 +34,10 @@ onMessage("getKeepUploadTaskById", async ({ data: taskId }) => {
  * 创建辅种任务
  */
 export async function createKeepUploadTask(task: IKeepUploadTask): Promise<void> {
-  const tasks = ((await sendMessage("getExtStorage", STORAGE_KEY)) as TKeepUploadTaskStorageSchema) || {};
-  tasks[task.id] = task;
-  await sendMessage("setExtStorage", { key: STORAGE_KEY, value: tasks });
+  await sendMessage("patchExtStorage", {
+    key: STORAGE_KEY,
+    ops: [{ op: "set", path: [task.id], value: task }],
+  });
 }
 
 onMessage("createKeepUploadTask", async ({ data: task }) => {
@@ -47,10 +48,12 @@ onMessage("createKeepUploadTask", async ({ data: task }) => {
  * 更新辅种任务
  */
 export async function updateKeepUploadTask(task: IKeepUploadTask): Promise<void> {
-  const tasks = ((await sendMessage("getExtStorage", STORAGE_KEY)) as TKeepUploadTaskStorageSchema) || {};
-  if (tasks[task.id]) {
-    tasks[task.id] = task;
-    await sendMessage("setExtStorage", { key: STORAGE_KEY, value: tasks });
+  const existing = await getKeepUploadTaskById(task.id);
+  if (existing) {
+    await sendMessage("patchExtStorage", {
+      key: STORAGE_KEY,
+      ops: [{ op: "set", path: [task.id], value: task }],
+    });
   }
 }
 
@@ -62,9 +65,10 @@ onMessage("updateKeepUploadTask", async ({ data: task }) => {
  * 删除辅种任务
  */
 export async function deleteKeepUploadTask(taskId: TKeepUploadTaskKey): Promise<void> {
-  const tasks = ((await sendMessage("getExtStorage", STORAGE_KEY)) as TKeepUploadTaskStorageSchema) || {};
-  delete tasks[taskId];
-  await sendMessage("setExtStorage", { key: STORAGE_KEY, value: tasks });
+  await sendMessage("patchExtStorage", {
+    key: STORAGE_KEY,
+    ops: [{ op: "delete", path: [taskId] }],
+  });
 }
 
 onMessage("deleteKeepUploadTask", async ({ data: taskId }) => {

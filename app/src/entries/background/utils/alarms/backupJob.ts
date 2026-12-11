@@ -1,4 +1,5 @@
 import { extStorage } from "@/storage.ts";
+import { updateExtStorage } from "../storageQueue.ts";
 import { sendMessage } from "@/messages.ts";
 import { sanitizeDownloadErrorMessage } from "@/shared/downloadError.ts";
 import { patchBackupServerRecord, type TBackupServerRecord } from "@/shared/backupServerStorage.ts";
@@ -64,13 +65,19 @@ export async function patchBackupServer(
   serverId: string,
   patch: (server: TBackupServerRecord) => void,
 ): Promise<boolean> {
-  const updated = await patchBackupServerRecord({
-    serverId,
-    getMetadata: () => extStorage.getItem("metadata") as Promise<IMetadataPiniaStorageSchema | undefined>,
-    setMetadata: (metadata) => extStorage.setItem("metadata", metadata),
-    patch,
+  let found = false;
+  await updateExtStorage("metadata", async (current) => {
+    const nextMetadata = structuredClone(current ?? ({} as IMetadataPiniaStorageSchema));
+    const updated = await patchBackupServerRecord({
+      serverId,
+      getMetadata: async () => nextMetadata,
+      setMetadata: async () => undefined,
+      patch,
+    });
+    found = updated !== null;
+    return nextMetadata;
   });
-  return updated !== null;
+  return found;
 }
 
 function cleanupSummary(result: IBackupCleanupResult, startedAt: number): IBackupCleanupSummary {

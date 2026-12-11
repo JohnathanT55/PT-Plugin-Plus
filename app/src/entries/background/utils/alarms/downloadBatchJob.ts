@@ -1,4 +1,5 @@
 import { extStorage } from "@/storage.ts";
+import { serializedSetExtStorage, updateExtStorage } from "../storageQueue.ts";
 import { sendMessage } from "@/messages.ts";
 import { sanitizeDownloadErrorMessage } from "@/shared/downloadError.ts";
 import type {
@@ -33,7 +34,20 @@ export async function loadDownloadBatchStore(): Promise<IDownloadBatchStorageSch
 }
 
 export async function saveDownloadBatchStore(store: IDownloadBatchStorageSchema): Promise<void> {
-  await extStorage.setItem("downloadBatchResults", store);
+  await serializedSetExtStorage("downloadBatchResults", store);
+}
+
+export async function updateDownloadBatchStore(
+  updater: (store: IDownloadBatchStorageSchema) => void | Promise<void>,
+): Promise<IDownloadBatchStorageSchema> {
+  return await updateExtStorage("downloadBatchResults", async (stored) => {
+    const current =
+      stored?.version === DOWNLOAD_BATCH_STORAGE_VERSION && stored.batches
+        ? structuredClone(stored)
+        : createEmptyDownloadBatchStore();
+    await updater(current);
+    return current;
+  });
 }
 
 export function projectDownloadBatchStatus(batch: IDownloadBatchRecord): IDownloadBatchStatus {
@@ -140,39 +154,48 @@ export async function executeDownloadBatch(
   // A site interval or a configured retry has already rescheduled this same
   // durable batch task through reDownloadTorrent. Keep the cursor in place.
   if (result.downloadStatus === "pending") {
-    store = await loadDownloadBatchStore();
-    batch = store.batches[batchId];
-    if (batch?.items[index]) {
-      batch.items[index] = { ...batch.items[index], downloadId: result.downloadId, backgroundBatchId: batchId };
-      await saveDownloadBatchStore(store);
+    await updateDownloadBatchStore((latestStore) => {
+      const latestBatch = latestStore.batches[batchId];
+      if (latestBatch?.items[index]) {
+        latestBatch.items[index] = { ...latestBatch.items[index], downloadId: result.downloadId, backgroundBatchId: batchId };
+      }
+    });
+    return;
+  }
+
+  let finishedBatch: IDownloadBatchRecord | undefined;
+  let scheduledNext = false;
+  await updateDownloadBatchStore((latestStore) => {
+    const latestBatch = latestStore.batches[batchId];
+    if (!latestBatch || latestBatch.status === "completed" || latestBatch.currentIndex !== index) return;
+    latestBatch.results[index] = {
+      index,
+      downloadId: result.downloadId,
+      downloadStatus: result.downloadStatus,
+      ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
+    };
+    if (result.downloadStatus === "completed") latestBatch.successCount += 1;
+    else latestBatch.failedCount += 1;
+    latestBatch.currentIndex += 1;
+
+    if (latestBatch.currentIndex >= latestBatch.totalCount) {
+      latestBatch.status = "completed";
+      latestBatch.completedAt = Date.now();
+      latestBatch.items = [];
+      pruneCompletedDownloadBatches(latestStore);
+      finishedBatch = latestBatch;
+      return;
     }
+
+    batch = latestBatch;
+    scheduledNext = true;
+  });
+
+  if (finishedBatch) {
+    await showDownloadBatchNotification(finishedBatch);
     return;
   }
-
-  store = await loadDownloadBatchStore();
-  batch = store.batches[batchId];
-  if (!batch || batch.status === "completed" || batch.currentIndex !== index) return;
-  batch.results[index] = {
-    index,
-    downloadId: result.downloadId,
-    downloadStatus: result.downloadStatus,
-    ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
-  };
-  if (result.downloadStatus === "completed") batch.successCount += 1;
-  else batch.failedCount += 1;
-  batch.currentIndex += 1;
-
-  if (batch.currentIndex >= batch.totalCount) {
-    batch.status = "completed";
-    batch.completedAt = Date.now();
-    batch.items = [];
-    pruneCompletedDownloadBatches(store);
-    await saveDownloadBatchStore(store);
-    await showDownloadBatchNotification(batch);
-    return;
-  }
-
-  await saveDownloadBatchStore(store);
+  if (!scheduledNext) return;
   await scheduleTask({
     id: `${DOWNLOAD_BATCH_TASK_PREFIX}${batchId}`,
     runAt: Date.now() + Math.max(0, batch.intervalSeconds) * 1000,
@@ -195,21 +218,21 @@ export async function queueDownloadBatchJob(
     const downloadId = item.downloadId ?? (await sendMessage("createDownloadHistory", item));
     items.push({ ...item, downloadId, retryIndex: 0, backgroundBatchId: batchId });
   }
-  const store = await loadDownloadBatchStore();
-  store.batches[batchId] = {
-    id: batchId,
-    createdAt: Date.now(),
-    intervalSeconds,
-    currentIndex: 0,
-    items,
-    results: {},
-    totalCount: data.items.length,
-    successCount: 0,
-    failedCount: 0,
-    status: "pending",
-  };
-  pruneCompletedDownloadBatches(store);
-  await saveDownloadBatchStore(store);
+  await updateDownloadBatchStore((store) => {
+    store.batches[batchId] = {
+      id: batchId,
+      createdAt: Date.now(),
+      intervalSeconds,
+      currentIndex: 0,
+      items,
+      results: {},
+      totalCount: data.items.length,
+      successCount: 0,
+      failedCount: 0,
+      status: "pending",
+    };
+    pruneCompletedDownloadBatches(store);
+  });
 
   if (data.items.length > 0) {
     try {
@@ -219,9 +242,9 @@ export async function queueDownloadBatchJob(
         payload: { type: "downloadBatch", batchId },
       });
     } catch (error) {
-      const rollbackStore = await loadDownloadBatchStore();
-      delete rollbackStore.batches[batchId];
-      await saveDownloadBatchStore(rollbackStore);
+      await updateDownloadBatchStore((rollbackStore) => {
+        delete rollbackStore.batches[batchId];
+      });
       throw error;
     }
   }
