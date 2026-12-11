@@ -81,6 +81,7 @@ export const TEST_FILES = [
   "tests/mv3/phase4a-mcp-lazy.ts",
   "tests/mv3/phase4b-mcp-governance.ts",
   "tests/mv3/storage-queue.ts",
+  "tests/mv3/phase4c-arch-cleanup.ts",
 ];
 
 function parseArgs(argv) {

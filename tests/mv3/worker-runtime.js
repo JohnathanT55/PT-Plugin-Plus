@@ -184,10 +184,11 @@ const movieSuggestionSettingsSource = fs.readFileSync(
   path.join(root, "app/src/entries/options/views/Settings/SetBase/SearchEntityWindow.vue"),
   "utf8",
 );
-const collectionSource = fs.readFileSync(
-  path.join(root, "app/src/entries/options/views/Overview/MyCollection/Index.vue"),
-  "utf8",
-);
+const collectionSource = [
+  fs.readFileSync(path.join(root, "app/src/entries/options/views/Overview/MyCollection/Index.vue"), "utf8"),
+  fs.readFileSync(path.join(root, "app/src/entries/options/views/Overview/MyCollection/GroupEditDialog.vue"), "utf8"),
+  fs.readFileSync(path.join(root, "app/src/entries/options/views/Overview/MyCollection/ItemEditDialog.vue"), "utf8"),
+].join("\n");
 const collectionGroupSource = fs.readFileSync(
   path.join(root, "app/src/entries/options/views/Overview/MyCollection/GroupCard.vue"),
   "utf8",
@@ -233,10 +234,13 @@ const searchUtilitySource = fs.readFileSync(
   path.join(root, "app/src/entries/options/views/Overview/SearchEntity/utils/search.ts"),
   "utf8",
 );
-const searchPageSource = fs.readFileSync(
-  path.join(root, "app/src/entries/options/views/Overview/SearchEntity/Index.vue"),
-  "utf8",
-);
+const searchPageSource = [
+  fs.readFileSync(path.join(root, "app/src/entries/options/views/Overview/SearchEntity/Index.vue"), "utf8"),
+  fs.readFileSync(
+    path.join(root, "app/src/entries/options/views/Overview/SearchEntity/utils/useSearchMcpBridge.ts"),
+    "utf8",
+  ),
+].join("\n");
 const quickFilterSource = fs.readFileSync(
   path.join(root, "app/src/entries/options/views/Overview/SearchEntity/QuickFilterNotice.vue"),
   "utf8",

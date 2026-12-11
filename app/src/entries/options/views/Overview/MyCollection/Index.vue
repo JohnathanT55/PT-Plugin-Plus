@@ -27,6 +27,8 @@ import SiteFavicon from "@/options/components/SiteFavicon/Index.vue";
 import SiteName from "@/options/components/SiteName.vue";
 import ActionTd from "@/options/views/Overview/SearchEntity/ActionTd.vue";
 import GroupCard from "./GroupCard.vue";
+import GroupEditDialog from "./GroupEditDialog.vue";
+import ItemEditDialog from "./ItemEditDialog.vue";
 import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 import { opaquePageItemId } from "@/shared/mcpPageState.ts";
 
@@ -615,65 +617,15 @@ onBeforeUnmount(() => clearMcpPageState("collection"));
     </v-data-table>
   </v-card>
 
-  <v-dialog
-    v-if="groupDialog"
+  <GroupEditDialog
     v-model="groupDialog"
-    :aria-label="editingGroupId ? t('MyCollection.editGroup') : t('MyCollection.addGroup')"
-    max-width="540"
-  >
-    <v-card>
-      <v-toolbar
-        color="primary"
-        density="compact"
-        :title="editingGroupId ? t('MyCollection.editGroup') : t('MyCollection.addGroup')"
-      />
-      <v-card-text class="pt-5">
-        <v-text-field v-model="groupForm.name" :label="t('common.name')" autofocus />
-        <v-select v-model="groupForm.color" :items="GROUP_COLORS" :label="t('MyCollection.groupColor')">
-          <template #item="{ props, item }">
-            <v-list-item v-bind="props">
-              <template #prepend><v-icon icon="mdi-circle" :color="item.value" /></template>
-            </v-list-item>
-          </template>
-        </v-select>
-        <v-textarea v-model="groupForm.description" :label="t('MyCollection.groupDescription')" rows="2" />
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="groupDialog = false">{{ t("common.dialog.cancel") }}</v-btn>
-        <v-btn color="primary" :disabled="!groupForm.name.trim()" @click="saveGroup">{{ t("common.save") }}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+    v-model:form="groupForm"
+    :editing-group-id="editingGroupId"
+    :colors="GROUP_COLORS"
+    @save="saveGroup"
+  />
 
-  <v-dialog v-if="itemDialog" v-model="itemDialog" :aria-label="t('MyCollection.editItem')" max-width="680">
-    <v-card>
-      <v-toolbar color="primary" density="compact" :title="t('MyCollection.editItem')" />
-      <v-card-text class="pt-5">
-        <v-text-field v-model="itemForm.title" :label="t('MyCollection.headers.title')" autofocus />
-        <v-text-field v-model="itemForm.subTitle" :label="t('MyCollection.subTitle')" />
-        <v-row>
-          <v-col cols="12" sm="6"
-            ><v-text-field
-              v-model="itemForm.imdbId"
-              label="IMDb ID"
-              :rules="[(value) => !value || /^tt\d+$/i.test(value.trim()) || t('MyCollection.invalidImdbId')]"
-          /></v-col>
-          <v-col cols="12" sm="6"
-            ><v-text-field
-              v-model="itemForm.doubanId"
-              :label="t('MyCollection.doubanId')"
-              :rules="[(value) => !value || /^\d+$/.test(value.trim()) || t('MyCollection.invalidDoubanId')]"
-          /></v-col>
-        </v-row>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="itemDialog = false">{{ t("common.dialog.cancel") }}</v-btn>
-        <v-btn color="primary" :disabled="!itemFormValid" @click="saveItem">{{ t("common.save") }}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <ItemEditDialog v-model="itemDialog" v-model:form="itemForm" :valid="itemFormValid" @save="saveItem" />
 </template>
 
 <style scoped lang="scss">

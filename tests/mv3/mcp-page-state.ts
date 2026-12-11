@@ -109,14 +109,20 @@ assert.match(
   "external snapshot changes trigger selection reconciliation",
 );
 
-const searchView = readFileSync("app/src/entries/options/views/Overview/SearchEntity/Index.vue", "utf8");
+const searchView = [
+  readFileSync("app/src/entries/options/views/Overview/SearchEntity/Index.vue", "utf8"),
+  readFileSync("app/src/entries/options/views/Overview/SearchEntity/utils/useSearchMcpBridge.ts", "utf8"),
+].join("\n");
 assert.match(
   searchView,
   /const mcpTableState = computed\([\s\S]*?route: "SearchEntity"[\s\S]*?jobId: source\?\.jobId[\s\S]*?selectionIds:[\s\S]*?source\.refsByRow\[uniqueId\]/,
   "search page publishes selection IDs that resolve against the presented job",
 );
 
-const myDataView = readFileSync("app/src/entries/options/views/Overview/MyData/Index.vue", "utf8");
+const myDataView = [
+  readFileSync("app/src/entries/options/views/Overview/MyData/Index.vue", "utf8"),
+  readFileSync("app/src/entries/options/views/Overview/MyData/utils/useMyDataAiContext.ts", "utf8"),
+].join("\n");
 assert.match(myDataView, /aiContextSession\.setState\(\{[\s\S]*?selectionIds:[\s\S]*?sortBy:[\s\S]*?page:[\s\S]*?itemsPerPage:[\s\S]*?columns:/);
 assert.match(myDataView, /v-model:page="tablePage"/);
 

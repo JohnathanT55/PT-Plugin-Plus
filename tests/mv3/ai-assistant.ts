@@ -198,8 +198,14 @@ const bridgeHandler = [
 ].join("\n");
 const bridgeTypes = readFileSync("app/src/entries/shared/mcpBridge.ts", "utf8");
 const pageContextPublisher = readFileSync("app/src/entries/options/utils/aiContext.ts", "utf8");
-const myDataView = readFileSync("app/src/entries/options/views/Overview/MyData/Index.vue", "utf8");
-const searchEntityView = readFileSync("app/src/entries/options/views/Overview/SearchEntity/Index.vue", "utf8");
+const myDataView = [
+  readFileSync("app/src/entries/options/views/Overview/MyData/Index.vue", "utf8"),
+  readFileSync("app/src/entries/options/views/Overview/MyData/utils/useMyDataAiContext.ts", "utf8"),
+].join("\n");
+const searchEntityView = [
+  readFileSync("app/src/entries/options/views/Overview/SearchEntity/Index.vue", "utf8"),
+  readFileSync("app/src/entries/options/views/Overview/SearchEntity/utils/useSearchMcpBridge.ts", "utf8"),
+].join("\n");
 const aiDialog = readFileSync("app/src/entries/options/views/Overview/SearchEntity/AiAssistantDialog.vue", "utf8");
 const aiFab = readFileSync("app/src/entries/options/components/AiAssistantFab.vue", "utf8");
 assert(!storage.includes("aiAssistantSecret"), "AI secret storage key was removed from the extension schema");

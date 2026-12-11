@@ -25,7 +25,7 @@ import {
   ISearchSolutionMetadata,
   ISiteDownloadProfile,
 } from "@/shared/types.ts";
-import { normalizeBackupFields, repairBackupServerRecordIds } from "@foundation/backup/policy";
+import { normalizeBackupFields } from "@foundation/backup/policy";
 import {
   createBackupVerificationKey,
   normalizeBackupRetentionPolicy,
@@ -35,7 +35,7 @@ import {
 import { sendMessage } from "@/messages.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
-import { normalizeSiteSignInRecord } from "@/shared/siteSignIn.ts";
+import { migrateRestoredMetadataState } from "./metadataMigration.ts";
 
 type TSimplePatchFieldKey = keyof Pick<
   IMetadataPiniaStorageSchema,
@@ -45,37 +45,9 @@ type TSimplePatchFieldKey = keyof Pick<
 export const useMetadataStore = defineStore("metadata", {
   persistWebExt: {
     afterRestore: (context) => {
-      const state = context.store.$state as IMetadataPiniaStorageSchema;
-      let needsSave = repairBackupServerRecordIds(state.backupServers);
-      for (const [siteId, record] of Object.entries(state.siteSignIns ?? {})) {
-        const normalized = normalizeSiteSignInRecord(record);
-        if (JSON.stringify(normalized) !== JSON.stringify(record)) {
-          state.siteSignIns[siteId] = normalized;
-          needsSave = true;
-        }
+      if (migrateRestoredMetadataState(context.store.$state as IMetadataPiniaStorageSchema)) {
+        context.store.$save();
       }
-      for (const server of Object.values(state.backupServers ?? {})) {
-        const normalized = normalizeBackupFields(server.backupFields, server.backupFieldsVersion, BackupFields);
-        if (normalized.changed) {
-          server.backupFields = normalized.fields as IBackupServerMetadata["backupFields"];
-          server.backupFieldsVersion = normalized.version;
-          needsSave = true;
-        }
-        if (!normalizeUuid(server.backupNamespaceId ?? "")) {
-          server.backupNamespaceId = crypto.randomUUID();
-          needsSave = true;
-        }
-        if (!normalizeBackupVerificationKey(server.backupVerificationKey ?? "")) {
-          server.backupVerificationKey = createBackupVerificationKey();
-          needsSave = true;
-        }
-        const retentionPolicy = normalizeBackupRetentionPolicy(server.retentionPolicy);
-        if (JSON.stringify(retentionPolicy) !== JSON.stringify(server.retentionPolicy)) {
-          server.retentionPolicy = retentionPolicy;
-          needsSave = true;
-        }
-      }
-      if (needsSave) context.store.$save();
     },
   },
   state: (): IMetadataPiniaStorageSchema => ({
