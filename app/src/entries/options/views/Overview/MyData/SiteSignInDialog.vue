@@ -8,7 +8,7 @@ import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { formatDate } from "@/options/utils.ts";
 import { sendMessage } from "@/messages.ts";
 import NavButton from "@/options/components/NavButton.vue";
-import { signInCalendarDay, type ISiteSignInHistoryEntry } from "@/shared/siteSignIn.ts";
+import { signInCalendarDay, type ISiteSignInHistoryEntry, type ISiteSignInResult } from "@/shared/siteSignIn.ts";
 
 const { t } = useI18n();
 const metadataStore = useMetadataStore();
@@ -56,7 +56,11 @@ async function runSiteSignIn(siteId: string) {
     // A manual retry is an explicit user action.  It must not be hidden by a
     // previous failed CAPTCHA's cooldown; scheduled/background runs still
     // use the guarded default path.
-    const result = await sendMessage("runSiteSignIn", { siteId, force: true });
+    const result = (await sendMessage("executePtpCommand", {
+      command: "signin.run",
+      input: { siteId, force: true },
+      source: "ui",
+    })) as ISiteSignInResult;
     metadataStore.siteSignIns[siteId] = result;
     await metadataStore.$save();
     const ok = result.status === "success" || result.status === "alreadySigned";

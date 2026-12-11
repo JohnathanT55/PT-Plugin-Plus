@@ -206,6 +206,7 @@ export type TMcpCommandName =
   | "user_data.refresh"
   | "user_data.cancel_refresh"
   | "user_data.history_delete"
+  | "signin.run"
   | "downloads.submit"
   | "reseed.create"
   | "snapshots.create"

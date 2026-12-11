@@ -25,7 +25,7 @@ const snapshotStore = readFileSync("app/src/entries/options/stores/metadata.ts",
 const runtimeTypes = readFileSync("app/src/entries/shared/types/storages/runtime.ts", "utf8");
 const mcpBridge = [
   readModuleWithSubdir("app/src/entries/offscreen/utils/mcpBridge.ts"),
-  readFileSync("app/src/entries/offscreen/utils/commandBus.ts", "utf8"),
+  readModuleWithSubdir("app/src/entries/offscreen/utils/commandBus.ts"),
 ].join("\n");
 
 assert(searchPage.includes("<MovieInfoCard"), "search results render the movie card component");

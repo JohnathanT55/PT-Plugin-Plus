@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 import { createMcpMutationGuard, normalizeMutationError } from "../../app/src/entries/offscreen/utils/mcpMutationPipeline.ts";
+import { classifyMcpOperationOutcome } from "../../app/src/entries/offscreen/utils/mcpOperationService.ts";
+import { mcpOperationOutcomeKey } from "../../app/src/entries/shared/mcpOperationPresentation.ts";
 
 let currentNow = 1_000;
 let seq = 0;
@@ -169,8 +171,57 @@ const guardedCapabilityFiles = [
 ];
 for (const file of guardedCapabilityFiles) {
   const source = readFileSync(`app/src/entries/offscreen/utils/${file}`, "utf8");
-  assert.ok(source.includes("createMcpMutationGuard"), `${file} must use createMcpMutationGuard`);
-  assert.ok(!source.includes(".consume("), `${file} must not hand-roll confirmationStore.consume()`);
+  const dirPath = `app/src/entries/offscreen/utils/${file.replace(/\.ts$/, "")}`;
+  let combined = source;
+  try {
+    for (const sub of readdirSync(dirPath).filter((name) => name.endsWith(".ts"))) {
+      combined += "\n" + readFileSync(`${dirPath}/${sub}`, "utf8");
+    }
+  } catch {
+    // Module has no subdirectory split
+  }
+  assert.ok(combined.includes("createMcpMutationGuard"), `${file} must use createMcpMutationGuard`);
+  assert.ok(!combined.includes(".consume("), `${file} must not hand-roll confirmationStore.consume()`);
 }
 
-console.log("Phase 4B MCP governance tests passed: unified confirmation, revision conflict, pruning and redaction.");
+// 8. Sign-in outcomes classify accurately across commandBus audit and UI presentation
+assert.equal(classifyMcpOperationOutcome({ status: "success" }).status, "done");
+assert.equal(classifyMcpOperationOutcome({ status: "alreadySigned" }).status, "done");
+assert.equal(classifyMcpOperationOutcome({ status: "failed", error: "x" }).status, "failed");
+assert.equal(classifyMcpOperationOutcome({ status: "notLoggedIn" }).status, "failed");
+assert.equal(classifyMcpOperationOutcome({ status: "needsManual" }).status, "failed");
+assert.equal(mcpOperationOutcomeKey({ status: "done", result: { status: "alreadySigned" } }), "success");
+assert.equal(mcpOperationOutcomeKey({ status: "failed", result: { status: "notLoggedIn" } }), "failed");
+assert.equal(mcpOperationOutcomeKey({ status: "failed", result: { status: "needsManual" } }), "failed");
+
+// 9. UI mutations and modular split governance checks
+const signInDialog = readFileSync("app/src/entries/options/views/Overview/MyData/SiteSignInDialog.vue", "utf8");
+assert.ok(signInDialog.includes('command: "signin.run"'), "SiteSignInDialog routes manual sign-in through CommandBus");
+assert.ok(!signInDialog.includes('sendMessage("runSiteSignIn"'), "SiteSignInDialog no longer bypasses CommandBus");
+
+const addDownloaderDialog = readFileSync("app/src/entries/options/views/Settings/SetDownloader/AddDialog.vue", "utf8");
+assert.ok(
+  addDownloaderDialog.includes("setDefaultDownloaderConfig("),
+  "SetDownloader/AddDialog assigns first default downloader via metadataStore CommandBus action",
+);
+assert.ok(
+  !addDownloaderDialog.includes("metadataStore.defaultDownloader ="),
+  "SetDownloader/AddDialog does not mutate defaultDownloader directly",
+);
+
+const bridgeFacade = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+assert.ok(!bridgeFacade.includes("replacedCapabilities"), "obsolete replacedCapabilities override removed");
+for (const [facade, expectedDir, maxLines] of [
+  ["mcpBridge.ts", "mcpBridge", 490],
+  ["mcpBusinessCapabilities.ts", "mcpBusiness", 60],
+  ["mcpSearchCapabilities.ts", "mcpSearch", 700],
+  ["mcpWriteCapabilities.ts", "mcpWrite", 480],
+  ["commandBus.ts", "commandBus", 130],
+] as const) {
+  const lines = readFileSync(`app/src/entries/offscreen/utils/${facade}`, "utf8").split(/\r?\n/).length;
+  assert.ok(lines <= maxLines, `${facade} facade should stay <= ${maxLines} lines (got ${lines})`);
+  const subs = readdirSync(`app/src/entries/offscreen/utils/${expectedDir}`).filter((f) => f.endsWith(".ts"));
+  assert.ok(subs.length >= 3, `${expectedDir}/ must contain focused submodules`);
+}
+
+console.log("Phase 4B MCP governance tests passed: unified confirmation, revision conflict, pruning, sign-in command and redaction.");
