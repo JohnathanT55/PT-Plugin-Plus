@@ -189,7 +189,13 @@ const backup = [
     .filter((f) => f.endsWith(".ts"))
     .map((f) => readFileSync(`app/src/entries/offscreen/utils/backup/${f}`, "utf8")),
 ].join("\n");
-const bridgeHandler = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+const bridgeHandler = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBridge")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBridge/${f}`, "utf8")),
+].join("\n");
 const bridgeTypes = readFileSync("app/src/entries/shared/mcpBridge.ts", "utf8");
 const pageContextPublisher = readFileSync("app/src/entries/options/utils/aiContext.ts", "utf8");
 const myDataView = readFileSync("app/src/entries/options/views/Overview/MyData/Index.vue", "utf8");

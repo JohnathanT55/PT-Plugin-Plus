@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 // The registry is bundled with Vite-only extension modules (import.meta.env
 // and the browser runtime), so this test verifies the stable projection
 // contract without booting a second extension runtime in Node.
-const source = readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8");
+const source = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBusiness")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBusiness/${f}`, "utf8")),
+].join("\n");
 assert(source.includes('"ptpp.signin.status"'), "MCP exposes the sign-in status capability");
 assert(source.includes('"ptpp.signin.run"'), "MCP exposes the sign-in run capability");
 assert(source.includes("globalEnabled"), "status explains the global sign-in switch");

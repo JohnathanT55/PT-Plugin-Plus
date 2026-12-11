@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createMcpOperationExport, redactOperationDiff, type IMcpOperationRecord } from "../../app/src/entries/offscreen/utils/mcpOperationService.ts";
 
-const bridgeSource = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+const bridgeSource = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBridge")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBridge/${f}`, "utf8")),
+].join("\n");
 const listDescriptor = bridgeSource.split('id: "ptpp.operations.list"')[1]?.split('id: "ptpp.operations.get"')[0] ?? "";
 assert.match(
   listDescriptor,

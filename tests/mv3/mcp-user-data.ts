@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { projectRegistrationProgress, projectLevelStats } from "../../app/src/entries/shared/mcpRedaction.ts";
 import {
@@ -127,7 +127,13 @@ const incompleteTraffic = summarizeHistoryRows(
 );
 assert.equal(incompleteTraffic.totals.ratio, undefined, "partial traffic cannot produce a misleading aggregate ratio");
 
-const businessSource = readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8");
+const businessSource = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBusiness")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBusiness/${f}`, "utf8")),
+].join("\n");
 assert.match(businessSource, /ptpp\.user_data\.refresh_batch/, "batch refresh capability is registered");
 assert.match(businessSource, /ptpp\.user_data\.timeline/, "timeline capability is registered");
 assert.match(businessSource, /ptpp\.user_data\.statistic/, "statistic capability is registered");

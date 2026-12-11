@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import {
   mcpHistoryMetricFields,
@@ -143,7 +143,13 @@ assert.throws(() => decodeMcpChartPng(btoa("not png!!")), /Invalid local PNG/);
 // The business registry owns input validation and handler registration. Keep a
 // source-level assertion here because importing that Vite-only module directly
 // in Node would execute browser-only import.meta.glob code.
-const businessSource = readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8");
+const businessSource = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBusinessCapabilities.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBusiness")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBusiness/${f}`, "utf8")),
+].join("\n");
 assert.match(businessSource, /handlers\.set\("ptpp\.charts\.timeline"/);
 assert.match(businessSource, /handlers\.set\("ptpp\.charts\.statistic"/);
 assert.match(businessSource, /handlers\.set\("ptpp\.charts\.export"/);

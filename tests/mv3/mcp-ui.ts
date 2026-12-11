@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const bridge = fs.readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+const bridge = [
+  fs.readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  ...fs
+    .readdirSync("app/src/entries/offscreen/utils/mcpBridge")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => fs.readFileSync(`app/src/entries/offscreen/utils/mcpBridge/${f}`, "utf8")),
+].join("\n");
 const shared = fs.readFileSync("app/src/entries/shared/mcpBridge.ts", "utf8");
 const app = fs.readFileSync("app/src/entries/options/App.vue", "utf8");
 

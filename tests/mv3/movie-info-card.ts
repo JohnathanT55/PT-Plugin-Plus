@@ -24,7 +24,7 @@ const movieService = readModuleWithSubdir("app/src/entries/offscreen/utils/movie
 const snapshotStore = readFileSync("app/src/entries/options/stores/metadata.ts", "utf8");
 const runtimeTypes = readFileSync("app/src/entries/shared/types/storages/runtime.ts", "utf8");
 const mcpBridge = [
-  readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  readModuleWithSubdir("app/src/entries/offscreen/utils/mcpBridge.ts"),
   readFileSync("app/src/entries/offscreen/utils/commandBus.ts", "utf8"),
 ].join("\n");
 

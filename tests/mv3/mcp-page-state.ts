@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { opaquePageItemId, pageContextKey, projectMcpTableSort, sanitizeMcpPageState } from "../../app/src/entries/shared/mcpPageState.ts";
 import { createMcpSearchViewRegistry } from "../../app/src/entries/offscreen/utils/mcpSearchViewRegistry.ts";
 import type { IMcpSearchViewApplyMessage, McpSearchViewUpdate } from "../../app/src/entries/shared/mcpSearchView.ts";
@@ -135,7 +135,13 @@ assert.match(reseedView, /expectedRevisions: batchRevisions/, "reseed batch dele
 assert.match(reseedView, /expectedTaskRevision: await getReseedTaskRevision\(task\)/, "reseed row actions reject stale displayed tasks");
 assert.match(reseedView, /const remaining = ids\.filter\(\(id\) => tasks\.value\.some\(\(task\) => task\.id === id\)\)/, "partial reseed deletion keeps only surviving task selections");
 
-const bridgeView = readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8");
+const bridgeView = [
+  readFileSync("app/src/entries/offscreen/utils/mcpBridge.ts", "utf8"),
+  ...readdirSync("app/src/entries/offscreen/utils/mcpBridge")
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`app/src/entries/offscreen/utils/mcpBridge/${f}`, "utf8")),
+].join("\n");
 assert.match(
   bridgeView,
   /const previous = pageContexts\.get\(key\)[\s\S]*?registration\.context !== undefined[\s\S]*?previous\?\.context[\s\S]*?registration\.state !== undefined[\s\S]*?previous\?\.state/,
