@@ -2,6 +2,8 @@
 
 本文件把 `docs/MCP_PAGE_COVERAGE.md` 中的页面、按钮和表单盘点转换为可执行批次。MCP 暴露的是稳定的业务 capability，不是 DOM 点击坐标；同一个按钮在多个页面出现时只实现一份 command/service。
 
+> **v2.2.0 RC 基线（`c82d074c`）**：MV3 自动回归共 **73/73** 项；正式发布口径为 Chrome 官方支持 + Edge Tier 2（社区可用），匹配 `PT-Plugin-Plus-MCP` `v1.0.0`。
+
 ## 范围基线
 
 - 当前生产路由按盘点为 27 个叶子页面；约 96 个 Vue 视图和约 733 个事件绑定。

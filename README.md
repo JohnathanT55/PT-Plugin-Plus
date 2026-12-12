@@ -13,6 +13,7 @@ PT-Plugin-Plus（PTPP）是面向 PT 用户的 Chrome 扩展：把多个站点�
 - 用户数据：查看等级、分享率、上传/下载量、做种和积分，并支持刷新、历史、图表和批量打开站点。
 - 下载管理：支持 qBittorrent、Transmission 等下载器，支持全局默认下载器，也支持为单个站点绑定专用下载器和目录。
 - 站点工具栏：在站点首页、种子列表和详情页快速推送、复制、收藏和搜索。
+- 站点签到助手：默认关闭、按站点启用的低频签到辅助；支持固定每日调度、结果核验与 `needs_manual` 手动回退（验证码、Cloudflare 或响应不明确时不伪装成功）。
 - 收藏、分组、辅种任务和下载历史：保留 PTPP 原版的常用工作流。
 - 备份与恢复：支持本地 ZIP、WebDAV、加密备份、旧版 PTPP 数据迁移和可选的自动备份清理。
 - 可选 AI 助手：连接独立的本机 MCP 服务后，在右下角提供页面相关的问答和搜索辅助；未连接时不会显示 AI 入口。
@@ -36,6 +37,19 @@ PT-Plugin-Plus（PTPP）是面向 PT 用户的 Chrome 扩展：把多个站点�
 4. 无法唯一判断时，显示“推送到……”供用户选择。
 
 因此，一个站点配置了独立目录后，不会被全局默认下载器悄悄改写。
+
+## 浏览器支持与分发
+
+- **主要分发渠道**：[GitHub Releases](https://github.com/JohnathanT55/PT-Plugin-Plus/releases) 离线解压包（包含 `dist-chrome` ZIP、`SHA256SUMS` 与对应发行说明）。
+- **官方支持目标**：Chrome Manifest V3（`minimum_chrome_version: 120`）。
+- **Edge 支持级别（Tier 2，社区可用）**：PTPP 官方发布目标为 Chrome Manifest V3。Edge 基于 Chromium，提供社区可用支持，已覆盖 MCP session、扩展重载和主要业务 smoke。Edge 专属问题不阻塞 Chrome 正式发布，除非同样能够在 Chrome 复现。
+
+## 与 PT-Plugin-Plus-MCP 的版本兼容矩阵
+
+| PTPP | PT-Plugin-Plus-MCP | 状态 |
+|---|---|---|
+| `2.2.0-rc1` | `1.0.0-rc1` | RC 联调 |
+| `2.2.0` | `1.0.0` | 正式兼容组合 |
 
 ## 常用帮助
 

@@ -2,6 +2,8 @@
 
 本清单用于把现有 PTPP 的操作逐批接入 MCP，并让内置 AI 与手动界面复用同一套业务逻辑。它是代码盘点和验收表，不是已完成功能的宣传列表。
 
+> **v2.2.0 RC 基线（`c82d074c`）**：自动测试已对齐为 **73/73**（`scripts/run-mv3-tests.mjs`），包含 `search_solutions.import` 的本地 `fileRef` 暂存预览确认链路。浏览器支持统一为 Chrome 官方支持、Edge Tier 2（社区可用）。
+
 分批实施顺序和每批完成门槛见 [`MCP_PAGE_BATCH_PLAN.md`](./MCP_PAGE_BATCH_PLAN.md)。本表负责逐项追踪 capability，实施计划负责安排批次和回归范围。
 
 ## 1. 范围与状态约定
