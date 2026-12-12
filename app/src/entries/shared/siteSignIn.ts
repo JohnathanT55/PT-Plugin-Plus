@@ -7,7 +7,10 @@ export interface ISiteSignInRecord {
   lastAttemptAt?: number;
   lastSuccessAt?: number;
   nextRunAt?: number;
+  /** Consecutive failures across days, exposed in existing MCP summaries. */
   failureCount?: number;
+  /** Failed non-forced attempts on the local date of lastAttemptAt, including the first attempt. */
+  dailyAutomaticFailures?: number;
   error?: string;
   /**
    * Whether the site's own header confirmed the outcome. Undefined marks a
@@ -75,10 +78,19 @@ export function nextDailySignInAt(now: number, dailyTime: string): number {
  * outcome waits for the next daily time; an unconfirmed failure retries later
  * the same day a bounded number of times.
  */
-export function nextSignInRunAt(status: TSiteSignInStatus, now: number, dailyTime: string, failedAttemptsToday: number): number {
+export function nextSignInRunAt(status: TSiteSignInStatus, now: number, dailyTime: string, retriesUsedToday: number): number {
   const nextDaily = nextDailySignInAt(now, dailyTime);
-  if (status !== "failed" || failedAttemptsToday >= SIGN_IN_DAILY_RETRY_LIMIT) return nextDaily;
-  return Math.min(nextDaily, now + SIGN_IN_RETRY_MINUTES * 60_000);
+  if (status !== "failed" || retriesUsedToday >= SIGN_IN_DAILY_RETRY_LIMIT) return nextDaily;
+  const retry = now + SIGN_IN_RETRY_MINUTES * 60_000;
+  return signInCalendarDay(retry) === signInCalendarDay(now) ? Math.min(nextDaily, retry) : nextDaily;
+}
+
+function automaticFailuresToday(previous: ISiteSignInRecord | undefined, day: string): number {
+  if (previous?.lastAttemptAt == null || signInCalendarDay(previous.lastAttemptAt) !== day) return 0;
+  const count = previous.dailyAutomaticFailures;
+  if (count != null && Number.isSafeInteger(count) && count >= 0) return count;
+  // Legacy records only prove the most recent failure. Their streak may span several days.
+  return previous.status === "failed" ? 1 : 0;
 }
 
 export type THeaderSignInState = "signed" | "unsigned" | "unknown";
@@ -263,13 +275,24 @@ export function updateSiteSignInState(
   now: number,
   cooldownMinutes: number,
   error?: unknown,
-  extra: { nextRunAt?: number; verified?: boolean; evidence?: string } = {},
+  extra: { dailyTime?: string; force?: boolean; nextRunAt?: number; verified?: boolean; evidence?: string } = {},
 ): ISiteSignInRecord {
   previous = previous ? normalizeSiteSignInRecord(previous) : undefined;
   const succeeded = isSuccessfulSignIn(status);
   const failureMessage = !succeeded && error ? sanitizeDownloadErrorMessage(error) : undefined;
   const failed = status === "failed" || status === "notLoggedIn";
   const day = signInCalendarDay(now);
+  const priorFailures = automaticFailuresToday(previous, day);
+  const dailyAutomaticFailures = priorFailures + (status === "failed" && !extra.force ? 1 : 0);
+  let nextRunAt = now + cooldownMinutes * 60_000;
+  if (extra.dailyTime !== undefined) {
+    // The first failure uses zero retries. On retry N, N failures have already happened.
+    nextRunAt = nextSignInRunAt(status, now, extra.dailyTime, priorFailures);
+    if (extra.force && status === "failed") {
+      // A manual attempt must neither postpone a pending retry nor restart an exhausted schedule.
+      nextRunAt = previous?.nextRunAt && previous.nextRunAt > now ? previous.nextRunAt : nextDailySignInAt(now, extra.dailyTime);
+    }
+  }
   const oldHistory = previous?.history?.length
     ? previous.history
     : previous?.lastAttemptAt
@@ -302,7 +325,8 @@ export function updateSiteSignInState(
     status,
     lastAttemptAt: now,
     ...(lastSuccessAt !== undefined ? { lastSuccessAt } : {}),
-    nextRunAt: extra.nextRunAt ?? now + cooldownMinutes * 60_000,
+    nextRunAt: extra.nextRunAt ?? nextRunAt,
+    dailyAutomaticFailures,
     failureCount: failed ? (previous?.failureCount ?? 0) + 1 : 0,
     ...(failureMessage ? { error: failureMessage } : {}),
     ...(extra.verified !== undefined ? { verified: extra.verified } : {}),

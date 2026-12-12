@@ -165,7 +165,8 @@ export function migrateRestoredConfigState(state: Record<string, unknown>): bool
     needsSave = true;
   }
   if (typeof signIn.ocrEndpoint !== "string") {
-    signIn.ocrEndpoint = "https://movie-pilot.org";
+    // Vuetify's clear button can persist null. Only a missing legacy key gets the default.
+    signIn.ocrEndpoint = Object.hasOwn(signIn, "ocrEndpoint") ? "" : "https://movie-pilot.org";
     needsSave = true;
   }
 

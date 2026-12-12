@@ -72,6 +72,13 @@ assert.equal((legacyConfig.mcp as any).enabled, true);
 assert.equal(legacyConfig.aiAssistant, undefined);
 
 assert.equal(migrateRestoredConfigState(legacyConfig), false, "second config migration pass is a no-op");
+assert.equal((legacyConfig.signIn as any).ocrEndpoint, "https://movie-pilot.org", "legacy missing key keeps its default");
+for (const endpoint of [null, "", "https://example.invalid/ocr"]) {
+  const state = { signIn: { ocrEndpoint: endpoint } };
+  migrateRestoredConfigState(state);
+  assert.equal(state.signIn.ocrEndpoint, endpoint ?? "", "cleared OCR stays disabled and custom endpoints are preserved");
+  assert.equal(migrateRestoredConfigState(state), false);
+}
 
 // 2. Metadata restore migration repairs backup records and siteSignIns and is idempotent
 const legacyMetadata = {

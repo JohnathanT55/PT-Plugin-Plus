@@ -2,6 +2,13 @@
 
 export type THDSkyAttendanceResult = "success" | "alreadySigned" | "invalidCaptcha" | "failed";
 
+/** Persist only failure categories, never URLs, service responses or image data. */
+export function describeOcrFailure(status?: number): string {
+  if (status === undefined) return "OCR 服务连接失败或响应中断";
+  if (status >= 200 && status < 300) return "OCR 服务已响应，但未返回有效识别结果";
+  return `OCR 服务返回 HTTP ${status}`;
+}
+
 function isTruthySuccess(value: unknown): boolean {
   return value === true || value === 1 || (typeof value === "string" && /^(?:true|1|ok|success)$/i.test(value.trim()));
 }

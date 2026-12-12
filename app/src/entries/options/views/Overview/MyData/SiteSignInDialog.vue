@@ -25,6 +25,12 @@ const historySiteItems = computed(() =>
 );
 const settingsSiteItems = computed(() => (showDisabledSites.value ? siteItems.value : historySiteItems.value));
 
+function updateOcrEndpoint(value: string | null) {
+  configStore.signIn.ocrEndpoint = value ?? "";
+  // The clear button does not necessarily emit a native change event.
+  if (!value) void configStore.$save();
+}
+
 async function loadSites() {
   loading.value = true;
   try {
@@ -253,7 +259,8 @@ onMounted(() => void loadSites());
             </v-text-field>
             <v-text-field
               v-if="configStore.signIn.enabled"
-              v-model="configStore.signIn.ocrEndpoint"
+              :model-value="configStore.signIn.ocrEndpoint"
+              @update:model-value="updateOcrEndpoint"
               class="mt-3"
               clearable
               :hint="t('SetBase.userInfo.siteSignInOcrHint')"

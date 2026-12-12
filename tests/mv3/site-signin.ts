@@ -14,9 +14,11 @@ import {
   normalizeSiteSignInRecord,
   normalizeSignInDefinition,
   updateSiteSignInState,
+  type ISiteSignInRecord,
 } from "../../app/src/entries/shared/siteSignIn.ts";
 import {
   buildCaptchaOcrUrl,
+  describeOcrFailure,
   normalizeCaptchaText,
   parseHDSkyOcrResponse,
   parseHDSkyAttendanceResponse,
@@ -57,6 +59,9 @@ assert.equal(parseHDSkyAttendanceResponse("<div>签到完成，获得 10 魔力<
 assert.equal(parseHDSkyAttendanceResponse({ success: false, data: { message: "今日已签到" } }), "alreadySigned");
 assert.equal(buildCaptchaOcrUrl("https://movie-pilot.org"), "https://movie-pilot.org/captcha/base64");
 assert.equal(buildCaptchaOcrUrl(""), undefined);
+assert.match(describeOcrFailure(), /连接失败/);
+assert.match(describeOcrFailure(503), /HTTP 503/);
+assert.match(describeOcrFailure(200), /未返回有效识别结果/);
 assert.equal(normalizeCaptchaText(" ab12c3 "), "AB12C3");
 assert.equal(normalizeCaptchaText("short"), undefined);
 assert.equal(parseHDSkyOcrResponse("AB12C3"), "AB12C3", "OCR accepts raw six-character text");
@@ -322,5 +327,47 @@ assert.equal(nextSignInRunAt("failed", base, "00:00", SIGN_IN_DAILY_RETRY_LIMIT)
 assert.equal(nextSignInRunAt("success", base, "00:00", 0), nextDailySignInAt(base, "00:00"));
 assert.equal(nextSignInRunAt("needsManual", base, "00:00", 0), nextDailySignInAt(base, "00:00"), "manual-only results are not retried automatically");
 assert.equal(nextSignInRunAt("failed", new Date(2026, 11, 8, 23, 30).getTime(), "00:00", 1), new Date(2026, 11, 9, 0, 0).getTime(), "a retry never skips the next daily run");
+
+// Exercise the same state transition the offscreen worker persists, including restarts.
+const midnight = new Date(2026, 11, 8, 0, 0).getTime();
+const hour = 60 * 60_000;
+const scheduledFailure = (previous: ISiteSignInRecord | undefined, at: number, force = false) =>
+  updateSiteSignInState(previous, "failed", at, 1440, "offline", { dailyTime: "00:00", force });
+let record: ISiteSignInRecord | undefined;
+const attempts: number[] = [];
+for (let minute = 0; minute < 72 * 60; minute += 10) {
+  const at = midnight + minute * 60_000;
+  if (!canRunSiteSignIn(record, { enabled: true, paused: false, now: at, cooldownMinutes: 1440 })) continue;
+  attempts.push(minute / 60);
+  record = scheduledFailure(record, at);
+  assert.equal(record.dailyAutomaticFailures, 1 + (minute / 60) % 24);
+  assert.equal(record.failureCount, attempts.length, "the failure streak remains independent of daily retries");
+  record = JSON.parse(JSON.stringify(record));
+}
+assert.deepEqual(attempts, [0, 1, 2, 3, 24, 25, 26, 27, 48, 49, 50, 51]);
+assert.equal(record?.history?.length, 3);
+const forced = scheduledFailure(record, midnight + 52 * hour, true);
+assert.equal(forced.nextRunAt, midnight + 72 * hour, "manual failure cannot reopen an exhausted schedule");
+assert.equal(forced.dailyAutomaticFailures, 4);
+const firstFailure = scheduledFailure(undefined, midnight);
+const manual = scheduledFailure(firstFailure, midnight + hour / 2, true);
+assert.equal(manual.dailyAutomaticFailures, 1);
+assert.equal(manual.nextRunAt, midnight + hour, "manual failure preserves the pending retry");
+assert.equal(scheduledFailure(manual, midnight + hour).dailyAutomaticFailures, 2);
+const legacy = { status: "failed" as const, lastAttemptAt: midnight, failureCount: 40 };
+assert.equal(scheduledFailure(legacy, midnight + hour).dailyAutomaticFailures, 2, "legacy streak does not exhaust today");
+assert.equal(scheduledFailure(legacy, midnight + 24 * hour).dailyAutomaticFailures, 1);
+const manualFirst = scheduledFailure(undefined, midnight + hour, true);
+assert.equal(manualFirst.dailyAutomaticFailures, 0, "manual attempts cannot start a new automatic retry series");
+assert.equal(manualFirst.nextRunAt, midnight + 24 * hour);
+assert.equal(scheduledFailure(forced, midnight + 72 * hour).dailyAutomaticFailures, 1, "day resets after a manual attempt");
+for (const status of ["needsManual", "notLoggedIn", "success", "alreadySigned"] as const) {
+  const state = updateSiteSignInState(firstFailure, status, midnight + hour, 1440, undefined, { dailyTime: "00:00", verified: true });
+  assert.equal(state.nextRunAt, midnight + 24 * hour);
+  assert.equal(scheduledFailure(state, midnight + 2 * hour, true).nextRunAt, state.nextRunAt);
+  assert.equal(scheduledFailure(state, midnight + 24 * hour).dailyAutomaticFailures, 1);
+}
+assert.equal(nextSignInRunAt("failed", midnight + 23.5 * hour, "08:00", 0), midnight + 32 * hour, "no overnight retry before the scheduled time");
+assert.equal(nextSignInRunAt("failed", midnight + 7.5 * hour, "08:00", 0), midnight + 8 * hour, "an existing daily schedule wins over a later retry");
 
 console.log("Site sign-in capability, status, cooldown, header verification, schedule and redaction tests passed.");

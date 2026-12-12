@@ -18,6 +18,7 @@ import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
 import {
   buildCaptchaOcrUrl,
+  describeOcrFailure,
   parseHDSkyOcrResponse,
   parseHDSkyAttendanceResponse,
   parseHDSkyImageHash,
@@ -27,11 +28,9 @@ import {
   classifySignInResponse,
   detectHeaderSignInState,
   isSuccessfulSignIn,
-  nextSignInRunAt,
   normalizeSignInDailyTime,
   normalizeSignInDefinition,
   normalizeSiteSignInRecord,
-  signInCalendarDay,
   updateSiteSignInState,
   type ISiteSignInResult,
   type THeaderSignInState,
@@ -242,6 +241,13 @@ async function runHDSkySignIn(
   }
   if (/(已签到|今日已签到|已经签到|签到已得)/i.test(homeText)) return { status: "alreadySigned" };
 
+  const endpoint = appConfig?.signIn?.ocrEndpoint;
+  if (typeof endpoint !== "string" || !endpoint.trim()) {
+    return { status: "needsManual", error: "HDSky OCR 未启用，请打开站点手动完成。" };
+  }
+  const ocrUrl = buildCaptchaOcrUrl(endpoint);
+  if (!ocrUrl) return { status: "needsManual", error: "HDSky OCR 服务地址无效，请检查设置或打开站点手动完成。" };
+
   // HDSky occasionally returns an empty/expired hash on the first request.
   // MoviePilot retries this endpoint; doing the same avoids immediately
   // falling back to the manual flow on a transient response.
@@ -275,11 +281,6 @@ async function runHDSkySignIn(
   }
   if (!imageHash) return { status: "needsManual", error: "HDSky 未能获取验证码，请打开站点手动完成签到。" };
 
-  const ocrUrl = buildCaptchaOcrUrl(appConfig?.signIn?.ocrEndpoint ?? "");
-  if (!ocrUrl) {
-    return { status: "needsManual", error: "HDSky 需要验证码；请配置 OCR 服务或打开站点手动完成。" };
-  }
-
   let imageResponse;
   try {
     imageResponse = await site.request(
@@ -304,6 +305,7 @@ async function runHDSkySignIn(
   }
 
   let captchaText: string | undefined;
+  const ocrFailures = new Set<string>();
   const ocrServiceRoot = ocrUrl.replace(/\/captcha\/base64$/i, "");
   const rawImageOcrUrl = `${ocrServiceRoot}/captcha/image`;
 
@@ -320,8 +322,9 @@ async function runHDSkySignIn(
         body: imageResponse.data as ArrayBuffer,
       });
       if (rawOcrResponse.ok) captchaText = parseHDSkyOcrResponse(await rawOcrResponse.text());
+      if (!captchaText) ocrFailures.add(describeOcrFailure(rawOcrResponse.status));
     } catch {
-      // Fall through to the compatible Base64 request below.
+      ocrFailures.add(describeOcrFailure());
     }
     if (captchaText) break;
     try {
@@ -332,12 +335,13 @@ async function runHDSkySignIn(
         body: JSON.stringify({ base64_img: imageBase64 }),
       });
       if (base64OcrResponse.ok) captchaText = parseHDSkyOcrResponse(await base64OcrResponse.text());
+      if (!captchaText) ocrFailures.add(describeOcrFailure(base64OcrResponse.status));
     } catch {
-      // Keep the manual fallback actionable; OCR is an optional service.
+      ocrFailures.add(describeOcrFailure());
     }
   }
   if (!captchaText) {
-    return { status: "needsManual", error: "HDSky OCR 未返回有效验证码，请打开站点手动完成。" };
+    return { status: "needsManual", error: `HDSky ${[...ocrFailures].join("；")}。请打开站点手动完成。` };
   }
 
   let submitResponse;
@@ -366,7 +370,9 @@ async function runHDSkySignIn(
   const attendanceStatus = parseHDSkyAttendanceResponse(submitResponse.data);
   if (attendanceStatus === "success") return { status: "success" };
   if (attendanceStatus === "alreadySigned") return { status: "alreadySigned" };
-  if (attendanceStatus === "invalidCaptcha") return { status: "failed", error: "HDSky 验证码识别错误。" };
+  if (attendanceStatus === "invalidCaptcha") {
+    return { status: "needsManual", error: "HDSky 未接受验证码，可能是识别有误或验证码已失效。请打开站点手动完成。" };
+  }
   return { status: "failed", error: "HDSky 签到响应未确认成功。" };
 }
 
@@ -402,8 +408,6 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
     }
   }
   const dailyTime = normalizeSignInDailyTime(appConfig?.signIn?.dailyTime);
-  const today = signInCalendarDay(now);
-  const failedToday = previous?.lastAttemptAt && signInCalendarDay(previous.lastAttemptAt) === today ? previous.failureCount ?? 0 : 0;
   const emptyResult = (
     status: ISiteSignInResult["status"],
     error?: string,
@@ -412,7 +416,8 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
     siteId,
     ...updateSiteSignInState(previous, status, now, definition?.cooldownMinutes ?? 24 * 60, error, {
       ...extra,
-      nextRunAt: nextSignInRunAt(status, now, dailyTime, failedToday + (status === "failed" ? 1 : 0)),
+      dailyTime,
+      force: options.force,
     }),
   });
   // A manual-only or expired-session result is actionable: the user may have
@@ -451,7 +456,8 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
   try {
     site = await getSiteInstance<"private">(siteId);
   } catch (error) {
-    const result = emptyResult("failed", classifySignInError(error).error);
+    const classified = classifySignInError(error);
+    const result = emptyResult(classified.status, classified.error);
     await saveSignInState(siteId, result);
     return result;
   }
@@ -484,7 +490,8 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
       const hDskyResult = await runHDSkySignIn(site, appConfig);
       status = hDskyResult.status;
       errorMessage = hDskyResult.error;
-      evidence = "验证码签到接口响应";
+      if (status === "success") evidence = "验证码签到接口响应";
+      else if (status === "alreadySigned") evidence = "HDSky 返回今日已签到";
     } else {
       const response = await site.request(
         {

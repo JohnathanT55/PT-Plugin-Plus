@@ -5,10 +5,9 @@ import type {
   IUserInfo,
   TSiteHost,
   TSiteID as TSiteKey,
-  TSiteSignInStatus,
 } from "@ptd/site";
 import type { TSelectSearchCategoryValue } from "@ptd/site";
-import type { ISiteSignInHistoryEntry } from "@/shared/siteSignIn.ts";
+import type { ISiteSignInRecord } from "@/shared/siteSignIn.ts";
 import type { CAddTorrentOptions, DownloaderBaseConfig } from "@ptd/downloader";
 import type { IBackupConfig } from "@ptd/backupServer";
 import type {
@@ -51,17 +50,7 @@ export interface ISearchSnapshotMetadata {
 
 export interface IStoredUserInfo extends IUserInfo {}
 
-export interface ISiteSignInState {
-  status: TSiteSignInStatus;
-  lastAttemptAt?: number;
-  lastSuccessAt?: number;
-  nextRunAt?: number;
-  failureCount?: number;
-  error?: string;
-  verified?: boolean;
-  evidence?: string;
-  history?: ISiteSignInHistoryEntry[];
-}
+export type ISiteSignInState = ISiteSignInRecord;
 
 export type TDownloaderKey = string;
 
