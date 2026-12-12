@@ -556,5 +556,5 @@ B0 验收：自动测试覆盖表格状态投影、实例生命周期、错误�
 
 - [x] 在 `c82d074c`（`v2.2.0-rc1`）及 `2.2.0` 版本收口提交上完成依赖校验、隐私审计、两套 TypeScript 检查、**73/73** MV3 测试、生产构建、MV3 输出校验、Chrome Web Store 静态审计与 worker runtime smoke。
 - [x] 完成 `v2.2.0` 版本号、`CHANGELOG.md`、Chrome/Edge 支持分级说明、PTPP ↔ `PT-Plugin-Plus-MCP`（`v1.0.0`）兼容矩阵及可复现 Chrome 离线 Release ZIP（含 SHA-256）打包准备。
-- [ ] 使用当前 `2.2.0` RC 构建完成隔离 Chrome CDP 审计（本轮自动化环境未能暴露 `127.0.0.1:9222` 端口，需在本地真实 Chrome / Chrome for Testing 环境补跑）。
+- [x] 使用当前 `2.2.0` RC 构建（`2.2.0+8dc95c6`）在独立隔离 Chromium profile 完成 CDP 审计：`release-cdp-audit.mjs`（25/25 生产路由通过，0 运行时/worker 错误、0 溢出、0 未命名控件，9/9 空态弹窗通过，另 5 个行级编辑/详情按钮因空白 profile 无预置数据未触发）、`search-view-cdp-audit.mjs`（S3）、`ai-search-cdp-audit.mjs`（S4）、`reseed-cdp-audit.mjs`（B3），以及专项验证（MCP 禁用时零加载、启用后按需加载并上报 150 项能力、重载单会话保持与重启重连、`search_solutions.import` 暂存预览取消与确认落盘、未知 `fileRef` 返回 `not_found`、页面卸载实例清理）。
 - [ ] 使用当前 `2.2.0` RC 构建完成真实 Chrome + Edge（Tier 2）多 profile、显式 `sessionId`、扩展重载替换旧 session，以及 PTTime + 代表站点签到、每日 `00:00` 调度、失败重试与 `needs_manual` 实机 smoke；验收通过后再执行 `git merge --ff-only` 与打 `v2.2.0` 正式 tag。
