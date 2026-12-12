@@ -148,9 +148,8 @@ export const siteMetadata: ISiteMetadata = {
     path: "/api/consumer/checkIn",
     method: "get",
     responseType: "json",
-    success: { responseTextIncludes: ['"success":true'] },
-    alreadySigned: { responseTextIncludes: ["已经签到", "already"] },
-    notLoggedIn: { statusCodes: [401, 403], responseTextIncludes: ["login"] },
+    resultRule: "yemapt",
+    notLoggedIn: { statusCodes: [401] },
   },
 
   category: [

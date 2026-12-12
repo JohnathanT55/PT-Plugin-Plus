@@ -20,6 +20,7 @@ export async function autoSignInTick(): Promise<void> {
     if (
       !canRunSiteSignIn(metadata.siteSignIns?.[siteId], {
         now,
+        dailyTime: normalizeSignInDailyTime(config.signIn.dailyTime),
         cooldownMinutes,
         enabled: config.signIn.enabled,
         paused: config.signIn.paused,
@@ -48,7 +49,7 @@ const SIGN_IN_DAILY_ALARM = "ptpp-signin-daily";
 
 async function scheduleDailySignInAlarm(): Promise<void> {
   const config = (await extStorage.getItem("config")) as IConfigPiniaStorageSchema | undefined;
-  if (!config?.signIn?.enabled) {
+  if (!config?.signIn?.enabled || config.signIn.paused) {
     await chrome.alarms.clear(SIGN_IN_DAILY_ALARM);
     return;
   }

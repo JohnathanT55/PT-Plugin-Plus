@@ -1,5 +1,6 @@
 import { getDefinedSiteMetadata } from "@ptd/site";
-import { redactMcpText } from "@/shared/mcpRedaction.ts";
+import { projectSignInState } from "./signInProjection.ts";
+import type { ISiteSignInRecord } from "@/shared/siteSignIn.ts";
 import type { TMcpCapabilityName } from "@/shared/mcpBridge.ts";
 import type { IMetadataPiniaStorageSchema } from "@/shared/types.ts";
 import {
@@ -11,71 +12,6 @@ import {
   paginate,
   paginationProperties,
 } from "./schemas.ts";
-
-/**
- * Project the persisted sign-in state into an AI-friendly, secret-free summary.
- */
-function projectSignInState(
-  siteId: string,
-  record: Record<string, unknown> | undefined,
-  siteConfig: Record<string, unknown> | undefined,
-  globalConfig: Record<string, unknown> | undefined,
-  siteName?: string,
-  capability?: Record<string, unknown>,
-) {
-  const now = Date.now();
-  const nextRunAt = typeof record?.nextRunAt === "number" ? record.nextRunAt : undefined;
-  const history = Array.isArray(record?.history)
-    ? record.history.slice(0, 30).map((entry: any) => ({
-        date: typeof entry?.date === "string" ? entry.date : undefined,
-        status: typeof entry?.status === "string" ? entry.status : "unknown",
-        ...(typeof entry?.attemptedAt === "number" ? { attemptedAt: entry.attemptedAt } : {}),
-        ...(typeof entry?.successAt === "number" ? { successAt: entry.successAt } : {}),
-        ...(typeof entry?.error === "string" ? { error: redactMcpText(entry.error, 240) } : {}),
-      }))
-    : [];
-  const signInConfig =
-    globalConfig?.signIn && typeof globalConfig.signIn === "object"
-      ? (globalConfig.signIn as Record<string, unknown>)
-      : undefined;
-  const enabled = siteConfig?.signInEnabled === true;
-  const globalEnabled = signInConfig?.enabled === true;
-  const paused = signInConfig?.paused === true;
-  const automaticSupported = capability?.automaticSupported !== false;
-  const cooldownRemainingMs = nextRunAt ? Math.max(0, nextRunAt - now) : 0;
-  const status = typeof record?.status === "string" ? record.status : "unknown";
-  const blockedReasons = [
-    ...(!automaticSupported ? ["manual-only"] : []),
-    ...(!enabled ? ["site-disabled"] : []),
-    ...(!globalEnabled ? ["global-disabled"] : []),
-    ...(paused ? ["paused"] : []),
-    ...(cooldownRemainingMs > 0 ? ["cooldown"] : []),
-    ...(status === "needsManual" ? ["needs-manual"] : []),
-    ...(status === "notLoggedIn" ? ["not-logged-in"] : []),
-    ...(status === "failed" ? ["last-failure"] : []),
-    ...(status === "unknown" && !record?.lastAttemptAt ? ["not-run"] : []),
-  ];
-  return {
-    siteId,
-    ...(siteName ? { siteName } : {}),
-    ...(capability ?? {}),
-    enabled,
-    globalEnabled,
-    paused,
-    status,
-    canRun: automaticSupported && enabled && globalEnabled && !paused && cooldownRemainingMs === 0,
-    blockedReasons,
-    ...(typeof record?.lastAttemptAt === "number" ? { lastAttemptAt: record.lastAttemptAt } : {}),
-    ...(typeof record?.lastSuccessAt === "number" ? { lastSuccessAt: record.lastSuccessAt } : {}),
-    ...(nextRunAt ? { nextRunAt, cooldownRemainingMs } : {}),
-    ...(typeof record?.failureCount === "number" ? { failureCount: record.failureCount } : {}),
-    ...(typeof record?.error === "string" ? { error: redactMcpText(record.error, 240) } : {}),
-    ...(typeof record?.verified === "boolean" ? { verified: record.verified } : {}),
-    ...(typeof record?.evidence === "string" ? { evidence: redactMcpText(record.evidence, 120) } : {}),
-    history,
-    observedAt: now,
-  };
-}
 
 async function getSignInCapability(siteId: string): Promise<Record<string, unknown>> {
   try {
@@ -113,7 +49,7 @@ export const signInDefinitions: IMcpBusinessCapabilityDef[] = [
   {
     id: "ptpp.signin.status",
     kind: "query",
-    description: "读取签到状态、启用状态、冷却倒计时、最近错误和最近 30 天历史；不返回 Cookie、地址或凭据。",
+    description: "读取最近尝试、今日签到结果、失败分类、冷却和最近 30 个本地自然日内的脱敏签到证据。",
     inputSchema: objectSchema({
       siteIds: { type: "array", items: { type: "string" }, maxItems: 50 },
       ...paginationProperties,
@@ -145,6 +81,9 @@ export const signInDefinitions: IMcpBusinessCapabilityDef[] = [
       lastSuccessAt: { type: "integer" },
       nextRunAt: { type: "integer" },
       failureCount: { type: "integer" },
+      dailyAutomaticFailures: { type: "integer" },
+      todayStatus: { type: "string" },
+      failureCategory: { type: "string" },
       verified: { type: "boolean" },
       evidence: { type: "string" },
       history: { type: "array" },
@@ -163,7 +102,8 @@ export function registerSignInHandlers(handlers: Map<TMcpCapabilityName, TMcpHan
             .filter((id: unknown): id is string => typeof id === "string" && Boolean(id.trim()))
             .slice(0, 50)
         : [];
-    const ids = requested.length ? requested : Object.keys(metadata?.sites ?? {});
+    const ids = requested.length ? [...new Set<string>(requested)] : Object.keys(metadata?.sites ?? {});
+    const observedAt = Date.now();
     let names = new Map<string, string>();
     try {
       const sites = (await sendMessage("getSiteList")) as Array<{ id?: unknown; name?: unknown }>;
@@ -175,11 +115,12 @@ export function registerSignInHandlers(handlers: Map<TMcpCapabilityName, TMcpHan
       ids.map(async (siteId: string) =>
         projectSignInState(
           siteId,
-          (metadata?.siteSignIns?.[siteId] ?? undefined) as unknown as Record<string, unknown> | undefined,
+          metadata?.siteSignIns?.[siteId],
           (metadata?.sites?.[siteId] ?? undefined) as unknown as Record<string, unknown> | undefined,
           config,
           names.get(siteId),
           await getSignInCapability(siteId),
+          observedAt,
         ),
       ),
     );
@@ -194,7 +135,7 @@ export function registerSignInHandlers(handlers: Map<TMcpCapabilityName, TMcpHan
     // action may explicitly force a retry, but an assistant must not turn that
     // into an unattended high-frequency loop.
     const result = await sendMessage("runSiteSignIn", { siteId, force: false });
-    const record = result && typeof result === "object" ? (result as Record<string, unknown>) : { status: "unknown" };
+    const record = result && typeof result === "object" ? (result as ISiteSignInRecord) : undefined;
     const metadata = (await sendMessage("getExtStorage", "metadata")) as IMetadataPiniaStorageSchema;
     const config = (await sendMessage("getExtStorage", "config")) as Record<string, unknown> | undefined;
     const projected = projectSignInState(
@@ -205,6 +146,6 @@ export function registerSignInHandlers(handlers: Map<TMcpCapabilityName, TMcpHan
       await getSiteDisplayName(sendMessage, siteId),
       await getSignInCapability(siteId),
     );
-    return { ...projected, observedAt: Date.now() };
+    return projected;
   });
 }

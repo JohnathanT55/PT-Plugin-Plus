@@ -8,7 +8,16 @@ import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { formatDate } from "@/options/utils.ts";
 import { sendMessage } from "@/messages.ts";
 import NavButton from "@/options/components/NavButton.vue";
-import { signInCalendarDay, type ISiteSignInHistoryEntry, type ISiteSignInResult } from "@/shared/siteSignIn.ts";
+import {
+  signInCalendarDay,
+  signInFailureCategory,
+  signInHistoryWindow,
+  signInRecordHistory,
+  summarizeSignInDay,
+  type ISiteSignInHistoryEntry,
+  type ISiteSignInRecord,
+  type ISiteSignInResult,
+} from "@/shared/siteSignIn.ts";
 
 const { t } = useI18n();
 const metadataStore = useMetadataStore();
@@ -19,11 +28,45 @@ const tab = ref("history");
 const loading = ref(false);
 const signInBusy = reactive(new Set<string>());
 const showDisabledSites = ref(false);
+const historyDayOptions = [7, 14, 30];
+const historyDays = ref(7);
+const calendarNow = ref(Date.now());
+const selectedDay = ref<{ siteId: string; date: string }>();
 const siteItems = ref<Array<{ id: string; name: string; supported: boolean; generic: boolean; manual: boolean; ocr: boolean }>>([]);
-const historySiteItems = computed(() =>
+const enabledSites = computed(() =>
   siteItems.value.filter((item) => metadataStore.sites[item.id]?.signInEnabled === true),
 );
-const settingsSiteItems = computed(() => (showDisabledSites.value ? siteItems.value : historySiteItems.value));
+const settingsSiteItems = computed(() => (showDisabledSites.value ? siteItems.value : enabledSites.value));
+const today = computed(() =>
+  summarizeSignInDay(enabledSites.value.map(({ id }) => metadataStore.siteSignIns[id]), calendarNow.value),
+);
+const todayDetails = computed(() =>
+  (["needsManual", "notLoggedIn", "failed", "idle"] as const).filter((status) => today.value[status] > 0),
+);
+const historyDates = computed(() => {
+  const day = new Date(calendarNow.value);
+  day.setHours(12, 0, 0, 0);
+  day.setDate(day.getDate() - historyDays.value + 1);
+  return Array.from({ length: historyDays.value }, () => {
+    const date = signInCalendarDay(day.getTime());
+    day.setDate(day.getDate() + 1);
+    return date;
+  });
+});
+const historySiteItems = computed(() =>
+  enabledSites.value.map((site) => {
+    const record = metadataStore.siteSignIns[site.id];
+    const days = recentHistory(record);
+    return {
+      ...site,
+      record,
+      days,
+      todayStatus: days[days.length - 1]?.status,
+      category: signInFailureCategory(record?.status, record?.error),
+      selected: selectedDay.value?.siteId === site.id ? days.find((day) => day.date === selectedDay.value?.date) : undefined,
+    };
+  }),
+);
 
 function updateOcrEndpoint(value: string | null) {
   configStore.signIn.ocrEndpoint = value ?? "";
@@ -35,7 +78,7 @@ async function loadSites() {
   loading.value = true;
   try {
     siteItems.value = await Promise.all(
-      metadataStore.getAddedSiteIds.map(async (id) => {
+      [...new Set(metadataStore.getAddedSiteIds)].map(async (id) => {
         const config = await metadataStore.getSiteUserConfig(id, true);
         if (!metadataStore.sites[id]) metadataStore.sites[id] = config;
         else Object.assign(metadataStore.sites[id], config);
@@ -96,27 +139,39 @@ function statusColor(status: string | undefined) {
   return undefined;
 }
 
-function recentHistory(siteId: string): Array<ISiteSignInHistoryEntry & { label: string }> {
-  const history = metadataStore.siteSignIns[siteId]?.history ?? [];
+function recentHistory(record: ISiteSignInRecord | undefined) {
+  const history = signInHistoryWindow(signInRecordHistory(record), historyDays.value, calendarNow.value);
   const byDate = new Map(history.map((entry) => [entry.date, entry]));
-  const days: Array<ISiteSignInHistoryEntry & { label: string }> = [];
-  const now = new Date();
-  for (let offset = 6; offset >= 0; offset -= 1) {
-    const date = new Date(now);
-    date.setDate(now.getDate() - offset);
-    const key = signInCalendarDay(date.getTime());
-    const entry = byDate.get(key);
-    days.push(
-      entry
-        ? { ...entry, label: key.slice(5) }
-        : { date: key, status: "idle", label: key.slice(5) },
-    );
-  }
-  return days;
+  return historyDates.value.map((date) => {
+    const entry: ISiteSignInHistoryEntry = byDate.get(date) ?? { date, status: "idle" };
+    const detail = [date, statusLabel(entry.status), entry.evidence, entry.error].filter(Boolean).join(" · ");
+    return { date, status: entry.status, detail };
+  });
 }
 
-watch(open, (value) => {
-  if (value) void loadSites();
+watch(historyDays, () => {
+  selectedDay.value = undefined;
+});
+watch(open, (value, _, onCleanup) => {
+  if (!value) return;
+  selectedDay.value = undefined;
+  void loadSites();
+
+  // Refresh at local midnight, including after sleep or a suspended extension tab.
+  let timer: number;
+  function refreshCalendar() {
+    window.clearTimeout(timer);
+    calendarNow.value = Date.now();
+    const midnight = new Date(calendarNow.value);
+    midnight.setHours(24, 0, 0, 0);
+    timer = window.setTimeout(refreshCalendar, midnight.getTime() - calendarNow.value);
+  }
+  refreshCalendar();
+  document.addEventListener("visibilitychange", refreshCalendar);
+  onCleanup(() => {
+    window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", refreshCalendar);
+  });
 });
 onMounted(() => void loadSites());
 </script>
@@ -155,70 +210,116 @@ onMounted(() => void loadSites());
               {{ t("SetBase.userInfo.siteSignInHint") }}
             </v-alert>
             <v-progress-linear v-if="loading" color="primary" indeterminate />
-            <v-list v-else-if="historySiteItems.length" class="site-signin-list site-signin-history-list" lines="two">
-              <v-list-item v-for="item in historySiteItems" :key="item.id" class="site-signin-history-item">
-                <div class="site-signin-history-content">
-                  <div class="site-signin-site-name">{{ item.name }}</div>
-                  <div class="site-signin-last-attempt">
-                    <template v-if="metadataStore.siteSignIns[item.id]?.lastAttemptAt">
-                    {{ t("MyData.index.siteSignInLastAttempt") }}
-                    {{ formatDate(metadataStore.siteSignIns[item.id].lastAttemptAt ?? 0) }}
-                    </template>
-                    <template v-else>{{ t("SetBase.userInfo.siteSignInNever") }}</template>
-                  </div>
-                  <div v-if="metadataStore.siteSignIns[item.id]?.error" class="site-signin-error text-warning">
-                    {{ metadataStore.siteSignIns[item.id].error }}
-                  </div>
-                  <div
-                    v-else-if="metadataStore.siteSignIns[item.id]?.evidence"
-                    class="site-signin-last-attempt text-medium-emphasis"
-                  >
-                    {{ metadataStore.siteSignIns[item.id].evidence }}
-                  </div>
-                  <div class="site-signin-days" :aria-label="t('MyData.index.siteSignInDailyHistory')">
-                    <v-chip
-                      v-for="entry in recentHistory(item.id)"
-                      :key="entry.date"
-                      class="site-signin-day-chip"
-                      :color="statusColor(entry.status)"
-                      :title="`${entry.date} · ${statusLabel(entry.status)}${entry.error ? ` · ${entry.error}` : ''}`"
-                      size="x-small"
-                      variant="tonal"
-                    >
-                      {{ entry.label }}
-                    </v-chip>
+            <div v-else-if="historySiteItems.length">
+              <div class="site-signin-toolbar">
+                <div role="status" aria-atomic="true">
+                  <strong>
+                    {{ t("MyData.index.siteSignInToday", { count: today.success + today.alreadySigned, total: today.total }) }}
+                  </strong>
+                  <div v-if="todayDetails.length" class="site-signin-counts text-body-2">
+                    <span v-for="status in todayDetails" :key="status">
+                      {{ statusLabel(status) }} {{ today[status] }}
+                    </span>
                   </div>
                 </div>
-                <template #append>
-                  <v-chip
-                    v-if="metadataStore.siteSignIns[item.id]?.status"
-                    class="mr-2"
-                    :color="statusColor(metadataStore.siteSignIns[item.id]?.status)"
+                <v-btn-toggle
+                  v-model="historyDays"
+                  mandatory
+                  divided
+                  density="compact"
+                  variant="outlined"
+                  color="primary"
+                  role="group"
+                  :aria-label="t('MyData.index.siteSignInHistoryRange')"
+                >
+                  <v-btn
+                    v-for="days in historyDayOptions"
+                    :key="days"
+                    :value="days"
+                    :aria-pressed="historyDays === days"
+                    class="text-none px-2"
                     size="small"
-                    variant="tonal"
                   >
-                    {{ statusLabel(metadataStore.siteSignIns[item.id]?.status) }}
-                  </v-chip>
-                  <v-btn
-                    v-if="item.supported"
-                    :disabled="!metadataStore.sites[item.id].signInEnabled || signInBusy.has(item.id)"
-                    :loading="signInBusy.has(item.id)"
-                    icon="mdi-calendar-check"
-                    size="small"
-                    variant="text"
-                    :title="t('SetBase.userInfo.siteSignInNow')"
-                    @click="runSiteSignIn(item.id)"
-                  />
-                  <v-btn
-                    icon="mdi-open-in-new"
-                    size="small"
-                    variant="text"
-                    :title="t('SetBase.userInfo.siteSignInOpenSite')"
-                    @click="openSite(item.id)"
-                  />
-                </template>
-              </v-list-item>
-            </v-list>
+                    {{ t("MyData.index.siteSignInDayCount", { days }) }}
+                  </v-btn>
+                </v-btn-toggle>
+              </div>
+              <v-list class="site-signin-list site-signin-history-list" lines="two">
+                <v-list-item v-for="item in historySiteItems" :key="item.id" class="site-signin-history-item">
+                  <div class="site-signin-history-content">
+                    <div class="site-signin-heading">
+                      <strong class="site-signin-site-name">{{ item.name }}</strong>
+                      <v-chip :color="statusColor(item.todayStatus)" size="small" variant="tonal">
+                        {{ statusLabel(item.todayStatus) }}
+                      </v-chip>
+                      <div class="site-signin-actions">
+                        <v-btn
+                          v-if="item.supported"
+                          :disabled="!metadataStore.sites[item.id].signInEnabled || signInBusy.has(item.id)"
+                          :loading="signInBusy.has(item.id)"
+                          icon="mdi-calendar-check"
+                          size="small"
+                          variant="text"
+                          :title="t('SetBase.userInfo.siteSignInNow')"
+                          :aria-label="item.name + ' · ' + t('SetBase.userInfo.siteSignInNow')"
+                          @click="runSiteSignIn(item.id)"
+                        />
+                        <v-btn
+                          icon="mdi-open-in-new"
+                          size="small"
+                          variant="text"
+                          :title="t('SetBase.userInfo.siteSignInOpenSite')"
+                          :aria-label="item.name + ' · ' + t('SetBase.userInfo.siteSignInOpenSite')"
+                          @click="openSite(item.id)"
+                        />
+                      </div>
+                    </div>
+                    <div class="site-signin-last-attempt">
+                      <template v-if="item.record?.lastAttemptAt">
+                        {{ t("MyData.index.siteSignInLastAttempt") }}
+                        {{ formatDate(item.record.lastAttemptAt) }}
+                      </template>
+                      <template v-else>{{ t("SetBase.userInfo.siteSignInNever") }}</template>
+                    </div>
+                    <div v-if="item.category || item.record?.error" class="site-signin-error">
+                      <v-chip v-if="item.category" class="mr-1" color="warning" size="small" variant="tonal">
+                        {{ t(`MyData.index.siteSignInFailure.${item.category}`) }}
+                      </v-chip>
+                      {{ item.record?.error }}
+                    </div>
+                    <div v-else-if="item.record?.evidence" class="site-signin-last-attempt text-medium-emphasis">
+                      {{ item.record.evidence }}
+                    </div>
+                    <div
+                      class="site-signin-days"
+                      :class="{ 'site-signin-month': historyDays === 30 }"
+                      role="group"
+                      :aria-label="t('MyData.index.siteSignInDailyHistory', { site: item.name, days: historyDays })"
+                    >
+                      <v-chip
+                        v-for="entry in item.days"
+                        :key="entry.date"
+                        class="site-signin-day-chip"
+                        tag="button"
+                        type="button"
+                        :color="statusColor(entry.status)"
+                        :title="entry.detail"
+                        :aria-label="entry.detail"
+                        :aria-pressed="item.selected?.date === entry.date"
+                        size="x-small"
+                        variant="tonal"
+                        @click="selectedDay = item.selected?.date === entry.date ? undefined : { siteId: item.id, date: entry.date }"
+                      >
+                        {{ entry.date.slice(5) }}
+                      </v-chip>
+                    </div>
+                    <div v-if="item.selected" class="site-signin-last-attempt text-body-2" role="status">
+                      {{ item.selected.detail }}
+                    </div>
+                  </div>
+                </v-list-item>
+              </v-list>
+            </div>
             <v-alert v-else density="compact" type="info" variant="tonal">
               {{ t("MyData.index.siteSignInNoEnabledSites") }}
             </v-alert>
@@ -308,17 +409,37 @@ onMounted(() => void loadSites());
 
 <style scoped>
 .site-signin-list {
-  /* Keep the dialog to roughly seven compact rows; the remaining enabled
-   * sites stay reachable through this local scrollbar instead of stretching
-   * the whole modal. */
   max-height: min(50vh, 460px);
   overflow-y: auto;
   padding-block: 0;
 }
 
+.site-signin-toolbar,
+.site-signin-counts,
+.site-signin-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.site-signin-toolbar {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.site-signin-actions {
+  display: flex;
+  margin-inline-start: auto;
+}
+
 .site-signin-list :deep(.v-list-item) {
   min-height: 0;
   padding-block: 6px;
+}
+
+.site-signin-history-item + .site-signin-history-item {
+  border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .site-signin-history-item :deep(.v-list-item__content),
@@ -338,6 +459,7 @@ onMounted(() => void loadSites());
 .site-signin-site-name {
   font-size: 1rem;
   line-height: 1.5rem;
+  overflow-wrap: anywhere;
 }
 
 .site-signin-last-attempt,
@@ -348,16 +470,41 @@ onMounted(() => void loadSites());
 }
 
 .site-signin-days {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
   margin-top: 4px;
+  max-width: 30rem;
+}
+
+.site-signin-month {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   max-width: 100%;
 }
 
-.site-signin-day-chip {
+.site-signin-days .site-signin-day-chip {
+  justify-content: center;
+  min-height: 26px;
   margin: 0;
+  padding-inline: 2px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-signin-day-chip[aria-pressed="true"],
+.site-signin-day-chip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (max-width: 680px) {
+  .site-signin-history-list :deep(.v-list-item) {
+    padding-inline: 2px;
+  }
+
+  .site-signin-days {
+    grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr));
+  }
 }
 
 .site-signin-settings-list :deep(.v-list-item) {

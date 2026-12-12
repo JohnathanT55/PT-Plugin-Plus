@@ -54,10 +54,12 @@ export interface ISiteSignInDefinition {
   path: string;
   method?: TSiteSignInMethod;
   responseType?: "document" | "text" | "json";
+  /** Structured business results are never inferred by searching serialized JSON. */
+  resultRule?: "pter" | "hares" | "yemapt" | "u2";
   params?: Record<string, string | number | boolean>;
   data?: Record<string, string | number | boolean>;
   form?: ISiteSignInFormDefinition;
-  /** Retry the bounded request through a real browser tab when XHR is challenged. */
+  /** Allow a page check for inconclusive reads only. Stop at an access or verification prompt. */
   browserNavigation?: boolean;
   /** Treat an otherwise valid but inconclusive page as a user-action flow. */
   manualOnUnmatched?: boolean;

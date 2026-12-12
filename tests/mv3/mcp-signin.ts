@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { projectSignInState } from "../../app/src/entries/offscreen/utils/mcpBusiness/signInProjection.ts";
 
 // The registry is bundled with Vite-only extension modules (import.meta.env
 // and the browser runtime), so this test verifies the stable projection
@@ -31,21 +32,33 @@ assert(source.includes("redactMcpText(entry.error"), "daily errors are redacted 
 assert(source.includes("redactMcpText(record.error"), "summary errors are redacted at the MCP boundary");
 assert(!source.includes("site.url") && !source.includes("config.url"), "projection does not expose site URLs");
 
-console.log("MCP sign-in contract tests passed: status/run, enablement, cooldown, history, result and privacy boundaries.");
-
-/*
- * Keep the fixture data below as documentation for the runtime contract. It
- * is intentionally not executed here because importing the Vite extension
- * graph in Node would require a second browser runtime.
- */
-/* eslint-disable @typescript-eslint/no-unused-vars */
-const exampleStatus = {
-  siteId: "example",
-  status: "success",
-  enabled: true,
-  globalEnabled: true,
-  paused: false,
-  canRun: false,
-  cooldownRemainingMs: 60_000,
-  history: [{ date: "2026-11-06", status: "success" }],
-};
+const now = new Date(2026, 11, 12, 12).getTime();
+const projected = projectSignInState(
+  "example",
+  {
+    status: "failed", error: "HTTP 503 token=private-example", lastAttemptAt: now, dailyAutomaticFailures: 2,
+    nextRunAt: now + 60_000,
+    history: [
+      { date: "2026-12-12", status: "success", verified: true, evidence: "confirmed https://private.example.test/ " + "x".repeat(220) },
+      { date: "2026-12-11", status: "needsManual", error: "HTTP 403 Cookie: private-example" },
+      { date: "2026-11-12", status: "success" },
+    ],
+  },
+  { signInEnabled: true }, { signIn: { enabled: true } }, undefined, { automaticSupported: true }, now,
+);
+assert.equal(projected.todayStatus, "success");
+assert.equal(projected.status, "failed");
+assert.equal(projected.failureCategory, "server");
+assert.equal(projected.dailyAutomaticFailures, 2);
+assert.equal(projected.canRun, false);
+assert.equal(projected.history.length, 2);
+assert.equal(projected.history[0].verified, true);
+assert.equal(projected.history[0].evidence?.length, 120);
+assert.equal(projected.history[1].failureCategory, "forbidden");
+assert(!JSON.stringify(projected).includes("private"));
+const old = projectSignInState("old", { status: "failed", lastAttemptAt: now - 86_400_000 }, {}, {}, undefined, {}, now);
+assert.equal(old.dailyAutomaticFailures, 0);
+assert.equal(old.todayStatus, "idle");
+assert.equal(old.history.length, 1);
+assert.equal(old.history[0].verified, undefined);
+console.log("MCP sign-in status, calendar, evidence and redaction tests passed.");

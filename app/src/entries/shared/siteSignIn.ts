@@ -85,7 +85,7 @@ export function nextSignInRunAt(status: TSiteSignInStatus, now: number, dailyTim
   return signInCalendarDay(retry) === signInCalendarDay(now) ? Math.min(nextDaily, retry) : nextDaily;
 }
 
-function automaticFailuresToday(previous: ISiteSignInRecord | undefined, day: string): number {
+export function automaticFailuresToday(previous: ISiteSignInRecord | undefined, day: string): number {
   if (previous?.lastAttemptAt == null || signInCalendarDay(previous.lastAttemptAt) !== day) return 0;
   const count = previous.dailyAutomaticFailures;
   if (count != null && Number.isSafeInteger(count) && count >= 0) return count;
@@ -94,6 +94,33 @@ function automaticFailuresToday(previous: ISiteSignInRecord | undefined, day: st
 }
 
 export type THeaderSignInState = "signed" | "unsigned" | "unknown";
+
+/** Ignore markup that cannot attest to the current visitor's attendance. Never execute page scripts. */
+function signInMarkup(html: string): string {
+  return html.slice(0, 400_000)
+    .replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<([a-z][\w-]*)\b[^>]*\s(?:hidden\b|aria-hidden=["']true["']|class=["'][^"']*\batt-legend\b|style=["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden))[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+}
+
+export function isSignInVerificationPage(html: string): boolean {
+  return /<title\b[^>]*>\s*(?:just a moment|attention required|安全验证|人机验证)|cf-chl-|challenge-platform|enable javascript and cookies to continue|<form\b[^>]*\bid=["']challenge-form/i.test(html);
+}
+
+export function signInAccessBlock(status: number, html: string): "needsManual" | "notLoggedIn" | undefined {
+  if (isSignInVerificationPage(html)) return "needsManual";
+  if (status === 401 || /<form\b[^>]*\baction\s*=\s*["'][^"']*login\.php|<input\b[^>]*\btype=["']password["']|请先登录|請先登入/i.test(signInMarkup(html))) {
+    return "notLoggedIn";
+  }
+  if (status === 403 || status === 429) return "needsManual";
+  return undefined;
+}
+
+/** An inconclusive generic response permits a read of the user bar, never a second attendance request. */
+export function canVerifyUnclearSignIn(definition: ISiteSignInDefinition, response: ISiteSignInResponse): boolean {
+  if (definition.source !== "generic" || response.status !== 200) return false;
+  const html = signInResponseText(response.data);
+  return !signInAccessBlock(response.status, html) && !/captcha|turnstile|验证码|人机验证/i.test(html);
+}
 
 function visibleText(html: string): string {
   return html
@@ -109,20 +136,32 @@ function visibleText(html: string): string {
  * Only short link or bracket texts count, so statistics such as
  * "今日已签到 120 人" on an attendance page never decide the state.
  */
-export function detectHeaderSignInState(html: string): THeaderSignInState {
+export function detectHeaderSignInState(html: string, options: { siteId?: string } = {}): THeaderSignInState {
+  if (signInAccessBlock(200, html)) return "unknown";
   const candidates: string[] = [];
-  for (const match of html.slice(0, 400_000).matchAll(/<a\b[^>]*>([\s\S]{0,160}?)<\/a>/gi)) {
+  const source = signInMarkup(html);
+  const signedMarker = /^(?:(?:今日|今天)?已(?:经)?签到|今日已签|签到成功|签到已得(?:[\d,.]+(?:魔力|积分)?)?)[!！。✔✓]?$/;
+  // A statistic may put the label in a link or brackets and the count just outside it.
+  const followedByCount = (tail: string) => /^\s*\]?\s*[:：]?\s*[\d,]+\s*人/.test(visibleText(tail));
+  for (const match of source.matchAll(/<a\b[^>]*>([\s\S]{0,160}?)<\/a>/gi)) {
+    const end = match.index + match[0].length;
     const text = visibleText(match[1]).trim();
-    if (text && text.length <= 40) candidates.push(text);
+    if (text.length <= 40 && /签到|簽到/.test(text) && !followedByCount(source.slice(end, end + 120))) candidates.push(text);
   }
-  for (const match of visibleText(html.slice(0, 400_000)).matchAll(/\[([^\[\]]{1,40})\]/g)) candidates.push(match[1].trim());
+  const plain = visibleText(source);
+  for (const match of plain.matchAll(/\[([^\[\]]{1,40})\]/g)) {
+    const end = match.index + match[0].length;
+    if (followedByCount(plain.slice(end, end + 60))) continue;
+    candidates.push(match[1].trim());
+  }
   let signed = false;
   let unsigned = false;
   for (const raw of candidates) {
-    const text = raw.replace(/^\[|\]$/g, "").replace(/\s+/g, "");
+    const text = raw.replace(/^\[|\]$/g, "").replace(/\s+/g, "").replaceAll("簽", "签").replaceAll("經", "经");
     if (!text.includes("签到")) continue;
     // PTTime replaces "签到领魔力" with a "签到详情" link once attendance is done.
-    if (/签到已得|已签到|已经签到|今日已签|签到成功|^签到详情/.test(text)) signed = true;
+    if (options.siteId === "u2" && /^(?:已经|已)签到$/.test(text)) continue;
+    if (signedMarker.test(text) || (options.siteId === "pttime" && text === "签到详情")) signed = true;
     else if (/^签到(?:得|领|领取|赚)?(?:魔力|积分|奖励|魔力值)?(?:\(.*\))?$/.test(text)) unsigned = true;
   }
   if (signed === unsigned) return "unknown";
@@ -133,16 +172,94 @@ export function isSuccessfulSignIn(status: TSiteSignInStatus): boolean {
   return status === "success" || status === "alreadySigned";
 }
 
+const recordedStatuses = new Set<TSiteSignInStatus>(["success", "alreadySigned", "needsManual", "notLoggedIn", "failed"]);
+
+function isHistoryEntry(entry: ISiteSignInHistoryEntry): boolean {
+  if (!entry || !recordedStatuses.has(entry.status) || typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return false;
+  // Validate the stored civil date without converting it to the reader's time zone.
+  const date = new Date(entry.date + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === entry.date;
+}
+
+function successStrength(entry: ISiteSignInHistoryEntry): number {
+  if (!isSuccessfulSignIn(entry.status) || entry.verified === false) return 0;
+  return entry.verified === true ? 2 : 1; // Legacy successes survive until more reliable evidence arrives.
+}
+
+/** Keep the first strongest confirmation, otherwise the latest outcome of that day. */
+function dailySignInEntries(history: ISiteSignInHistoryEntry[] | undefined): ISiteSignInHistoryEntry[] {
+  if (!Array.isArray(history)) return [];
+  const byDate = new Map<string, ISiteSignInHistoryEntry>();
+  for (const entry of history) {
+    if (!isHistoryEntry(entry)) continue;
+    const current = byDate.get(entry.date);
+    if (current) {
+      const strength = successStrength(entry);
+      const existingStrength = successStrength(current);
+      if (strength < existingStrength) continue;
+      if (strength === existingStrength) {
+        const time = entry.attemptedAt ?? entry.successAt ?? 0;
+        const existingTime = current.attemptedAt ?? current.successAt ?? 0;
+        if (strength ? time >= existingTime : time <= existingTime) continue;
+      }
+    }
+    byDate.set(entry.date, entry);
+  }
+  return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** Read older summary-only records without attributing a prior day's success to a later attempt. */
+export function signInRecordHistory(record: ISiteSignInRecord | undefined): ISiteSignInHistoryEntry[] {
+  const history = dailySignInEntries(record?.history);
+  if (history.length || !record || !recordedStatuses.has(record.status)) return history;
+  const { lastAttemptAt, lastSuccessAt, status, error, verified, evidence } = record;
+  if (typeof lastAttemptAt !== "number" || !Number.isFinite(new Date(lastAttemptAt).getTime())) return [];
+  const date = signInCalendarDay(lastAttemptAt);
+  const sameDaySuccess = isSuccessfulSignIn(status) && typeof lastSuccessAt === "number" && signInCalendarDay(lastSuccessAt) === date;
+  return [{
+    date,
+    status,
+    attemptedAt: lastAttemptAt,
+    ...(sameDaySuccess ? { successAt: lastSuccessAt } : {}),
+    ...(!isSuccessfulSignIn(status) && error ? { error } : {}),
+    ...(verified !== undefined ? { verified } : {}),
+    ...(evidence ? { evidence } : {}),
+  }];
+}
+
+/** The window is measured in local calendar dates, including today, even across DST changes. */
+export function signInHistoryWindow(history: ISiteSignInHistoryEntry[] | undefined, days: number, now = Date.now()): ISiteSignInHistoryEntry[] {
+  if (!Number.isSafeInteger(days) || days <= 0 || !Number.isFinite(now)) return [];
+  const start = new Date(now);
+  start.setHours(12, 0, 0, 0);
+  start.setDate(start.getDate() - (days - 1));
+  const first = signInCalendarDay(start.getTime());
+  const last = signInCalendarDay(now);
+  return dailySignInEntries(history).filter(({ date }) => date >= first && date <= last);
+}
+
+/** Callers supply one record per enabled site. Missing days have no recorded attempt. */
+export function summarizeSignInDay(records: Array<ISiteSignInRecord | undefined>, now = Date.now()) {
+  const summary = { total: records.length, success: 0, alreadySigned: 0, needsManual: 0, notLoggedIn: 0, failed: 0, idle: 0 };
+  const today = signInCalendarDay(now);
+  for (const record of records) {
+    const entry = signInRecordHistory(record).find((item) => item.date === today);
+    summary[entry?.status ?? "idle"]++;
+  }
+  return summary;
+}
+
 /** Repair legacy UI cooldown text without inventing successful attempts. */
 export function normalizeSiteSignInRecord<T extends ISiteSignInRecord>(record: T): T {
   const normalized = { ...record };
-  if (isSuccessfulSignIn(record.status) || record.error?.startsWith("签到冷却中，预计 ")) {
+  if (isSuccessfulSignIn(record.status) || (typeof record.error === "string" && record.error.startsWith("签到冷却中，预计 "))) {
     delete normalized.error;
   }
-  if (record.history) {
+  if (Array.isArray(record.history)) {
     normalized.history = record.history.map((entry) => {
+      if (!entry || typeof entry !== "object") return entry;
       const clean = { ...entry };
-      if (isSuccessfulSignIn(entry.status) || entry.error?.startsWith("签到冷却中，预计 ")) delete clean.error;
+      if (isSuccessfulSignIn(entry.status) || (typeof entry.error === "string" && entry.error.startsWith("签到冷却中，预计 "))) delete clean.error;
       return clean;
     });
   }
@@ -182,7 +299,7 @@ export function normalizeSignInDefinition(definition?: ISiteSignInDefinition): I
   return { ...definition, method: definition.method ?? "get", cooldownMinutes };
 }
 
-function responseText(data: unknown): string {
+export function signInResponseText(data: unknown): string {
   if (typeof data === "string") return data.slice(0, 100_000);
   if (typeof Document !== "undefined" && data instanceof Document) {
     return data.documentElement?.outerHTML?.slice(0, 100_000) ?? "";
@@ -194,13 +311,52 @@ function responseText(data: unknown): string {
   }
 }
 
-const SIGN_IN_CHALLENGE_MARKERS = [
-  "cf-chl-",
-  "challenge-platform",
-  "enable javascript and cookies to continue",
-  "captcha",
-  "turnstile",
-];
+/** Validate the top-level business result, including denials returned with HTTP 200. */
+function classifyBusinessReceipt(
+  rule: "pter" | "hares" | "yemapt",
+  value: unknown,
+): TSiteSignInStatus {
+  let data = value;
+  if (typeof data === "string") {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return "needsManual";
+    }
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return "needsManual";
+  const payload = data as Record<string, unknown>;
+  const message = [payload.message, payload.msg, payload.error]
+    .filter((part): part is string => typeof part === "string")
+    .join(" ");
+  if (/登录|登錄|登入|not logged in|login required/i.test(message)) return "notLoggedIn";
+  if (/验证|驗證|captcha|challenge|权限不足|拒绝|forbidden|csrf/i.test(message)) return "needsManual";
+  if (/失败|錯誤|错误|failed|denied/i.test(message)) return "failed";
+  const duplicate = /(?:今天|今日)?已(?:经)?签到(?:过了)?|请勿重复签到|already (?:signed|checked) in/i.test(message);
+  if (duplicate && (rule === "yemapt" || (rule === "hares" ? payload.code === 1 : payload.status === "0"))) {
+    return "alreadySigned";
+  }
+  if (payload.error || duplicate) return "needsManual";
+  const success = rule === "hares" ? payload.code === 0 : rule === "pter" ? payload.status === "1" : payload.success === true;
+  return success ? "success" : "failed";
+}
+
+/** A navigation label, a historical reward or a redirect does not verify today's U2 result. */
+export function hasU2AttendanceToday(html: string): boolean {
+  const page = signInMarkup(html);
+  if (signInAccessBlock(200, html) || !/logout\.php|退出登录|登出/i.test(page)) return false;
+  if (/<form\b[^>]*\baction=["'][^"']*showup\.php\?action=show(?:["'&])/i.test(page)) return false;
+  const text = visibleText(page.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " "));
+  return /感[谢謝][，,！! ]*\s*(?:今天|今日)已[签簽]到(?:[。.!！\s]|$)/.test(text);
+}
+
+function attendanceText(html: string): string {
+  return visibleText(signInMarkup(html))
+    .replaceAll("簽", "签")
+    .replaceAll("經", "经")
+    .replace(/(?:今日|今天)?已(?:经)?签到\s*[:：]?\s*[\d,]+\s*人/g, " ")
+    .replace(/(?:尚未|并未|没有|未能|未)签到(?:成功|完成)/g, " ");
+}
 
 /**
  * The generic NexusPHP fallback may receive any normal HTML page with HTTP
@@ -208,11 +364,7 @@ const SIGN_IN_CHALLENGE_MARKERS = [
  * response as a successful check-in; a status code alone is not evidence.
  */
 function hasGenericSignInEvidence(text: string): boolean {
-  const normalized = text.replace(/\s+/g, " ");
-  return (
-    /(签到|check[ -]?in|attendance).{0,48}(成功|完成|已|奖励|获得|bonus|attended)/i.test(normalized) ||
-    /(获得|奖励|bonus|points?).{0,48}(魔力|积分|point|bonus)/i.test(normalized)
-  );
+  return /签到成功|签到完成|本次签到获得|这是您的第\s*\d+\s*次签到|(?:check[ -]?in|attendance) (?:successful|completed)/i.test(text);
 }
 
 function matches(
@@ -245,27 +397,46 @@ export function classifySignInResponse(
   definition: ISiteSignInDefinition,
   response: ISiteSignInResponse,
 ): TSiteSignInStatus {
-  const text = responseText(response.data);
-  const normalizedText = text.toLowerCase();
-  if (SIGN_IN_CHALLENGE_MARKERS.some((marker) => normalizedText.includes(marker))) return "needsManual";
-  if (matches(definition.notLoggedIn, response, text) || response.status === 401 || response.status === 403) {
-    return "notLoggedIn";
+  const text = signInResponseText(response.data);
+  const blocked = signInAccessBlock(response.status, text);
+  if (blocked) return blocked;
+  if (/captcha|turnstile|验证码|人机验证/i.test(text)) return "needsManual";
+  if (response.status < 200 || response.status >= 300) return "failed";
+  if (matches(definition.notLoggedIn, response, signInMarkup(text))) return "notLoggedIn";
+  if (definition.resultRule === "u2") {
+    if (hasU2AttendanceToday(text)) return "alreadySigned";
+    if (/已[签簽]到/.test(text)) return "needsManual";
+    return "failed";
   }
-  if (matches(definition.alreadySigned, response, text)) return "alreadySigned";
-  if (definition.source === "generic" && !hasGenericSignInEvidence(text)) return "needsManual";
-  if (matches(definition.success, response, text)) return "success";
+  if (definition.resultRule) return classifyBusinessReceipt(definition.resultRule, response.data);
+  const visible = attendanceText(text);
+  if (matches(definition.alreadySigned, response, visible)) return "alreadySigned";
+  if (definition.source === "generic") {
+    if (/(?:今天|今日)已(?:经)?签到\s*[✔✓]/.test(visible)) return "alreadySigned";
+    if (!hasGenericSignInEvidence(visible)) return "needsManual";
+  }
+  if (matches(definition.success, response, visible)) return "success";
   if (definition.manualOnUnmatched) return "needsManual";
   return "failed";
 }
 
 export function canRunSiteSignIn(
   state: ISiteSignInRecord | undefined,
-  options: { now?: number; cooldownMinutes: number; enabled: boolean; paused: boolean },
+  options: { now?: number; cooldownMinutes: number; enabled: boolean; paused: boolean; dailyTime?: string },
 ): boolean {
   if (!options.enabled || options.paused) return false;
+  const now = options.now ?? Date.now();
+  // A periodic catch-up before the configured clock time must not consume today's run.
+  if (options.dailyTime !== undefined) {
+    const [hour, minute] = normalizeSignInDailyTime(options.dailyTime).split(":").map(Number);
+    const current = new Date(now);
+    current.setHours(hour, minute, 0, 0);
+    const ranToday = state?.lastAttemptAt != null && signInCalendarDay(state.lastAttemptAt) === signInCalendarDay(now);
+    if (!ranToday && now < current.getTime()) return false;
+  }
   // A success recorded before header verification existed is re-checked once.
   if (state && isSuccessfulSignIn(state.status) && state.verified === undefined) return true;
-  if (state?.nextRunAt && state.nextRunAt > (options.now ?? Date.now())) return false;
+  if (state?.nextRunAt && state.nextRunAt > now) return false;
   return true;
 }
 
@@ -293,19 +464,7 @@ export function updateSiteSignInState(
       nextRunAt = previous?.nextRunAt && previous.nextRunAt > now ? previous.nextRunAt : nextDailySignInAt(now, extra.dailyTime);
     }
   }
-  const oldHistory = previous?.history?.length
-    ? previous.history
-    : previous?.lastAttemptAt
-      ? [
-          {
-            date: signInCalendarDay(previous.lastAttemptAt),
-            status: previous.status,
-            attemptedAt: previous.lastAttemptAt,
-            ...(previous.lastSuccessAt ? { successAt: previous.lastSuccessAt } : {}),
-            ...(previous.error ? { error: previous.error } : {}),
-          },
-        ]
-      : [];
+  const oldHistory = signInRecordHistory(previous);
   const dailyEntry: ISiteSignInHistoryEntry = {
     date: day,
     status,
@@ -315,11 +474,8 @@ export function updateSiteSignInState(
     ...(extra.verified !== undefined ? { verified: extra.verified } : {}),
     ...(extra.evidence ? { evidence: extra.evidence.slice(0, 120) } : {}),
   };
-  // A later failed verification does not undo an attendance already confirmed
-  // today. The summary still describes the latest attempt and its real error.
-  // Only a header-confirmed (or legacy) success is kept over a later failure.
-  const confirmedToday = oldHistory.find((entry) => entry.date === day && isSuccessfulSignIn(entry.status) && entry.verified !== false);
-  const history = [!succeeded && confirmedToday ? confirmedToday : dailyEntry, ...oldHistory.filter((entry) => entry.date !== day)].slice(0, MAX_HISTORY_DAYS);
+  // Retain up to 30 recorded dates even when the visible calendar window is shorter.
+  const history = dailySignInEntries([dailyEntry, ...oldHistory]).slice(0, MAX_HISTORY_DAYS);
   const lastSuccessAt = succeeded ? now : previous?.lastSuccessAt;
   return {
     status,
@@ -335,6 +491,36 @@ export function updateSiteSignInState(
   };
 }
 
+/** Derived on read so upgraded installations can also group older messages. */
+export function signInFailureCategory(status?: string, error?: string) {
+  if (status === "notLoggedIn") return "login";
+  if (status !== "failed" && status !== "needsManual") return undefined;
+  const message = typeof error === "string" ? error : "";
+  if (/未配置|未启用|未声明|地址无效|配置缺失|缺少.*配置/.test(message)) return "configuration";
+  if (/cloudflare|challenge|人机验证|站点验证|验证页面|验证页/i.test(message)) return "challenge";
+  if (/验证码|captcha|invalid_imagehash|\bOCR\b/i.test(message)) return "captcha";
+  if (/超时|timeout|timed out|ETIMEDOUT|\b408\b/i.test(message)) return "timeout";
+  if (/\b403\b|forbidden|访问被拒/i.test(message)) return "forbidden";
+  if (/\b429\b|访问频率|限流/.test(message)) return "rateLimit";
+  if (/\b5\d\d\b/.test(message)) return "server";
+  if (/\b4\d\d\b/.test(message)) return "http";
+  if (/请求失败|连接失败|网络|无响应|network|failed to fetch|offline|ECONN|ENOTFOUND/i.test(message)) return "network";
+  if (/未.*确认|核对|未匹配|仍显示未签到/.test(message)) return "unconfirmed";
+  return status === "needsManual" ? "manual" : "other";
+}
+
+export function signInResponseError(status: TSiteSignInStatus, httpStatus: number, data?: unknown): string | undefined {
+  if (isSuccessfulSignIn(status)) return undefined;
+  if (status === "notLoggedIn") return "站点要求登录，请先在浏览器中登录。";
+  if (isSignInVerificationPage(signInResponseText(data))) return "站点返回验证页，请打开站点手动核对。";
+  if (httpStatus === 403) return "站点拒绝访问（HTTP 403），请打开站点核对权限。";
+  if (httpStatus === 429) return "站点限制访问频率（HTTP 429），请稍后再试。";
+  if (httpStatus >= 400) return "签到请求返回 HTTP " + httpStatus + "。";
+  if (/captcha|turnstile|验证码|人机验证/i.test(signInResponseText(data))) return "站点要求验证码，请打开站点手动核对。";
+  if (status === "needsManual") return "未能确认签到状态，请打开站点手动核对。";
+  return undefined;
+}
+
 export function classifySignInError(error: unknown): { status: TSiteSignInStatus; error: string } {
   const message = sanitizeDownloadErrorMessage(error);
   const errorName =
@@ -344,11 +530,16 @@ export function classifySignInError(error: unknown): { status: TSiteSignInStatus
   if (errorName === "CFBlockedError") {
     return { status: "needsManual", error: "站点返回 Cloudflare 挑战，请先在浏览器中打开并完成验证。" };
   }
-  if (/need.?login|not.?login|unauthori[sz]ed|\b401\b|\b403\b/i.test(message)) {
+  const responseStatus = (error as { response?: { status?: number } } | null)?.response?.status;
+  if (responseStatus === 401 || /need.?login|not.?login|unauthori[sz]ed|\b401\b|请先登录/i.test(message)) {
     return { status: "notLoggedIn", error: message };
   }
-  if (/cloudflare|captcha|challenge|\b429\b/i.test(message)) {
+  if (/cloudflare|captcha|challenge|人机验证/i.test(message)) {
     return { status: "needsManual", error: message };
+  }
+  const denied = responseStatus ?? Number(message.match(/\b(403|429)\b/)?.[1]);
+  if (denied === 403 || denied === 429) {
+    return { status: "needsManual", error: signInResponseError("needsManual", denied)! };
   }
   return { status: "failed", error: message };
 }

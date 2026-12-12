@@ -19,6 +19,8 @@ import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
 import {
   buildCaptchaOcrUrl,
   describeOcrFailure,
+  detectHDSkyPageState,
+  type THDSkyPageState,
   parseHDSkyOcrResponse,
   parseHDSkyAttendanceResponse,
   parseHDSkyImageHash,
@@ -26,14 +28,16 @@ import {
 import {
   classifySignInError,
   classifySignInResponse,
+  canVerifyUnclearSignIn,
   detectHeaderSignInState,
   isSuccessfulSignIn,
   normalizeSignInDailyTime,
   normalizeSignInDefinition,
   normalizeSiteSignInRecord,
+  signInAccessBlock,
+  signInResponseError,
   updateSiteSignInState,
   type ISiteSignInResult,
-  type THeaderSignInState,
 } from "@/shared/siteSignIn.ts";
 
 import { logger } from "./logger.ts";
@@ -221,6 +225,11 @@ function binaryToBase64(value: unknown): string | undefined {
   return btoa(binary);
 }
 
+function hdskyAttention(status: "needsManual" | "notLoggedIn") {
+  const error = status === "notLoggedIn" ? "请先登录 HDSky。" : "HDSky 未能确认个人签到状态，请打开站点手动核对。";
+  return { status, error };
+}
+
 async function runHDSkySignIn(
   site: Awaited<ReturnType<typeof getSiteInstance<"private">>>,
   appConfig: IConfigPiniaStorageSchema | undefined,
@@ -236,10 +245,9 @@ async function runHDSkySignIn(
       : typeof Document !== "undefined" && home.data instanceof Document
         ? home.data.documentElement?.outerHTML ?? ""
         : "";
-  if (/login(?:\.php|["'/?#])/i.test(homeText)) {
-    return { status: "notLoggedIn", error: "Cookie 已失效，请先登录 HDSky。" };
-  }
-  if (/(已签到|今日已签到|已经签到|签到已得)/i.test(homeText)) return { status: "alreadySigned" };
+  const homeState = detectHDSkyPageState(homeText);
+  if (homeState === "needsManual" || homeState === "notLoggedIn") return hdskyAttention(homeState);
+  if (homeState === "signed") return { status: "alreadySigned" };
 
   const endpoint = appConfig?.signIn?.ocrEndpoint;
   if (typeof endpoint !== "string" || !endpoint.trim()) {
@@ -365,26 +373,40 @@ async function runHDSkySignIn(
       false,
     );
   } catch {
-    return { status: "failed", error: "HDSky 签到请求失败，请稍后重试。" };
+    // The server may have accepted the submission. Never schedule a second write on a lost response.
+    return { status: "needsManual", error: "HDSky 签到请求未收到确认，请打开站点核对，避免重复提交。" };
   }
   const attendanceStatus = parseHDSkyAttendanceResponse(submitResponse.data);
+  if (attendanceStatus === "needsManual") return hdskyAttention("needsManual");
   if (attendanceStatus === "success") return { status: "success" };
   if (attendanceStatus === "alreadySigned") return { status: "alreadySigned" };
   if (attendanceStatus === "invalidCaptcha") {
     return { status: "needsManual", error: "HDSky 未接受验证码，可能是识别有误或验证码已失效。请打开站点手动完成。" };
   }
-  return { status: "failed", error: "HDSky 签到响应未确认成功。" };
+  return { status: "needsManual", error: "HDSky 签到响应未确认成功，请打开站点核对。" };
 }
 
 type TSignInSite = Awaited<ReturnType<typeof getSiteInstance<"private">>>;
 
 /** Read the attendance state shown in a NexusPHP user bar. Never throws. */
-async function readHeaderSignInState(site: TSignInSite): Promise<THeaderSignInState> {
+async function readHeaderSignInState(
+  site: TSignInSite,
+  siteId: TSiteID,
+): Promise<{ state: THDSkyPageState; error?: string }> {
   try {
     const response = await site.request({ url: "/index.php", method: "get", responseType: "text" }, false);
-    return typeof response.data === "string" ? detectHeaderSignInState(response.data) : "unknown";
-  } catch {
-    return "unknown";
+    const text = typeof response.data === "string" ? response.data : "";
+    const blocked = signInAccessBlock(response.status, text);
+    if (blocked) return { state: blocked, error: signInResponseError(blocked, response.status, text) };
+    if (response.status >= 400) return { state: "unknown" };
+    const state = siteId === "hdsky" ? detectHDSkyPageState(text) : detectHeaderSignInState(text, { siteId });
+    return { state };
+  } catch (error) {
+    const failure = classifySignInError(error);
+    if (failure.status === "needsManual" || failure.status === "notLoggedIn") {
+      return { state: failure.status, error: failure.error };
+    }
+    return { state: "unknown" };
   }
 }
 
@@ -420,17 +442,11 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
       force: options.force,
     }),
   });
-  // A manual-only or expired-session result is actionable: the user may have
-  // just passed a browser challenge or refreshed the site's cookies. Do not
-  // let the old cooldown record from a previous definition revision mask a
-  // newly available rule (this is also important when a generic NexusPHP
-  // fallback is added after an earlier run).
+  // Only an explicit UI retry can dismiss a pending manual or login decision.
   if (
     !options.force &&
     previous?.nextRunAt &&
     previous.nextRunAt > now &&
-    previous.status !== "needsManual" &&
-    previous.status !== "notLoggedIn" &&
     // A success recorded before header verification existed is re-checked.
     !(isSuccessfulSignIn(previous.status) && previous.verified === undefined)
   ) {
@@ -475,7 +491,13 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
   } catch {
     verifiable = false;
   }
-  const headerBefore: THeaderSignInState = verifiable ? await readHeaderSignInState(site) : "unknown";
+  const initial = verifiable ? await readHeaderSignInState(site, siteId) : undefined;
+  const headerBefore = initial?.state ?? "unknown";
+  if (headerBefore === "needsManual" || headerBefore === "notLoggedIn") {
+    const result = emptyResult(headerBefore, initial?.error ?? hdskyAttention(headerBefore).error);
+    await saveSignInState(siteId, result);
+    return result;
+  }
   if (headerBefore === "signed") {
     const result = emptyResult("alreadySigned", undefined, { verified: true, evidence: "首页顶栏显示今日已签到" });
     await saveSignInState(siteId, result);
@@ -485,6 +507,9 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
   let status: ISiteSignInResult["status"] = "failed";
   let errorMessage: string | undefined;
   let evidence: string | undefined;
+  let submitted = false;
+  let allowPageCheck = false;
+  let verifyUnclear = false;
   try {
     if (siteId === "hdsky") {
       const hDskyResult = await runHDSkySignIn(site, appConfig);
@@ -493,6 +518,7 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
       if (status === "success") evidence = "验证码签到接口响应";
       else if (status === "alreadySigned") evidence = "HDSky 返回今日已签到";
     } else {
+      submitted = definition.method === "post";
       const response = await site.request(
         {
           url: definition.path,
@@ -504,12 +530,17 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
         false,
       );
       status = classifySignInResponse(definition, { status: response.status, data: response.data });
-      evidence = "签到页响应";
-      if (status === "failed" && definition.form) {
+      verifyUnclear = status === "needsManual" && canVerifyUnclearSignIn(definition, response);
+      errorMessage = signInResponseError(status, response.status, response.data);
+      if (isSuccessfulSignIn(status)) evidence = "签到页响应";
+      allowPageCheck = response.status === 200 && status === "failed" && !definition.form;
+      if (status === "failed" && definition.form && response.status === 200) {
         const data = buildSignInFormData(definition, response.data);
         if (!data) {
+          status = "needsManual";
           errorMessage = "签到页面未找到可提交的动态表单。";
         } else {
+          submitted = true;
           const formResponse = await site.request(
             {
               url: definition.form.submitPath,
@@ -520,7 +551,15 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
             false,
           );
           status = classifySignInResponse(definition, { status: formResponse.status, data: formResponse.data });
-          evidence = "签到表单提交响应";
+          errorMessage = signInResponseError(status, formResponse.status, formResponse.data);
+          if (definition.resultRule === "u2" && formResponse.status === 200 && status === "failed") {
+            // Read the current state once. A redirect alone never confirms attendance.
+            const checked = await site.request({ url: definition.path, method: "get", responseType: "document" }, false);
+            status = classifySignInResponse(definition, { status: checked.status, data: checked.data });
+            errorMessage = signInResponseError(status, checked.status, checked.data);
+          }
+          if (definition.resultRule === "u2" && status === "alreadySigned") status = "success";
+          if (isSuccessfulSignIn(status)) evidence = definition.resultRule === "u2" ? "站点显示今日签到已完成" : "签到表单提交响应";
         }
       }
     }
@@ -556,38 +595,40 @@ async function executeSiteSignIn(siteId: TSiteID, options: { force?: boolean } =
     }
   };
 
-  // MoviePilot's generic handler can render the attendance URL in a browser
-  // session when an XHR is challenged. Reuse the extension's navigation
-  // capture so the user's own session is used without uploading cookies.
-  // HDSky has a dedicated CAPTCHA flow and never falls back to it.
-  const canUseBrowserFallback = definition.browserNavigation && siteId !== "hdsky";
-  if (canUseBrowserFallback && !isSuccessfulSignIn(status)) await browserFallback();
+  // Never navigate past an access block, a manual outcome or a submitted form.
+  const canUseBrowserFallback = definition.browserNavigation && siteId !== "hdsky" && !submitted && allowPageCheck;
+  if (canUseBrowserFallback && status === "failed") await browserFallback();
 
   // Closures above may change `status`; read it through a helper so the
   // compiler does not keep the narrowing from the initial assignment.
   const needsUser = () => ["notLoggedIn", "needsManual"].includes(status as string);
   let verified = false;
-  if (verifiable && !needsUser()) {
-    let header = await readHeaderSignInState(site);
-    // A request can look successful while the site did not record attendance.
-    if (header === "unsigned" && canUseBrowserFallback && evidence !== "浏览器签到页面") {
-      await browserFallback();
-      if (!needsUser()) header = await readHeaderSignInState(site);
-    }
-    if (header === "signed") {
+  if (verifiable && (!needsUser() || verifyUnclear)) {
+    const { state: header, error: headerError } = await readHeaderSignInState(site, siteId);
+    if (header === "needsManual" || header === "notLoggedIn") {
+      status = header;
+      errorMessage = headerError ?? hdskyAttention(header).error;
+      evidence = undefined;
+    } else if (header === "signed") {
       verified = true;
-      // The bar showed "not signed" before this run, so this run signed in.
-      if (headerBefore === "unsigned" || !isSuccessfulSignIn(status)) status = "success";
+      // A confirmed duplicate is not a new sign-in, even if the bar changed during this run.
+      if (!isSuccessfulSignIn(status)) {
+        status = headerBefore === "unsigned" && siteId !== "hdsky" ? "success" : "alreadySigned";
+      }
       errorMessage = undefined;
       evidence = `首页顶栏确认已签到（${evidence ?? "签到请求"}）`;
     } else if (header === "unsigned" && !needsUser()) {
       verified = true;
-      status = "failed";
-      errorMessage = "已发送签到请求，但站点首页仍显示未签到。";
+      status = siteId === "hdsky" || submitted || definition.resultRule ? "needsManual" : "failed";
+      errorMessage ??= "已发送签到请求，但站点首页仍显示未签到。";
       evidence = `首页顶栏仍显示未签到（${evidence ?? "签到请求"}）`;
     }
   }
 
+  if (submitted && status === "failed") {
+    status = "needsManual";
+    errorMessage ??= "提交后未能确认签到结果，请在站点核对，避免重复提交。";
+  }
   const result = emptyResult(
     status,
     errorMessage ?? (status === "failed" ? "签到响应未匹配成功或已签到标记。" : undefined),

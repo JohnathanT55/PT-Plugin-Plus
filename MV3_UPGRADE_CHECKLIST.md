@@ -550,11 +550,25 @@ B0 验收：自动测试覆盖表格状态投影、实例生命周期、错误�
 - [x] 维护者已完成新增定义的真实站点搜索/用户信息及代表性页面实机验证；本条不再要求本轮重复操作。其余新增定义仍沿用相同的静态 schema、构建和安全审计门禁。
 - [x] 首批同步后更新 `PTD_UPSTREAM.md`，并把无法安全合并的同名站点列入明确的人工审查清单。
 
+### 签到助手与 MoviePilot AutoSignIn 3.0.18 的同步范围（2026-12-12）
+
+对照 [v3 测试快照](https://github.com/jxxghp/MoviePilot-Plugins/tree/4a5177b18af5157009db41f8f317eac4bb8de70b/tests/v3/autosignin) 和 [版本记录](https://github.com/jxxghp/MoviePilot-Plugins/blob/4a5177b18af5157009db41f8f317eac4bb8de70b/package.v3.json) 在现有 TypeScript 逻辑中实现。保留原有启用站点、浏览器本地时间和低频调度，不自动下载或执行上游插件。
+
+- [x] 统计只覆盖已启用站点，按本地自然日去重。保留最近 30 个有记录日，展示 7、14、30 天窗口。跨日、新旧记录混用和失败重试保留当天最可靠的个人证据。缺记录显示未执行。
+- [x] 验证页、登录页、HTTP 403、429 和服务故障分开判断。遇验证提示停止。无明确结果的表单提交转手动核对，阻止同一结果在冷却期间被后台再次提交。
+- [x] 猫站、Hares、野马使用结构化业务回执。U2 排除导航、历史和隐藏文案，跳转脚本不算完成。BTSchool 不靠 HTTP 200 判定成功。保留 PTTime 专属签到详情。通用规则排除统计和图例，并识别明确的当日勾选。
+- [x] 签到助手和 MCP 共用失败分类。MCP 中 `status` 为最近一次结果，`todayStatus` 为今日归档，`dailyAutomaticFailures` 为当日自动失败次数。每日证据和错误在输出前限长脱敏。
+- [ ] 新构建的真实站点复核另记。合成响应、离线组件验证与旧版实测不能替代这一步。
+
+未接入上游的独立登录服务、凭据交换、代理与请求身份改写、额外自动验证、随机多次调度和 Telegram 通知。猫站沿用用户配置的相对地址。未给新域名增加访问范围，未为尚无签到定义的站点开启自动操作。
+
 ## 11. v2.2.0 发布候选收口（基线 `c82d074c`）
 
 本节记录 `refactor/slim-and-arch-cleanup`（`c82d074c` / `v2.2.0-rc1`）合并至 `master` 并发布 `v2.2.0` 的最终门槛状态，实机与兼容口径统一为：**Chrome 官方支持 + Edge Tier 2（社区可用），主分发渠道为 GitHub Releases 离线解压包**。
 
 - [x] 在 `c82d074c`（`v2.2.0-rc1`）及 `2.2.0` 版本收口提交上完成依赖校验、隐私审计、两套 TypeScript 检查、**73/73** MV3 测试、生产构建、MV3 输出校验、Chrome Web Store 静态审计与 worker runtime smoke。
 - [x] 完成 `v2.2.0` 版本号、`CHANGELOG.md`、Chrome/Edge 支持分级说明、PTPP ↔ `PT-Plugin-Plus-MCP`（`v1.0.0`）兼容矩阵及可复现 Chrome 离线 Release ZIP（含 SHA-256）打包准备。
-- [x] 使用当前 `2.2.0` RC 构建（`2.2.0+8dc95c6`）在独立隔离 Chromium profile 完成 CDP 审计：`release-cdp-audit.mjs`（25/25 生产路由通过，0 运行时/worker 错误、0 溢出、0 未命名控件，9/9 空态弹窗通过，另 5 个行级编辑/详情按钮因空白 profile 无预置数据未触发）、`search-view-cdp-audit.mjs`（S3）、`ai-search-cdp-audit.mjs`（S4）、`reseed-cdp-audit.mjs`（B3），以及专项验证（MCP 禁用时零加载、启用后按需加载并上报 150 项能力、重载单会话保持与重启重连、`search_solutions.import` 暂存预览取消与确认落盘、未知 `fileRef` 返回 `not_found`、页面卸载实例清理）。
-- [ ] 使用当前 `2.2.0` RC 构建完成真实 Chrome + Edge（Tier 2）多 profile、显式 `sessionId`、扩展重载替换旧 session，以及 PTTime + 代表站点签到、每日 `00:00` 调度、失败重试与 `needs_manual` 实机 smoke；验收通过后再执行 `git merge --ff-only` 与打 `v2.2.0` 正式 tag。
+- [x] 使用早期 RC 构建 `2.2.0+8dc95c6` 在独立隔离 Chromium profile 完成 CDP 审计：`release-cdp-audit.mjs`（25/25 生产路由通过，0 运行时/worker 错误、0 溢出、0 未命名控件，9/9 空态弹窗通过，另 5 个行级编辑/详情按钮因空白 profile 无预置数据未触发）、`search-view-cdp-audit.mjs`（S3）、`ai-search-cdp-audit.mjs`（S4）、`reseed-cdp-audit.mjs`（B3），以及专项验证（MCP 禁用时零加载、启用后按需加载并上报 150 项能力、重载单会话保持与重启重连、`search_solutions.import` 暂存预览取消与确认落盘、未知 `fileRef` 返回 `not_found`、页面卸载实例清理）。
+- [x] 本轮签到计数、站点回执、历史视图及 MCP 字段更新纳入 `v2.2.0`。在 `d32fc526` 加本轮改动的本地测试构建上，73/73 项 MV3 测试、两套类型检查、隐私审计、生产构建、商店静态审计、worker smoke 和 ZIP 逐文件比对均通过。另有 25 个通用及专站场景和 26 个 HDSky 场景通过离线回放，隔离 Chrome 组件检查覆盖中英文界面和 7、14、30 天视图。以上结果不代表外部 OCR 服务已恢复。
+- [ ] 按包含本轮更新的构建标识记录实机结果。核对 Chrome 与 Edge（Tier 2）多 profile 共存、显式 `sessionId` 路由及重载替换旧会话。签到限已启用的 5 站（含 PTTime），核对今日统计、每日本地 `00:00` 调度、失败重试和转手动状态。遇验证停止。
+- [ ] 复核从 `v2.1.0` 原地升级后的站点配置、历史记录与开关。发布时从最终提交重新生成离线包和 SHA-256，保留对应构建标识。

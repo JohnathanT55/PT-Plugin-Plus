@@ -20,8 +20,7 @@ export const siteMetadata: ISiteMetadata = {
     path: "/attendance.php?action=sign",
     method: "get",
     responseType: "json",
-    success: { responseTextIncludes: ['"code":0'] },
-    alreadySigned: { responseTextIncludes: ["您今天已经签到过了", '"code":1'] },
+    resultRule: "hares",
     notLoggedIn: { responseTextIncludes: ["login.php"] },
   },
 

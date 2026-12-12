@@ -24,16 +24,14 @@ export const siteMetadata: ISiteMetadata = {
   urls: ["uggcf://cg.ogfpubby.pyho/"],
   legacyUrls: ["uggcf://cg.ogfpubby.arg/"],
 
-  // MoviePilot autosignin: the action removes the daily-sign link after a
-  // successful request.  The exclusion keeps a normal "already available"
-  // page from being reported as a fresh sign-in.
+  // An absent link or a generic 200 response is not personal attendance evidence.
   signIn: {
     enabled: true,
     path: "/index.php?action=addbonus",
     method: "get",
     responseType: "document",
-    success: { statusCodes: [200], responseTextExcludes: ["每日签到"] },
-    alreadySigned: { responseTextIncludes: ["每日签到"] },
+    success: { responseTextIncludesAny: ["签到成功", "本次签到获得"] },
+    alreadySigned: { responseTextIncludesAny: ["今日已签到", "今天已经签到", "请勿重复签到"] },
     notLoggedIn: { responseTextIncludes: ["login.php"] },
   },
 

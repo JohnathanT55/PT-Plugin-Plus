@@ -37,8 +37,7 @@ export const siteMetadata: ISiteMetadata = {
     path: "/attendance-ajax.php",
     method: "get",
     responseType: "json",
-    success: { responseTextIncludes: ['"status":"1"'] },
-    alreadySigned: { responseTextIncludes: ['"status":"0"'] },
+    resultRule: "pter",
     notLoggedIn: { responseTextIncludes: ["login.php"] },
   },
 

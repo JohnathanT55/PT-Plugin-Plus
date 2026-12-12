@@ -1,6 +1,22 @@
-/** Pure helpers for HDSky's image-CAPTCHA attendance flow. */
+import { detectHeaderSignInState, isSignInVerificationPage, type THeaderSignInState } from "./siteSignIn.ts";
 
-export type THDSkyAttendanceResult = "success" | "alreadySigned" | "invalidCaptcha" | "failed";
+export type THDSkyAttendanceResult = "success" | "alreadySigned" | "invalidCaptcha" | "needsManual" | "failed";
+
+export type THDSkyPageState = THeaderSignInState | "needsManual" | "notLoggedIn";
+
+function withoutInactiveMarkup(html: string): string {
+  return html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
+}
+
+/** A script template or a site-wide attendance count cannot confirm this user's attendance. */
+export function detectHDSkyPageState(html: string): THDSkyPageState {
+  if (isSignInVerificationPage(html)) return "needsManual";
+  if (/login(?:\.php|["'/?#])/i.test(html)) return "notLoggedIn";
+  const state = detectHeaderSignInState(html, { siteId: "hdsky" });
+  // Ambiguous old markers used to short-circuit the request. Keep them read-only.
+  if (state !== "signed" && /已签到|已经签到|签到已得|签到成功/.test(html)) return "needsManual";
+  return state;
+}
 
 /** Persist only failure categories, never URLs, service responses or image data. */
 export function describeOcrFailure(status?: number): string {
@@ -30,31 +46,44 @@ export function parseHDSkyImageHash(data: unknown): string | undefined {
   return code.length > 0 && code.length <= 128 ? code : undefined;
 }
 
+function isDuplicateAttendance(message: string): boolean {
+  return /^(?:date_unmatch|(?:今日|今天)?已(?:经)?签到|already signed(?: in)?)[。.!！]?$/.test(message);
+}
+
 export function parseHDSkyAttendanceResponse(data: unknown): THDSkyAttendanceResult {
   if (typeof data === "string") {
     try {
       return parseHDSkyAttendanceResponse(JSON.parse(data));
     } catch {
-      const message = data.trim().toLowerCase();
-      if (message.includes("已签到") || message.includes("already")) return "alreadySigned";
+      if (isSignInVerificationPage(data)) return "needsManual";
+      const message = withoutInactiveMarkup(data)
+        .replace(/<[^>]+>/g, " ")
+        .trim()
+        .toLowerCase();
+      if (isDuplicateAttendance(message)) return "alreadySigned";
       if (message.includes("验证码") || message.includes("invalid_imagehash")) return "invalidCaptcha";
-      if (message.includes("签到成功") || message.includes("签到完成") || message === "success") return "success";
+      if (/^(?:签到成功|签到完成)(?:[，,。！!]\s*(?:获得[\d.\s]+魔力)?)?$|^success$/.test(message)) return "success";
+      if (/已签到|already|签到成功|签到完成/.test(data.toLowerCase())) return "needsManual";
       return "failed";
     }
   }
   if (!data || typeof data !== "object") return "failed";
   const payload = data as { success?: unknown; message?: unknown; error?: unknown; data?: unknown };
-  if (isTruthySuccess(payload.success)) return "success";
+  const messages = [payload.message, payload.error, payload.data]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim().toLowerCase());
+  if (messages.some(isSignInVerificationPage)) return "needsManual";
+  if (messages.some((value) => value === "invalid_imagehash" || value.includes("验证码"))) return "invalidCaptcha";
+  if (messages.some(isDuplicateAttendance)) return "alreadySigned";
+  if (messages.some((value) => /已签到|already|未签到成功|签到失败/.test(value))) return "needsManual";
+  if (payload.error && payload.success === true) return "needsManual";
   if (payload.data && typeof payload.data === "object") {
     const nested = parseHDSkyAttendanceResponse(payload.data);
+    if (nested === "success" && (payload.error || (payload.success !== undefined && payload.success !== true))) return "needsManual";
     if (nested !== "failed") return nested;
   }
-  const messageValue = payload.message ?? payload.error ?? payload.data;
-  const message = typeof messageValue === "string" ? messageValue.trim().toLowerCase() : "";
-  if (message === "date_unmatch" || message.includes("已签到") || message.includes("already")) {
-    return "alreadySigned";
-  }
-  if (message === "invalid_imagehash" || message.includes("验证码")) return "invalidCaptcha";
+  if (payload.success === true) return "success";
+  if (isTruthySuccess(payload.success)) return "needsManual";
   return "failed";
 }
 

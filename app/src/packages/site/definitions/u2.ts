@@ -23,8 +23,7 @@ export const siteMetadata: ISiteMetadata = {
     path: "/showup.php",
     method: "get",
     responseType: "document",
-    success: { responseTextIncludes: ["window.location.href = 'showup.php';"] },
-    alreadySigned: { responseTextIncludes: ["已签到"] },
+    resultRule: "u2",
     notLoggedIn: { responseTextIncludes: ["login.php"] },
     form: {
       submitPath: "/showup.php?action=show",
