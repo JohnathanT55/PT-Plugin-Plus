@@ -9,7 +9,10 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { formatDate } from "@/options/utils.ts";
-import type { TSolutionKey } from "@/shared/types.ts";
+import { sendMessage } from "@/messages.ts";
+import { parseSearchSolutionImport } from "@/shared/searchSolutionConfig.ts";
+import type { IMcpLocalReference } from "@/shared/mcpLocalReferences.ts";
+import type { ISearchSolutionMetadata, TSolutionKey } from "@/shared/types.ts";
 
 import EditDialog from "./EditDialog.vue";
 import SolutionLabel from "./SolutionLabel.vue";
@@ -24,6 +27,10 @@ const metadataStore = useMetadataStore();
 
 const showEditDialog = ref(false);
 const showDeleteDialog = ref(false);
+const showImportDialog = ref(false);
+const stagedImportSolutions = ref<ISearchSolutionMetadata[]>([]);
+const localImportReference = ref<IMcpLocalReference>();
+const importSubmitting = ref(false);
 const solutionId = ref<TSolutionKey>("");
 
 const tableSelected = ref<TSolutionKey[]>([]);
@@ -47,6 +54,7 @@ const tableHeader = [
 const tableFilter = ref("");
 
 function activeFormId() {
+  if (showImportDialog.value) return "search-solution.import";
   if (!showEditDialog.value) return undefined;
   return solutionId.value ? `search-solution.edit:${solutionId.value}` : "search-solution.add";
 }
@@ -75,26 +83,69 @@ function editSearchSolution(toEditSolutionId: TSolutionKey) {
 }
 
 const importFileInputRef = useTemplateRef<HTMLInputElement>("importFile");
-function importSearchSolution(e: Event) {
-  if (e.target instanceof HTMLInputElement && e.target.files && e.target.files.length > 0) {
-    for (const file of e.target.files) {
-      const r = new FileReader();
-      r.onload = (e: any) => {
-        try {
-          const result = JSON.parse(e.target.result);
-          void metadataStore.importSearchSolutions(result).catch(() => {
-            runtimeStore.showSnakebar("导入搜索方案失败，请检查文件内容", { color: "error" });
-          });
-        } catch (error) {
-          runtimeStore.showSnakebar("Invalid JSON format when import search solution", { color: "error" });
-        }
-      };
-      r.onerror = () => {
-        runtimeStore.showSnakebar("Invalid JSON format when load import file", { color: "error" });
-      };
-      r.readAsText(file);
-    }
+
+async function clearLocalImportReference() {
+  const refToRelease = localImportReference.value?.ref;
+  localImportReference.value = undefined;
+  if (!refToRelease) return;
+  await sendMessage("releaseMcpLocalReference", refToRelease).catch(() => undefined);
+}
+
+async function stageLocalImportReference(solutions: ISearchSolutionMetadata[]) {
+  await clearLocalImportReference();
+  try {
+    localImportReference.value = await sendMessage("stageMcpLocalReference", {
+      kind: "search-solutions",
+      value: solutions,
+    });
+  } catch (error) {
+    console.warn("Unable to stage search solutions for MCP", error);
   }
+}
+
+async function importSearchSolution(e: Event) {
+  if (!(e.target instanceof HTMLInputElement) || !e.target.files?.length) return;
+  const files = [...e.target.files];
+  e.target.value = "";
+  try {
+    const parsedAll: ISearchSolutionMetadata[] = [];
+    for (const file of files) {
+      const parsedJson = JSON.parse(await file.text());
+      parsedAll.push(...parseSearchSolutionImport(Array.isArray(parsedJson) ? parsedJson : [parsedJson]));
+    }
+    if (!parsedAll.length || parsedAll.length > 100) throw new Error("Import requires 1-100 search solutions");
+    stagedImportSolutions.value = parsedAll;
+    await stageLocalImportReference(parsedAll);
+    showImportDialog.value = true;
+  } catch {
+    await clearLocalImportReference();
+    stagedImportSolutions.value = [];
+    runtimeStore.showSnakebar(t("SetSearchSolution.import.invalidJson"), { color: "error" });
+  }
+}
+
+async function confirmImportSearchSolutions() {
+  if (importSubmitting.value || !stagedImportSolutions.value.length) return;
+  importSubmitting.value = true;
+  const count = stagedImportSolutions.value.length;
+  const stagedRef = localImportReference.value?.ref;
+  try {
+    await metadataStore.importSearchSolutions(stagedImportSolutions.value, stagedRef);
+    localImportReference.value = undefined;
+    stagedImportSolutions.value = [];
+    showImportDialog.value = false;
+    runtimeStore.showSnakebar(t("SetSearchSolution.import.success", [count]), { color: "success" });
+  } catch {
+    runtimeStore.showSnakebar(t("SetSearchSolution.import.failed"), { color: "error" });
+  } finally {
+    importSubmitting.value = false;
+  }
+}
+
+async function cancelImportSearchSolutions() {
+  showImportDialog.value = false;
+  stagedImportSolutions.value = [];
+  await clearLocalImportReference();
 }
 
 async function exportSearchSolutions(solutionIds: TSolutionKey[]) {
@@ -142,7 +193,20 @@ async function copySearchSolution(solutionId: TSolutionKey) {
 }
 
 onMounted(publishMcpState);
-watch([tableSelected, tableFilter, tablePage, tableSortBy, showEditDialog, solutionId, () => configStore.tableBehavior.SetSearchSolution.itemsPerPage], publishMcpState, { deep: true });
+watch(
+  [tableSelected, tableFilter, tablePage, tableSortBy, showEditDialog, showImportDialog, solutionId, () => configStore.tableBehavior.SetSearchSolution.itemsPerPage],
+  publishMcpState,
+  { deep: true },
+);
+watch(showImportDialog, (open) => {
+  if (!open && !importSubmitting.value) {
+    stagedImportSolutions.value = [];
+    void clearLocalImportReference();
+  }
+});
+onBeforeUnmount(() => {
+  void clearLocalImportReference();
+});
 onBeforeUnmount(() => clearMcpPageState("settings-search-solution"));
 </script>
 
@@ -341,6 +405,34 @@ onBeforeUnmount(() => clearMcpPageState("settings-search-solution"));
 
   <EditDialog v-model="showEditDialog" :solution-id="solutionId" />
   <DeleteDialog v-model="showDeleteDialog" :to-delete-ids="toDeleteIds" :confirm-delete="confirmDeleteSearchSolution" />
+  <v-dialog v-model="showImportDialog" max-width="600">
+    <v-card>
+      <v-toolbar color="blue-grey-darken-2" density="compact">
+        <v-toolbar-title>{{ t("SetSearchSolution.import.title") }}</v-toolbar-title>
+        <template #append>
+          <v-btn icon="mdi-close" :title="t('common.dialog.close')" @click="cancelImportSearchSolutions" />
+        </template>
+      </v-toolbar>
+      <v-card-text>
+        <div class="mb-2">{{ t("SetSearchSolution.import.summary", [stagedImportSolutions.length]) }}</div>
+        <v-list density="compact" lines="one">
+          <v-list-item
+            v-for="(item, idx) in stagedImportSolutions"
+            :key="`${item.name}-${idx}`"
+            :title="item.name"
+          />
+        </v-list>
+        <v-alert class="mt-3" density="compact" type="info" variant="tonal">
+          {{ t("SetSearchSolution.import.stagedHint") }}
+        </v-alert>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" :disabled="importSubmitting" @click="cancelImportSearchSolutions">{{ t("common.dialog.cancel") }}</v-btn>
+        <v-btn color="primary" :loading="importSubmitting" @click="confirmImportSearchSolutions">{{ t("SetSearchSolution.import.confirm") }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <style scoped lang="scss"></style>

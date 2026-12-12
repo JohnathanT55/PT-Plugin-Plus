@@ -294,6 +294,8 @@ export function createMcpSearchSolutionCapabilities(sendMessage: TMcpMessage, op
     const value = object(raw);
     assertKeys(value, ["fileRef"], "import input");
     const fileRef = typeof value.fileRef === "string" ? value.fileRef : "";
+    const descriptor = mcpLocalReferences.list().find((item) => item.ref === fileRef);
+    if (!descriptor) return { status: "not_found", fileRef };
     const solutions = mcpLocalReferences.get<unknown>(fileRef, "search-solutions");
     const parsed = parseSearchSolutionImport(solutions);
     const input = { fileRef };

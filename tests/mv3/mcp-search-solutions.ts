@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createMcpSearchSolutionCapabilities } from "../../app/src/entries/offscreen/utils/mcpSearchSolutionCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 import { mcpLocalReferences } from "../../app/src/entries/offscreen/utils/mcpLocalReferences.ts";
+import { executeConfigurationCommand } from "../../app/src/entries/offscreen/utils/mcpConfigurationService.ts";
 
 let metadata: any = {
   defaultSolutionId: "solution-1",
@@ -99,6 +100,9 @@ const imported: any = await handler("ptpp.search_solutions.import")(importInput,
 assert.equal(imported.status, "executed");
 assert.equal(imported.result.importedCount, 1);
 
+const missingImport: any = await handler("ptpp.search_solutions.import")({ fileRef: "non-existent-ref" });
+assert.deepEqual(missingImport, { status: "not_found", fileRef: "non-existent-ref" });
+
 // A fileRef from another capability namespace must never be accepted as a
 // search-solution import, even when its payload happens to be an array.
 const wrongKindRef = mcpLocalReferences.put("backup", [{ name: "not a solution" }]);
@@ -107,6 +111,16 @@ await assert.rejects(
   /expired or does not match/,
 );
 mcpLocalReferences.remove(wrongKindRef.ref);
+
+// Direct UI/command-bus import from staged fileRef must import and consume the reference.
+const cmdImportRef = mcpLocalReferences.put("search-solutions", [{
+  name: "UI 暂存导入方案",
+  solutions: [{ id: "entry-cmd", siteId: "audiences", searchEntries: { "entry-cmd": { requestConfig: { params: { cat: 2 } } } } }],
+}]);
+const cmdImported: any = await executeConfigurationCommand("search_solutions.import", { fileRef: cmdImportRef.ref }, sendMessage);
+assert.equal(cmdImported.status, "executed");
+assert.equal(cmdImported.importedCount, 1);
+assert.equal(mcpLocalReferences.list("search-solutions").some((item) => item.ref === cmdImportRef.ref), false);
 
 const exportInput = { solutionIds: ["solution-1"] };
 const exportProposal: any = await handler("ptpp.search_solutions.export")(exportInput, request("ptpp.search_solutions.export", exportInput));

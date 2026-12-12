@@ -1050,6 +1050,15 @@
       "filterPlaceholder": "Filter by site name or url",
       "title": "Customize @:SetSearchSolution.solution"
     },
+    "import": {
+      "confirm": "Import",
+      "failed": "Failed to import search solutions. Please check the file contents.",
+      "invalidJson": "Invalid search solution JSON format.",
+      "stagedHint": "Staged locally. Confirm to import now, or let the MCP assistant import via the staged reference.",
+      "success": "Imported {0} search solution(s)",
+      "summary": "Parsed {0} search solution(s):",
+      "title": "Import Search Solutions"
+    },
     "newSolutionNamePrompt": "Please enter the new search plan name",
     "solution": "Search Solution",
     "spDialog": {

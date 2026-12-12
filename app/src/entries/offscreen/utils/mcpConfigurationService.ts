@@ -227,7 +227,10 @@ export async function executeConfigurationCommand(command: ConfigurationCommand,
     return { status: "executed", solutionId: copied.id };
   }
   if (command === "search_solutions.import") {
-    const solutions = parseSearchSolutionImport(value.solutions);
+    const rawSolutions = value.fileRef
+      ? mcpLocalReferences.get<unknown>(String(value.fileRef), "search-solutions")
+      : value.solutions;
+    const solutions = parseSearchSolutionImport(rawSolutions);
     const metadata = await read();
     metadata.solutions ??= {};
     const ids: string[] = [];
@@ -237,6 +240,7 @@ export async function executeConfigurationCommand(command: ConfigurationCommand,
       ids.push(id);
     }
     await save(metadata);
+    if (typeof value.fileRef === "string") mcpLocalReferences.remove(value.fileRef);
     return { status: "executed", importedCount: ids.length, solutionIds: ids };
   }
   const metadata = await read();

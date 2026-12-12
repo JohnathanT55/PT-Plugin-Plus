@@ -1050,6 +1050,15 @@
       "filterPlaceholder": "通过站点名称或 url 进行搜索",
       "title": "自定义 @:SetSearchSolution.solution"
     },
+    "import": {
+      "confirm": "确认导入",
+      "failed": "导入搜索方案失败，请检查文件内容",
+      "invalidJson": "导入文件不是有效的搜索方案 JSON 格式",
+      "stagedHint": "文件已在本地暂存，可直接确认导入，或由 MCP 助手通过暂存引用发起导入。",
+      "success": "成功导入 {0} 个搜索方案",
+      "summary": "共解析 {0} 个搜索方案：",
+      "title": "导入搜索方案"
+    },
     "newSolutionNamePrompt": "请输入新搜索方案名称",
     "solution": "搜索方案",
     "spDialog": {

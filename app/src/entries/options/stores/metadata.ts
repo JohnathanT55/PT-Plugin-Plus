@@ -489,8 +489,8 @@ export const useMetadataStore = defineStore("metadata", {
       return await sendMessage("executePtpCommand", { command: "search_solutions.copy", input: { solutionId, name }, source: "ui" } as any);
     },
 
-    async importSearchSolutions(solutions: unknown) {
-      return await sendMessage("executePtpCommand", { command: "search_solutions.import", input: { solutions }, source: "ui" } as any);
+    async importSearchSolutions(solutions: unknown, fileRef?: string) {
+      return await sendMessage("executePtpCommand", { command: "search_solutions.import", input: fileRef ? { fileRef } : { solutions }, source: "ui" } as any);
     },
 
     async exportSearchSolutions(solutionIds: TSolutionKey[]) {
