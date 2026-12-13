@@ -39,23 +39,20 @@ const npmjsPrefix = "https://www.npmjs.com/package/";
 Object.entries({ ...dependencies, ...devDependencies }).forEach((value) => {
   const [name, version] = value;
 
-  technologyData.value[name] ??= {
-    name,
-    version: "",
-    url: `${npmjsPrefix}${name}`,
-  };
-
-  if (
-    technologyData.value[name].version !== version &&
-    (technologyData.value[name].url ?? "").startsWith(npmjsPrefix)
-  ) {
-    axios
-      .get(`https://registry.npmjs.org/${name}`)
+  const packageUrl = `${npmjsPrefix}${name}`;
+  technologyData.value[name] ??= { name, version: "", url: packageUrl };
+  const entry = technologyData.value[name];
+  const needsHomepage = entry.version !== version && (entry.url ?? "").startsWith(npmjsPrefix);
+  // The bundled version and package link must work even if npm is offline.
+  entry.version = version;
+  if (needsHomepage) {
+    void axios
+      .get(`https://registry.npmjs.org/${name}`, { timeout: 5_000 })
       .then(({ data }) => {
-        technologyData.value[name].url = data?.homepage ?? `${npmjsPrefix}${name}`;
+        if (typeof data?.homepage === "string" && /^https?:\/\//i.test(data.homepage)) entry.url = data.homepage;
       })
-      .finally(() => {
-        technologyData.value[name].version = version;
+      .catch(() => {
+        entry.url = packageUrl;
       });
   }
 });
