@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  createRuntimeBuildChecker,
   RUNTIME_RELOAD_RETRY_MS,
   parseBuildInfo,
   parseReloadRecord,
@@ -40,5 +41,26 @@ assert.deepEqual(
   [`${options}#/search-entity?flush=1`, `${options}#/settings/backup`],
   "only this extension's options pages are reopened, once each",
 );
+
+// An old offscreen document can wake a worker that has already been updated.
+for (const oldFirst of [false, true]) {
+  let reads = 0;
+  let reloads = 0;
+  const check = createRuntimeBuildChecker("new", async () => {
+    reads++;
+    return "new";
+  }, async (running, installed) => {
+    assert.equal(running, "old");
+    assert.equal(installed, "new");
+    reloads++;
+    return true;
+  });
+  const results = await Promise.all([check(oldFirst ? "old" : "new"), check(oldFirst ? "new" : "old"), check("old")]);
+  assert.deepEqual(results.map((result) => result.reloading), [oldFirst, !oldFirst, true]);
+  assert.equal(reads, 1);
+  assert.equal(reloads, 1);
+  assert.equal((await check()).reloading, false);
+  assert.equal(reads, 2, "a later check must read the current build again");
+}
 
 console.log("Runtime update detection tests passed.");

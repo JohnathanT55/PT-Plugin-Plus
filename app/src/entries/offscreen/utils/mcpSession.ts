@@ -96,6 +96,7 @@ export class McpSessionManager<Config> {
   private async run(generation: SessionGeneration<Config>): Promise<void> {
     const signal = generation.controller.signal;
     let failureCount = 0;
+    let reopenedSincePoll = false;
     while (this.current(generation)) {
       try {
         if (!generation.session) {
@@ -117,10 +118,17 @@ export class McpSessionManager<Config> {
           if (this.transport.isSessionGone(error)) {
             generation.session = undefined;
             newReadyPromise(generation);
+            // The bridge is reachable again. Do not wait out a second offline
+            // backoff before opening. Repeated missing sessions still back off.
+            if (!reopenedSincePoll) {
+              reopenedSincePoll = true;
+              continue;
+            }
           }
           throw error;
         }
         if (!this.current(generation)) break;
+        reopenedSincePoll = false;
         failureCount = 0;
         if (request) {
           const result = await this.transport.execute(request, signal);

@@ -124,6 +124,27 @@ export async function reloadForInstalledBuild(runningBuildId: string | undefined
   return true;
 }
 
+/** Share disk I/O and reloads, never the verdict for a different running build. */
+export function createRuntimeBuildChecker(
+  workerBuildId: string,
+  read = readInstalledBuildId,
+  reload = reloadForInstalledBuild,
+) {
+  let reading: Promise<string | undefined> | undefined;
+  let reloading: Promise<boolean> | undefined;
+  return async (runningBuildId = workerBuildId) => {
+    reading ??= read().finally(() => { reading = undefined; });
+    const installedBuildId = await reading;
+    if (!installedBuildId || installedBuildId === runningBuildId) {
+      return { installedBuildId, reloading: false };
+    }
+    reloading ??= reload(runningBuildId, installedBuildId)
+      .catch(() => false)
+      .finally(() => { reloading = undefined; });
+    return { installedBuildId, reloading: await reloading };
+  };
+}
+
 /** Called by the new service worker after a reload this module requested. */
 export async function reopenPagesAfterRuntimeReload(): Promise<void> {
   const record = await readReloadRecord();

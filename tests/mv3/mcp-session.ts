@@ -96,6 +96,20 @@ function makeTransport() {
 
 {
   const test = makeTransport();
+  const manager = new McpSessionManager({ ...test.transport, retryDelayMs: 60_000 });
+  await manager.configure("restart", "restart");
+  test.polls[0].reply.reject("gone");
+  await until(() => test.opens.length === 2 && test.polls.length === 2);
+  const current = await manager.configure("restart", "restart");
+  assert.equal(current?.sessionId, "restart-2", "a reachable restarted bridge does not incur another backoff");
+  test.polls[1].reply.reject("gone");
+  await sleep(10);
+  assert.equal(test.opens.length, 2, "repeated missing sessions cannot start a tight loop");
+  manager.stop();
+}
+
+{
+  const test = makeTransport();
   const handler = deferred<IMcpToolResult>();
   const manager = new McpSessionManager({ ...test.transport, execute: () => handler.promise });
   await manager.configure("first", "first");

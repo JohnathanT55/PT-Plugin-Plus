@@ -8,7 +8,7 @@ type McpBridgeModule = typeof import("./mcpBridge.ts");
 const MAX_BUFFERED_PAGE_CONTEXTS = 32;
 
 let bridgePromise: Promise<McpBridgeModule> | null = null;
-let mcpEnabledCache = false;
+let syncRevision = 0;
 const bufferedPageContexts = new Map<string, IMcpPageContextRegistration>();
 
 async function readMcpConfig(): Promise<IConfigPiniaStorageSchema | undefined> {
@@ -44,17 +44,39 @@ function bufferPageContext(data: IMcpPageContextRegistration): void {
 }
 
 function loadBridge(): Promise<McpBridgeModule> {
-  bridgePromise ??= import("./mcpBridge.ts").then(async (mod) => {
-    if (bufferedPageContexts.size > 0) {
-      const pending = [...bufferedPageContexts.values()];
-      bufferedPageContexts.clear();
-      for (const item of pending) {
+  bridgePromise ??= import("./mcpBridge.ts")
+    .then(async (mod) => {
+      for (const [key, item] of bufferedPageContexts) {
         await mod.mcpBridgeRuntime.setPageContext(item);
+        bufferedPageContexts.delete(key);
       }
-    }
-    return mod;
-  });
+      return mod;
+    })
+    .catch((error) => {
+      bridgePromise = null;
+      throw error;
+    });
   return bridgePromise;
+}
+
+// Startup can fail before the session manager has started its own recovery timer.
+// A config change supersedes earlier reads and retries, including a pending import.
+async function syncBridgeConfig(): Promise<void> {
+  const revision = ++syncRevision;
+  for (let attempt = 0; revision === syncRevision; attempt++) {
+    try {
+      const config = await readMcpConfig();
+      if (revision !== syncRevision || (config?.mcp?.enabled !== true && !bridgePromise)) return;
+      const bridge = await loadBridge();
+      if (revision !== syncRevision) return;
+      await bridge.mcpBridgeRuntime.syncSessionConfig();
+      return;
+    } catch (error) {
+      if (revision !== syncRevision) return;
+      if (attempt >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+    }
+  }
 }
 
 onMessage("stageMcpLocalReference", async ({ data }) =>
@@ -77,8 +99,7 @@ onMessage("getMcpOperations", async ({ data }) => (await loadBridge()).mcpBridge
 onMessage("getMcpBridgeStatus", async (): Promise<IMcpBridgeStatus> => {
   if (!bridgePromise) {
     const config = await readMcpConfig();
-    mcpEnabledCache = config?.mcp?.enabled === true;
-    if (!mcpEnabledCache) {
+    if (config?.mcp?.enabled !== true) {
       return {
         enabled: false,
         connected: false,
@@ -90,14 +111,9 @@ onMessage("getMcpBridgeStatus", async (): Promise<IMcpBridgeStatus> => {
   return await (await loadBridge()).mcpBridgeRuntime.getBridgeStatus();
 });
 onMessage("testMcpBridge", async () => await (await loadBridge()).mcpBridgeRuntime.testBridge());
-onMessage("syncMcpBridgeConfig", async () => {
-  const config = await readMcpConfig();
-  mcpEnabledCache = config?.mcp?.enabled === true;
-  if (!mcpEnabledCache && !bridgePromise) return;
-  await (await loadBridge()).mcpBridgeRuntime.syncSessionConfig();
-});
+onMessage("syncMcpBridgeConfig", syncBridgeConfig);
 onMessage("setMcpPageContext", async ({ data }) => {
-  if (bridgePromise || mcpEnabledCache) {
+  if (bridgePromise) {
     await (await loadBridge()).mcpBridgeRuntime.setPageContext(data);
     return;
   }
@@ -112,14 +128,5 @@ onMessage("clearMcpSearchViewFilter", async ({ data }) => {
   return await (await bridgePromise).mcpBridgeRuntime.clearSearchViewFilter(data);
 });
 
-// Clear stale batch progress indicator and inspect config once without loading MCP when disabled.
 void sendMessage("setMcpUserDataRefreshProgress", null).catch(() => undefined);
-void readMcpConfig()
-  .then((config) => {
-    mcpEnabledCache = config?.mcp?.enabled === true;
-    if (mcpEnabledCache) {
-      return loadBridge().then((mod) => mod.mcpBridgeRuntime.syncSessionConfig());
-    }
-    return undefined;
-  })
-  .catch(() => undefined);
+void syncBridgeConfig().catch(() => console.warn("[PTPP MV3] MCP bridge startup failed"));

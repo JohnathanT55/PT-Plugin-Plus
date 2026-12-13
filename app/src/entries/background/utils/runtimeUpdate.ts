@@ -2,25 +2,11 @@ import { onMessage } from "@/messages.ts";
 import {
   RUNTIME_BUILD_CHECK_ALARM,
   RUNTIME_BUILD_CHECK_INTERVAL_MINUTES,
-  readInstalledBuildId,
-  reloadForInstalledBuild,
+  createRuntimeBuildChecker,
   reopenPagesAfterRuntimeReload,
 } from "@/shared/runtimeUpdate.ts";
 
-let checking: Promise<{ installedBuildId?: string; reloading: boolean }> | undefined;
-
-/** Compare a running build (this worker by default) with the installed one. */
-async function checkRuntimeBuild(runningBuildId: string = __BUILD_ID__) {
-  if (checking) return checking;
-  checking = (async () => {
-    const installedBuildId = await readInstalledBuildId();
-    const reloading = await reloadForInstalledBuild(runningBuildId, installedBuildId).catch(() => false);
-    return { installedBuildId, reloading };
-  })().finally(() => {
-    checking = undefined;
-  });
-  return checking;
-}
+const checkRuntimeBuild = createRuntimeBuildChecker(__BUILD_ID__);
 
 onMessage("checkRuntimeBuild", async ({ data }) => {
   const running = typeof data?.runningBuildId === "string" ? data.runningBuildId : __BUILD_ID__;
