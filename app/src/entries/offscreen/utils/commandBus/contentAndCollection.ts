@@ -2,8 +2,8 @@ import { sendMessage } from "@/messages.ts";
 import type { TMcpCommandName } from "@/shared/mcpBridge.ts";
 import { executeBrowserCommand } from "@/shared/mcpBrowserCommands.ts";
 import type { IMetadataPiniaStorageSchema, ISearchData } from "@/shared/types.ts";
-import type { ITorrent, TSiteID } from "@ptd/site";
-import { commandInput, commandString, commandStrings } from "./helpers.ts";
+import type { TSiteID } from "@ptd/site";
+import { commandCollectionTorrent, commandInput, commandString, commandStrings } from "./helpers.ts";
 
 export async function executeContentAndCollectionCommand(
   command: TMcpCommandName,
@@ -104,13 +104,7 @@ export async function executeContentAndCollectionCommand(
     case "collections.remove":
       return { handled: true, result: await sendMessage("removePtppCollectionItems", { links: commandStrings(value, "links") }) };
     case "collections.toggle": {
-      const torrent =
-        value.torrent && typeof value.torrent === "object" && !Array.isArray(value.torrent)
-          ? (value.torrent as ITorrent)
-          : undefined;
-      if (!torrent || typeof torrent.site !== "string" || typeof torrent.id !== "string" || typeof torrent.title !== "string") {
-        throw new Error("torrent is invalid");
-      }
+      const torrent = commandCollectionTorrent(value.torrent);
       const detailUrl = typeof value.detailUrl === "string" ? value.detailUrl.trim().slice(0, 2_000) : undefined;
       const groupId = typeof value.groupId === "string" ? value.groupId.trim().slice(0, 200) : undefined;
       return {

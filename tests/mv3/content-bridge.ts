@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { ContentReferenceStore } from "../../app/src/entries/shared/contentBridge.ts";
+import { commandCollectionTorrent } from "../../app/src/entries/offscreen/utils/commandBus/helpers.ts";
 import { createMcpContentCapabilities } from "../../app/src/entries/offscreen/utils/mcpContentCapabilities.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
+
+const detail = { site: "monikadesign", title: "Fixture S03", url: "https://tracker.invalid/torrents/5709" };
+for (const id of [5709, "5709", "abc-123"]) {
+  const torrent = { ...detail, id };
+  assert.deepEqual(commandCollectionTorrent(torrent), torrent, "favorites preserve numeric and string torrent IDs");
+}
+for (const id of [undefined, null, false, {}, [], NaN, Infinity]) {
+  assert.throws(() => commandCollectionTorrent({ ...detail, id }), /torrent is invalid/);
+}
 
 const ids = ["ref-1", "ref-2", "ref-3"];
 const store = new ContentReferenceStore(() => ids.shift() ?? "ref-next");

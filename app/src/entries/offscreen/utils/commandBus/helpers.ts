@@ -1,5 +1,6 @@
 import type { TMcpCommandName } from "@/shared/mcpBridge.ts";
 import type { IDownloadTorrentOption } from "@/shared/types.ts";
+import type { ITorrent } from "@ptd/site";
 
 export const commandSummaries: Record<TMcpCommandName, string> = {
   "sites.open": "打开站点页面",
@@ -85,6 +86,18 @@ export function commandStrings(input: Record<string, unknown>, key: string, maxI
   ];
   if (!result.length || result.length > maxItems) throw new Error(`${key} must contain 1-${maxItems} items`);
   return result;
+}
+
+export function commandCollectionTorrent(value: unknown): ITorrent {
+  const torrent = commandInput(value);
+  if (
+    typeof torrent.site !== "string" ||
+    (typeof torrent.id !== "string" && !Number.isFinite(torrent.id)) ||
+    typeof torrent.title !== "string"
+  ) {
+    throw new Error("torrent is invalid");
+  }
+  return value as ITorrent;
 }
 
 export function commandDownloadItems(input: Record<string, unknown>): IDownloadTorrentOption[] {
