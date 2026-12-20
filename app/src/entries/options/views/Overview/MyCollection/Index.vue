@@ -753,10 +753,6 @@ onBeforeUnmount(() => clearMcpPageState("collection"));
   padding: 8px !important;
 }
 
-.ptpp-collection-table :deep(tbody .v-data-table__tr.ptpp-selected-row .v-data-table__td) {
-  background: var(--ptpp-table-active) !important;
-}
-
 @media (max-width: 960px) {
   .ptpp-collection-toolbar {
     align-items: stretch;

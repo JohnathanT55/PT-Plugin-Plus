@@ -626,7 +626,10 @@ try {
       const transaction = database.transaction("download_history", "readwrite");
       transaction.onerror = () => reject(transaction.error);
       transaction.oncomplete = () => resolve(true);
-      transaction.objectStore("download_history").put(${JSON.stringify(syntheticDownloadHistory)});
+      const store = transaction.objectStore("download_history");
+      const row = ${JSON.stringify(syntheticDownloadHistory)};
+      store.put(row);
+      store.put({ ...row, id: row.id + 1, downloadAt: row.downloadAt + 1 });
     };
   })`);
   await navigate("/download-history", false);
@@ -669,6 +672,28 @@ try {
     downloadHistoryLayout.titleClientWidth < downloadHistoryLayout.titleScrollWidth,
     "long download history title did not yield space through truncation",
     downloadHistoryLayout,
+  );
+
+  session.label = "download-history-selection";
+  await session.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  const historyRows = `[...document.querySelectorAll('.download-history-table tbody tr.v-data-table__tr')].slice(0, 2)`;
+  await waitFor(`${historyRows}.length === 2`, "two selectable history rows");
+  const rowColors = `${historyRows}.map(row => getComputedStyle(row.cells[0]).backgroundColor)`;
+  const initialColors = await evaluate(rowColors);
+  assert(initialColors[0] !== initialColors[1], "history rows start with alternating backgrounds", initialColors);
+  const toggleRows = `${historyRows}.forEach(row => row.querySelector('input[type="checkbox"]').click())`;
+  await evaluate(toggleRows);
+  await waitFor(
+    `${historyRows}.every(row => row.querySelector('input:checked') && [...row.cells].every(cell => {
+      const color = getComputedStyle(cell).backgroundColor;
+      return color === ${rowColors}[0] && !${JSON.stringify(initialColors)}.includes(color);
+    }))`,
+    "both checked rows to share a distinct highlight across all cells",
+  );
+  await evaluate(toggleRows);
+  await waitFor(
+    `${rowColors}.every((color, i) => color === ${JSON.stringify(initialColors)}[i])`,
+    "unchecking rows to restore alternating backgrounds",
   );
 
   session.label = "full-route-matrix";

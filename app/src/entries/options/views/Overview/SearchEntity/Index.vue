@@ -779,10 +779,6 @@ const mcpCustomKeySort = computed(() => {
   background: var(--ptpp-table-stripe);
 }
 
-.ptpp-search-card :deep(#ptpp-search-entity-table tbody .v-data-table__tr.ptpp-selected-row .v-data-table__td) {
-  background: var(--ptpp-table-active) !important;
-}
-
 .ptpp-search-card :deep(#ptpp-search-entity-table .ptpp-responsive-action-column) {
   box-shadow: -1px 0 var(--ptpp-divider);
   white-space: nowrap;

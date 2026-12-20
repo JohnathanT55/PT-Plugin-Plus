@@ -12,6 +12,31 @@
   }
 }
 
+// Dialog tables are teleported outside #ptpp, including the site toolbar's virtual list.
+.v-data-table {
+  --ptpp-table-active: #b3e5fc;
+  --ptpp-table-selected-hover-solid: #a8ddf5;
+
+  &.v-theme--dark {
+    --ptpp-table-active: #4c1a03;
+    --ptpp-table-selected-hover-solid: #5a2105;
+  }
+}
+
+// Only the selection column counts. Other cells may contain independent switches.
+:is(#ptpp, .v-overlay-container) .v-data-table tbody > tr:is(
+  .ptpp-selected-row,
+  :has(> .v-data-table__td--select-row input:checked)
+) {
+  > td {
+    background: var(--ptpp-table-active) !important;
+  }
+
+  &:hover > td {
+    background: var(--ptpp-table-selected-hover-solid) !important;
+  }
+}
+
 .table-no-ext-padding {
   .v-data-table__td {
     padding: 0 4px !important;

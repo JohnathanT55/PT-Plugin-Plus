@@ -73,6 +73,7 @@ assert.deepEqual(measureHorizontalOverflow(1400, 800, 900), {
 assert.equal(measureHorizontalOverflow(-20, -10, -5).scrollLeft, 0);
 
 const mainScss = readFileSync("app/src/entries/options/main.scss", "utf8");
+const sharedScss = readFileSync("app/src/entries/shared/common.scss", "utf8");
 const appSource = readFileSync("app/src/entries/options/App.vue", "utf8");
 const responsiveTableSource = readFileSync(
   "app/src/entries/options/components/ResponsiveDataTable.vue",
@@ -84,6 +85,11 @@ assert.doesNotMatch(
   "browser zoom must not be blocked by an app-level warning",
 );
 assert.match(mainScss, /--ptpp-table-hover-solid:/, "solid hover token is required");
+assert.match(
+  sharedScss,
+  /:has\(> \.v-data-table__td--select-row input:checked\)/,
+  "shared table highlighting must follow the row selector, not unrelated switches",
+);
 assert.match(
   mainScss,
   /\.ptpp-responsive-action-column[\s\S]*?z-index:/,
