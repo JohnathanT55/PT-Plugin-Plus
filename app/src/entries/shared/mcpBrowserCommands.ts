@@ -3,8 +3,11 @@ const optionRoutes = new Set(["/", "/my-data", "/my-client", "/search-entity", "
 /** Shared by toolbar, context menu, omnibox and MCP; never accepts an arbitrary URL. */
 export async function executeBrowserCommand(send: SendMessage, command: string, input: Record<string, unknown>) {
   if (command === "browser.open_options") {
-    const path = typeof input.path === "string" ? input.path : "/";
-    if (!optionRoutes.has(path)) throw new Error("Unsupported options page");
+    // Preserve the current route on toolbar clicks. An explicit "/" still opens the home page.
+    const { path } = input;
+    if (path !== undefined && (typeof path !== "string" || !optionRoutes.has(path))) {
+      throw new Error("Unsupported options page");
+    }
     await send("openOptionsPage", path);
     return { status: "executed", path };
   }

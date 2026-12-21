@@ -3,7 +3,7 @@ import { onMessage, sendMessage } from "@/messages.ts";
 import { extStorage } from "@/storage.ts";
 import { patchExtStorage, serializedSetExtStorage } from "./storageQueue.ts";
 import type { IConfigPiniaStorageSchema } from "@/shared/types.ts";
-import { chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
+import { chooseOptionsPageTabToFocus, chooseReusableOptionsPageTab } from "@/shared/optionsPageNavigation.ts";
 import { MCP_USER_DATA_REFRESH_PROGRESS_KEY } from "@/shared/mcpUserDataRefreshProgress.ts";
 import { PAGE_CAPTURE_MESSAGE } from "@/shared/pageCapture.ts";
 
@@ -65,11 +65,9 @@ export async function openOptionsPage(
   if (url && typeof url !== "string") {
     url = url.path + (url.query ? "?" + stringify(url.query) : "");
   }
-  url ??= "/";
-
   const optionsPage = chrome.runtime.getURL("src/entries/options/index.html");
-  const targetUrl = optionsPage + "#" + url;
-  if (reuseExisting) {
+  const targetUrl = url === undefined ? undefined : optionsPage + "#" + url;
+  if (targetUrl === undefined || reuseExisting) {
     try {
       const optionsContexts = await chrome.runtime.getContexts({
         contextTypes: [chrome.runtime.ContextType.TAB],
@@ -87,17 +85,23 @@ export async function openOptionsPage(
         }
       }));
       const allTabs = (await chrome.tabs.query({})).filter((tab) => typeof tab.id === "number" && optionsTabIds.has(tab.id));
-      const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      const target = chooseReusableOptionsPageTab(allTabs, activeTabs[0]?.id);
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const target = targetUrl
+        ? chooseReusableOptionsPageTab(allTabs, activeTab?.id)
+        : chooseOptionsPageTabToFocus(allTabs, activeTab);
       if (target?.id !== undefined) {
-        await chrome.tabs.update(target.id, { url: targetUrl, active: true });
-        if (target.windowId !== undefined) await chrome.windows.update(target.windowId, { focused: true });
+        await chrome.tabs.update(target.id, targetUrl ? { url: targetUrl, active: true } : { active: true });
+        if (target.windowId !== undefined && target.windowId !== activeTab?.windowId) {
+          // A window focus failure must not open another tab after activation succeeded.
+          await chrome.windows.update(target.windowId, { focused: true }).catch(() => undefined);
+        }
         return;
       }
     } catch {
-      // If tab discovery is unavailable, preserve the normal open-new-page behavior.
+      // The tab may have closed, or this browser may not support context discovery.
     }
   }
+  if (targetUrl === undefined) return chrome.runtime.openOptionsPage();
   await chrome.tabs.create({ url: targetUrl });
 }
 
