@@ -25,10 +25,11 @@ const sendMessage = async (type: string, data?: unknown): Promise<any> => {
     ...Array.from({ length: 60 }, (_, index) => ({ id: `hash-${index + 2}`, name: `Torrent ${index + 2}`, status: "seeding", progress: 1, size: index + 100 })),
   ] };
   if (type === "getDownloadBatchStatus") return data === "batch-1" ? {
-    id: "batch-1", createdAt: 100, intervalSeconds: 2, currentIndex: 2, totalCount: 2,
-    successCount: 1, failedCount: 1, status: "completed", results: [
+    id: "batch-1", createdAt: 100, intervalSeconds: 2, currentIndex: 3, totalCount: 3,
+    successCount: 1, failedCount: 1, duplicateCount: 1, status: "completed", results: [
       { index: 0, downloadId: 42, downloadStatus: "completed" },
       { index: 1, downloadId: 43, downloadStatus: "failed", errorMessage: "request https://private.example/api failed for /private/movie-folder token=fixture-secret" },
+      { index: 2, downloadId: 44, downloadStatus: "duplicate" },
     ],
   } : undefined;
   if (type === "listDownloadBatchStatus") return { items: [{ id: "batch-1" }], total: 1, offset: 0, limit: 25 };
@@ -54,6 +55,8 @@ assert.equal(batchStatus.status.id, "batch-1");
 assert.equal(batchStatus.status.status, "completed", "batch completion is not an all-success claim");
 assert.equal(batchStatus.status.successCount, 1);
 assert.equal(batchStatus.status.failedCount, 1);
+assert.equal(batchStatus.status.duplicateCount, 1);
+assert.equal(batchStatus.status.results[2].downloadStatus, "duplicate");
 assert.equal(batchStatus.status.results[0].downloadStatus, "completed");
 assert.equal(batchStatus.status.results[1].downloadStatus, "failed");
 assert.equal(typeof batchStatus.status.results[1].errorMessage, "string");

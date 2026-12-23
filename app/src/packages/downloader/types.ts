@@ -212,6 +212,7 @@ export interface CAddTorrentOptions {
 
 export interface CAddTorrentResult {
   success: boolean; // 是否添加成功
+  duplicate?: boolean; // 下载器明确返回已有相同任务，未新增
   message?: any; // 错误信息
   id?: string; // 添加成功后返回的种子ID
 }

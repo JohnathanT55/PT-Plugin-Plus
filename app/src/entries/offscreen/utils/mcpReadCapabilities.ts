@@ -222,6 +222,7 @@ function projectDownloadBatchStatus(input: unknown) {
     ...(typeof value.currentIndex === "number" && Number.isSafeInteger(value.currentIndex) ? { currentIndex: value.currentIndex } : {}),
     ...(typeof value.totalCount === "number" && Number.isSafeInteger(value.totalCount) ? { totalCount: value.totalCount } : {}),
     ...(typeof value.successCount === "number" && Number.isSafeInteger(value.successCount) ? { successCount: value.successCount } : {}),
+    ...(typeof value.duplicateCount === "number" && Number.isSafeInteger(value.duplicateCount) ? { duplicateCount: value.duplicateCount } : {}),
     ...(typeof value.failedCount === "number" && Number.isSafeInteger(value.failedCount) ? { failedCount: value.failedCount } : {}),
     ...(typeof value.status === "string" ? { status: value.status.slice(0, 40) } : {}),
     results,

@@ -337,6 +337,7 @@ async function createKeepUploadTask() {
       downloadOptions,
       items: verifiedList.map((item) => ({
         site: item.data.site,
+        id: item.data.id,
         title: item.data.title || "",
         subTitle: item.data.subTitle,
         category: item.data.category,

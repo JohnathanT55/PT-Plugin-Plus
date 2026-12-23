@@ -104,7 +104,9 @@ async function downloadLinkPush(
       const messageName =
         result.downloadStatus === "failed"
           ? "notificationSendLinkToDownloaderFailure"
-          : "notificationSendLinkToDownloaderSuccess";
+          : result.downloadStatus === "duplicate"
+            ? "notificationSendLinkToDownloaderDuplicate"
+            : "notificationSendLinkToDownloaderSuccess";
 
       chrome.notifications.create({
         type: "basic",

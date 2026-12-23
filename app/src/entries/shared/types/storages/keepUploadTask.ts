@@ -2,7 +2,7 @@
  * 辅种任务相关类型定义
  */
 
-import type { TSiteID } from "@ptd/site";
+import type { ITorrent, TSiteID } from "@ptd/site";
 import type { TDownloaderKey } from "./metadata.ts";
 import type { CAddTorrentOptions } from "@ptd/downloader";
 
@@ -13,6 +13,7 @@ export type TKeepUploadTaskKey = string;
  */
 export interface IKeepUploadTaskItem {
   site: TSiteID; // 站点id
+  id?: ITorrent["id"]; // 站点种子 ID，旧任务可能没有保存
   title: string; // 标题
   subTitle?: string; // 副标题
   category?: string | number; // 分类（用于展开下载路径和标签模板）

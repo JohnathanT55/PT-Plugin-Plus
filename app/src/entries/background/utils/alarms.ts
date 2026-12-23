@@ -90,7 +90,7 @@ async function executeDurableTask(task: IDurableTask<TDurableTaskPayload>): Prom
   await setupOffscreenDocument();
   const { downloadId, downloadOption } = task.payload;
   const history = await sendMessage("getDownloadHistoryById", downloadId).catch(() => undefined);
-  if (history?.downloadStatus === "completed") {
+  if (history?.downloadStatus === "completed" || history?.downloadStatus === "duplicate") {
     return;
   }
 

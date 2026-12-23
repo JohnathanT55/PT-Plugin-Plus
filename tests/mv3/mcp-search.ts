@@ -5,6 +5,7 @@ import { resolveSearchSolution } from "../../app/src/entries/shared/searchPlan.t
 import { EResultParseStatus } from "../../app/src/packages/site/types/base.ts";
 import { McpConfirmationStore } from "../../app/src/entries/offscreen/utils/mcpConfirmation.ts";
 import { compareSearchValues, matchesSearchFilters, sortSearchRows } from "../../app/src/entries/shared/searchView.ts";
+import { buildReseedDownloadTorrent, resolveReseedTorrentId } from "../../app/src/entries/shared/reseedTorrent.ts";
 
 const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
@@ -590,11 +591,47 @@ function createHarness(options: Record<string, unknown> = {}, search?: (input: a
   assert.equal(task.id, created.taskId);
   assert.equal(task.downloadOptions.downloaderId, "qb-fixture");
   assert.equal(task.downloadOptions.savePath, "/seed-root");
+  assert.deepEqual(
+    task.items.map((item: any) => buildReseedDownloadTorrent(item).id),
+    [1, 2],
+    "reseed tasks keep the original site IDs through dispatch",
+  );
+  const dispatched = buildReseedDownloadTorrent(task.items[0]);
+  assert.equal(dispatched.url, fixture(1, "", 0).url);
+  assert.equal(dispatched.link, fixture(1, "", 0).link);
   assert.deepEqual(task.items.map((item: any) => item.title), ["Film BluRay 1080p", "Film BluRay 2160p"]);
   const replay = await h.call("ptpp.reseed.create", input, { confirmationToken: approved });
   assert.notEqual(replay.status, "executed");
   assert.equal(h.reseedTasks.size, 1, "an old approval cannot create another task");
   assert.equal(h.calls.filter((call) => call.type === "executePtpCommand" && call.data.command === "reseed.create").length, 1);
+}
+
+{
+  const legacyItem = {
+    site: "hdsky",
+    title: "Fixture",
+    size: 100,
+    link: "https://fixture.invalid/details.php?id=283473&hit=1",
+    url: "https://fixture.invalid/download.php?id=99",
+  };
+  const torrent = buildReseedDownloadTorrent(legacyItem);
+  assert.equal(torrent.id, "283473", "recover old reseed IDs from the detail link only");
+  assert.equal(torrent.url, legacyItem.link);
+  assert.equal(torrent.link, legacyItem.url);
+  for (const id of [0, 123, "00123", "opaque-id"]) {
+    assert.equal(buildReseedDownloadTorrent({ ...legacyItem, id }).id, id, "preserve stored IDs and their types");
+  }
+  assert.equal(resolveReseedTorrentId("unknown", legacyItem.link), "283473");
+  for (const link of [
+    "",
+    "invalid",
+    legacyItem.url,
+    "https://fixture.invalid/details.php?id=1&id=2",
+    "https://fixture.invalid/details.php?id=invalid",
+    "ftp://fixture.invalid/details.php?id=123",
+  ]) {
+    assert.equal(buildReseedDownloadTorrent({ ...legacyItem, link }).id, undefined);
+  }
 }
 
 {

@@ -6,6 +6,7 @@ import {
   getReseedTaskRevisions,
   reseedBaseTarget,
 } from "@/shared/reseedRevision.ts";
+import { buildReseedDownloadTorrent } from "@/shared/reseedTorrent.ts";
 import type {
   IConfigPiniaStorageSchema,
   IDownloadTorrentOption,
@@ -16,7 +17,7 @@ import type {
 import { copyTextToClipboard } from "../clipboardText.ts";
 import { commandDownloadItems, commandString, commandStrings } from "./helpers.ts";
 
-async function retryDownloadItems(value: Record<string, unknown>) {
+async function submitDownloadItems(value: Record<string, unknown>, background = false) {
   const items = commandDownloadItems(value);
   const intervalSeconds = value.intervalSeconds === undefined ? undefined : Number(value.intervalSeconds);
   if (intervalSeconds !== undefined && (!Number.isInteger(intervalSeconds) || intervalSeconds < 0 || intervalSeconds > 86_400)) {
@@ -24,28 +25,31 @@ async function retryDownloadItems(value: Record<string, unknown>) {
   }
   const config = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema | undefined;
   const interval = intervalSeconds ?? Math.max(0, Number(config?.download?.batchDownloadInterval ?? 0));
-  if (config?.download?.enableBackgroundDownload === true) {
+  if (background || config?.download?.enableBackgroundDownload === true) {
     const queued = (await sendMessage("queueDownloadBatch", {
       items,
       intervalSeconds: interval,
     } satisfies IQueueDownloadBatchRequest)) as { batchId?: string; totalCount?: number } | undefined;
+    if (!queued?.batchId) throw new Error("Download batch was not queued");
     return {
       status: "queued",
-      batchId: queued?.batchId,
-      totalCount: queued?.totalCount ?? items.length,
+      batchId: queued.batchId,
+      totalCount: queued.totalCount ?? items.length,
       pendingCount: items.length,
     };
   }
   let successCount = 0;
+  let duplicateCount = 0;
   let pendingCount = 0;
   let failedCount = 0;
   for (const [index, item] of items.entries()) {
     if (index > 0 && interval > 0) await new Promise((resolve) => setTimeout(resolve, interval * 1_000));
     try {
-      const result = (await sendMessage("downloadTorrent", item)) as { downloadStatus?: string } | undefined;
-      if (result?.downloadStatus === "failed") failedCount += 1;
-      else if (result?.downloadStatus === "pending") pendingCount += 1;
-      else successCount += 1;
+      const { downloadStatus } = await sendMessage("downloadTorrent", item);
+      if (downloadStatus === "completed") successCount += 1;
+      else if (downloadStatus === "duplicate") duplicateCount += 1;
+      else if (downloadStatus === "pending" || downloadStatus === "downloading") pendingCount += 1;
+      else failedCount += 1;
     } catch {
       failedCount += 1;
     }
@@ -54,6 +58,7 @@ async function retryDownloadItems(value: Record<string, unknown>) {
     status: failedCount ? "partial_failure" : "executed",
     totalCount: items.length,
     successCount,
+    duplicateCount,
     pendingCount,
     failedCount,
   };
@@ -64,55 +69,8 @@ export async function executeDownloadsAndReseedCommand(
   value: Record<string, unknown>,
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
   switch (command) {
-    case "downloads.submit": {
-      const items = commandDownloadItems(value);
-      const intervalSeconds = value.intervalSeconds === undefined ? undefined : Number(value.intervalSeconds);
-      if (intervalSeconds !== undefined && (!Number.isInteger(intervalSeconds) || intervalSeconds < 0 || intervalSeconds > 86_400)) {
-        throw new Error("intervalSeconds must be an integer from 0 to 86400");
-      }
-      const config = (await sendMessage("getExtStorage", "config")) as IConfigPiniaStorageSchema | undefined;
-      const interval = intervalSeconds ?? Math.max(0, Number(config?.download?.batchDownloadInterval ?? 0));
-      if (value.background === true || config?.download?.enableBackgroundDownload === true) {
-        const queued = (await sendMessage("queueDownloadBatch", {
-          items,
-          intervalSeconds: interval,
-        } satisfies IQueueDownloadBatchRequest)) as { batchId?: string; totalCount?: number } | undefined;
-        if (!queued?.batchId) throw new Error("Download batch was not queued");
-        return {
-          handled: true,
-          result: {
-            status: "queued",
-            batchId: queued.batchId,
-            totalCount: queued.totalCount ?? items.length,
-            pendingCount: items.length,
-          },
-        };
-      }
-      let successCount = 0;
-      let pendingCount = 0;
-      let failedCount = 0;
-      for (const [index, item] of items.entries()) {
-        if (index > 0 && interval > 0) await new Promise((resolve) => setTimeout(resolve, interval * 1_000));
-        try {
-          const result = (await sendMessage("downloadTorrent", item)) as { downloadStatus?: string } | undefined;
-          if (result?.downloadStatus === "failed") failedCount += 1;
-          else if (result?.downloadStatus === "pending") pendingCount += 1;
-          else successCount += 1;
-        } catch {
-          failedCount += 1;
-        }
-      }
-      return {
-        handled: true,
-        result: {
-          status: failedCount ? "partial_failure" : "executed",
-          totalCount: items.length,
-          successCount,
-          pendingCount,
-          failedCount,
-        },
-      };
-    }
+    case "downloads.submit":
+      return { handled: true, result: await submitDownloadItems(value, value.background === true) };
     case "download_history.delete": {
       const downloadId = Number(commandString(value, "downloadId", 240));
       if (!Number.isSafeInteger(downloadId) || downloadId < 0) {
@@ -125,7 +83,7 @@ export async function executeDownloadsAndReseedCommand(
       await sendMessage("clearDownloadHistory", undefined);
       return { handled: true, result: { status: "executed" } };
     case "download_history.retry":
-      return { handled: true, result: await retryDownloadItems(value) };
+      return { handled: true, result: await submitDownloadItems(value) };
     case "reseed.create": {
       const task = value.task as IKeepUploadTask | undefined;
       if (!task || typeof task.id !== "string" || !Array.isArray(task.items) || !task.items.length) {
@@ -333,19 +291,12 @@ export async function executeDownloadsAndReseedCommand(
           }
         }
         return {
-          torrent: {
-            site: item.site,
-            title: item.title,
-            subTitle: item.subTitle,
-            link: item.url,
-            url: item.link,
-            size: item.size,
-          },
+          torrent: buildReseedDownloadTorrent(item),
           downloaderId,
           addTorrentOptions,
         };
       });
-      const result = await retryDownloadItems({ items });
+      const result = await submitDownloadItems({ items });
       return { handled: true, result: { ...(result && typeof result === "object" ? result : {}), taskId, mode } };
     }
     case "reseed.copy_links": {

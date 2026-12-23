@@ -10,6 +10,7 @@ import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { clearMcpPageState, setMcpPageState } from "@/options/utils/aiContext.ts";
 import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
+import { showDownloadCommandSummary } from "@/options/components/SentToDownloaderDialog/utils.ts";
 import { getReseedItemsSignature } from "@/shared/mcpBridge.ts";
 import { getReseedTaskRevision, getReseedTaskRevisions } from "@/shared/reseedRevision.ts";
 
@@ -230,15 +231,11 @@ async function sendReseed(task: IKeepUploadTask, mode: "base" | "others" | "all"
         expectedTaskRevision: await getReseedTaskRevision(task),
       },
       source: "ui",
-    }) as { status?: string; totalCount?: number; failedCount?: number };
-    if (result?.status !== "executed" && result?.status !== "queued") {
+    }) as { status?: string };
+    if (result?.status !== "executed" && result?.status !== "queued" && result?.status !== "partial_failure") {
       throw new Error(result?.status || "send failed");
     }
-    if (result.failedCount) {
-      runtimeStore.showSnakebar(t("KeepUploadTask.sendSingleErrorWithReason", { reason: `${result.failedCount}/${result.totalCount ?? itemCount}` }), { color: "warning" });
-      return;
-    }
-    runtimeStore.showSnakebar(t("KeepUploadTask.sendSingleSuccess"), { color: "success" });
+    showDownloadCommandSummary(result, itemCount);
   } catch (e) {
     const rawReason = e instanceof Error ? e.message : String(e);
     const reason = rawReason.trim() === "Fails." ? t("KeepUploadTask.qBittorrentLegacyFails") : rawReason;

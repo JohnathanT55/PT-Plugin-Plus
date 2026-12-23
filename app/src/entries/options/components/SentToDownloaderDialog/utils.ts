@@ -2,6 +2,7 @@ import type { ITorrent } from "@ptd/site";
 import type { CAddTorrentOptions } from "@ptd/downloader";
 import type { IDownloadTorrentOption, TDownloaderKey } from "@/shared/types.ts";
 import { formatDate, formatSize } from "@/options/utils.ts";
+import { i18n } from "@/options/plugins/i18n.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useMetadataStore } from "@/options/stores/metadata.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
@@ -18,8 +19,32 @@ export interface TorrentDownloadAssignment {
 export interface SendTorrentSummary {
   totalCount: number;
   successCount: number;
+  duplicateCount?: number;
   pendingCount: number;
   failedCount: number;
+}
+
+export function showDownloadCommandSummary(result: unknown, itemCount: number): SendTorrentSummary {
+  const value = (result ?? {}) as Partial<SendTorrentSummary> & { status?: string };
+  const totalCount = value.totalCount ?? itemCount;
+  const duplicateCount = value.duplicateCount ?? 0;
+  const pendingCount = value.pendingCount ?? (value.status === "queued" ? totalCount : 0);
+  const remaining = Math.max(0, totalCount - duplicateCount - pendingCount);
+  const failedCount =
+    value.failedCount ?? (value.status === "executed" ? 0 : Math.max(0, remaining - (value.successCount ?? 0)));
+  const successCount = value.successCount ?? Math.max(0, remaining - failedCount);
+
+  const messages = [];
+  if (successCount) messages.push(i18n.t("DownloadHistory.sentCount", { count: successCount }));
+  if (duplicateCount) messages.push(i18n.t("DownloadHistory.duplicateCount", { count: duplicateCount }));
+  if (pendingCount) messages.push(i18n.t("DownloadHistory.pendingCount", { count: pendingCount }));
+  if (failedCount) messages.push(i18n.t("DownloadHistory.failedCount", { count: failedCount }));
+  if (messages.length) {
+    useRuntimeStore().showSnakebar(messages.join(i18n.locale.value === "zh_CN" ? "，" : ", "), {
+      color: failedCount ? "warning" : duplicateCount || pendingCount ? "info" : "success",
+    });
+  }
+  return { totalCount, successCount, duplicateCount, pendingCount, failedCount };
 }
 
 export async function dispatchDownloadOptions(items: IDownloadTorrentOption[]): Promise<SendTorrentSummary> {
@@ -63,23 +88,8 @@ export async function dispatchDownloadOptions(items: IDownloadTorrentOption[]): 
     command: "downloads.submit",
     input: { items, intervalSeconds: configStore.download.batchDownloadInterval },
     source: "ui",
-  }) as { totalCount?: number; successCount?: number; pendingCount?: number; failedCount?: number };
-  const totalCount = Number(result?.totalCount ?? items.length);
-  const failedCount = Number(result?.failedCount ?? 0);
-  const pendingCount = Number(result?.pendingCount ?? 0);
-  const successCount = Number(result?.successCount ?? Math.max(0, totalCount - failedCount));
-  runtimeStore.showSnakebar(
-    `成功发送 ${successCount} 个任务到下载器` +
-      (pendingCount > 0 ? `（${pendingCount}在下载队列中）` : "") +
-      (failedCount > 0 ? `，有 ${failedCount} 个任务发送失败` : ""),
-    { color: failedCount > 0 ? "warning" : "success" },
-  );
-  return {
-    totalCount,
-    successCount,
-    pendingCount,
-    failedCount,
-  };
+  });
+  return showDownloadCommandSummary(result, items.length);
 }
 
 function replaceInteractivePlaceholders(addTorrentOptions: CAddTorrentOptions): CAddTorrentOptions {

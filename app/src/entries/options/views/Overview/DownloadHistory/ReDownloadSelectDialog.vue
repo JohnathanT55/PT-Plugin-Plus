@@ -9,7 +9,7 @@ import { sendMessage } from "@/messages.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import type { DownloadMenuTarget } from "@/shared/downloadTarget.ts";
-import type { SendTorrentSummary } from "@/options/components/SentToDownloaderDialog/utils.ts";
+import { showDownloadCommandSummary, type SendTorrentSummary } from "@/options/components/SentToDownloaderDialog/utils.ts";
 import { batchTorrentSizeBytes, shouldConfirmBatchSize } from "@/shared/downloadBatchPolicy.ts";
 import { formatSize } from "@/options/utils.ts";
 
@@ -55,19 +55,6 @@ function submitDownloadFinish(reDownloadType: TReDownloadType) {
   showDialog.value = false;
 }
 
-function commandResultSummary(result: unknown, totalCount: number): SendTorrentSummary {
-  const value = result && typeof result === "object" ? result as Record<string, unknown> : {};
-  const status = typeof value.status === "string" ? value.status : "failed";
-  if (status === "queued") {
-    const pendingCount = typeof value.pendingCount === "number" ? value.pendingCount : totalCount;
-    return { totalCount, successCount: 0, pendingCount, failedCount: 0 };
-  }
-  const successCount = typeof value.successCount === "number" ? value.successCount : status === "executed" ? totalCount : 0;
-  const pendingCount = typeof value.pendingCount === "number" ? value.pendingCount : 0;
-  const failedCount = typeof value.failedCount === "number" ? value.failedCount : Math.max(0, totalCount - successCount - pendingCount);
-  return { totalCount, successCount, pendingCount, failedCount };
-}
-
 async function executeRetryCommand(items: IDownloadTorrentOption[]): Promise<SendTorrentSummary> {
   if (
     shouldConfirmBatchSize(
@@ -88,16 +75,7 @@ async function executeRetryCommand(items: IDownloadTorrentOption[]): Promise<Sen
     input: { items },
     source: "ui",
   });
-  const summary = commandResultSummary(result, items.length);
-  runtimeStore.showSnakebar(
-    summary.pendingCount > 0
-      ? `已创建包含 ${summary.pendingCount} 项的后台下载任务`
-      : summary.failedCount > 0
-        ? `重新下载完成：成功 ${summary.successCount}，失败 ${summary.failedCount}`
-        : `已重新下载 ${summary.successCount} 项`,
-    { color: summary.failedCount > 0 ? "warning" : "success" },
-  );
-  return summary;
+  return showDownloadCommandSummary(result, items.length);
 }
 
 function buildRetryItems(reDownloadType: TReDownloadType): IDownloadTorrentOption[] {

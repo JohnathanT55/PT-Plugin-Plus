@@ -5,7 +5,7 @@ import type { CAddTorrentOptions, CAddTorrentResult, CTorrent, TorrentClientStat
 import type { TDownloaderKey } from "@/shared/types/storages/metadata.ts";
 
 export type TTorrentDownloadKey = number;
-export type TTorrentDownloadStatus = "pending" | "downloading" | "completed" | "failed";
+export type TTorrentDownloadStatus = "pending" | "downloading" | "completed" | "duplicate" | "failed";
 
 export const LocalDownloadMethod = [
   "web", // 和PTPP一样打开对应种子下载的链接页面，然后由浏览器自动拉起下载过程，只有 method='get' 的种子才能支持，其他情况会回落到 extension
@@ -70,6 +70,7 @@ export interface IDownloadBatchRecord {
   results: Record<number, IDownloadBatchItemResult>;
   totalCount: number;
   successCount: number;
+  duplicateCount?: number;
   failedCount: number;
   status: "pending" | "completed";
 }
@@ -86,6 +87,7 @@ export interface IDownloadBatchStatus {
   currentIndex: number;
   totalCount: number;
   successCount: number;
+  duplicateCount: number;
   failedCount: number;
   status: IDownloadBatchRecord["status"];
   results: Array<{

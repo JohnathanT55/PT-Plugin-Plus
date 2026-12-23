@@ -142,14 +142,17 @@ async function downloadTorrentToRemote(
       logger({ msg: "downloadTorrentToDownloader", data: loggerData });
       const addTorrentResult = await downloaderInstance.addTorrent(downloadRequestConfig.url!, addTorrentOptions);
       loggerData.addTorrentResult = addTorrentResult;
-      if (addTorrentResult?.success === true) {
+      if (addTorrentResult?.duplicate) {
+        logger({ msg: "Torrent already exists in downloader", data: loggerData });
+        downloadStatus = "duplicate";
+      } else if (addTorrentResult?.success === true) {
         logger({ msg: "Successfully added torrent to downloader", data: loggerData });
         downloadStatus = "completed";
       } else {
         logger({ msg: "Failed to add torrent to downloader", data: loggerData });
-        errorMessage = sanitizeDownloadErrorMessage(addTorrentResult?.message || "Downloader rejected the torrent");
+        errorMessage = sanitizeDownloadErrorMessage(addTorrentResult?.message || "下载器未确认添加成功，未返回具体原因。");
       }
-      patchDownloadHistory(downloadId, { addTorrentResult }).catch();
+      await patchDownloadHistory(downloadId, { addTorrentResult }).catch(() => undefined);
     } catch (e) {
       logger({ msg: "Error adding torrent to downloader", data: loggerData });
       errorMessage = sanitizeDownloadErrorMessage(e);

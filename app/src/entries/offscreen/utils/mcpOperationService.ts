@@ -13,6 +13,7 @@ export interface IMcpOperationOutcome {
   success?: boolean;
   totalCount?: number;
   successCount?: number;
+  duplicateCount?: number;
   failedCount?: number;
   skippedCount?: number;
 }
@@ -102,7 +103,7 @@ const sources = new Set<TMcpOperationSource>(["mcp", "ai", "ui", "scheduler"]);
 const successStates = new Set(["applied", "deleted", "executed", "success", "alreadySigned", "completed", "updated", "created", "cleared", "queued", "no_change"]);
 const failedStates = new Set(["invalid", "conflict", "not_found", "failed", "notLoggedIn", "needsManual", "error", "cancelled", "canceled", "rejected", "expired"]);
 const incompleteStates = new Set(["confirmation_required", "proposal", "pending", "running"]);
-const countKeys = ["totalCount", "successCount", "failedCount", "skippedCount"] as const;
+const countKeys = ["totalCount", "successCount", "duplicateCount", "failedCount", "skippedCount"] as const;
 const errors: Record<string, string> = {
   action_failed: "操作未成功，请在对应页面核对业务状态。",
   conflict: "目标内容已变化，请重新预览并确认。",

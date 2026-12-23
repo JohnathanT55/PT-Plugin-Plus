@@ -1,6 +1,7 @@
 import type { ITorrentInfoForVerification } from "../../../messages.ts";
 import { resolveSiteDownloadTarget } from "../../../shared/downloadTarget.ts";
 import { digestRevision, getReseedTargetRevision } from "../../../shared/reseedRevision.ts";
+import { resolveReseedTorrentId } from "../../../shared/reseedTorrent.ts";
 import type { IDownloadTorrentOption, IKeepUploadTask, IMetadataPiniaStorageSchema } from "../../../shared/types.ts";
 import type { TMcpMessage } from "../mcpBusinessCapabilities.ts";
 import { confirmationFingerprint } from "../mcpConfirmation.ts";
@@ -534,10 +535,12 @@ export function registerSearchActionCapabilities(deps: ActionDeps) {
       },
       items: selected.map(({ raw, siteId }) => ({
         site: siteId,
+        id: resolveReseedTorrentId(raw.id, typeof raw.url === "string" ? raw.url : undefined),
         title: String(raw.title ?? ""),
         subTitle: typeof raw.subTitle === "string" ? raw.subTitle : undefined,
-        link: String(raw.link ?? ""),
-        url: String(raw.url ?? ""),
+        // Keep the same detail/download field order as tasks created by the UI.
+        link: String(raw.url ?? ""),
+        url: String(raw.link ?? ""),
         size: byteSize(raw.size),
         ...(typeof raw.seeders === "number" ? { seeders: raw.seeders } : {}),
         ...(typeof raw.leechers === "number" ? { leechers: raw.leechers } : {}),

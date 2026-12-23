@@ -1,6 +1,7 @@
 import { throttle } from "es-toolkit";
 import { computed, reactive, shallowRef } from "vue";
 import { sendMessage } from "@/messages.ts";
+import { i18n } from "@/options/plugins/i18n.ts";
 import { useTableCustomFilter } from "@/options/directives/useAdvanceFilter.ts";
 
 import type { ITorrentDownloadMetadata, TTorrentDownloadKey } from "@/shared/types.ts";
@@ -26,7 +27,13 @@ const watchingMap = reactive<Record<TTorrentDownloadKey, number>>({});
 function watchDownloadHistory(downloadHistoryId: TTorrentDownloadKey) {
   watchingMap[downloadHistoryId] = setTimeout(async () => {
     const history = await sendMessage("getDownloadHistoryById", downloadHistoryId);
-    downloadHistory.value[downloadHistoryId] = history;
+    if (!history) {
+      delete watchingMap[downloadHistoryId];
+      return;
+    }
+    if (downloadHistory.value[downloadHistoryId]?.downloadStatus !== history.downloadStatus) {
+      downloadHistory.value = { ...downloadHistory.value, [downloadHistoryId]: history };
+    }
     if (history.downloadStatus == "downloading" || history.downloadStatus == "pending") {
       watchDownloadHistory(downloadHistoryId);
     } else {
@@ -67,5 +74,12 @@ export const downloadStatusMap: Record<
   downloading: { title: "下载中", icon: "mdi-download", color: "blue" },
   pending: { title: "等待中", icon: "mdi-clock", color: "orange" },
   completed: { title: "已完成", icon: "mdi-check", color: "green" },
+  duplicate: {
+    get title() {
+      return i18n.t("DownloadHistory.duplicate");
+    },
+    icon: "mdi-information-outline",
+    color: "info",
+  },
   failed: { title: "错误", icon: "mdi-alert", color: "red" },
 };

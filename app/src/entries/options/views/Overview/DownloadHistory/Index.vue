@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, computed, wat
 import type { DataTableHeader } from "vuetify";
 
 import { sendMessage } from "@/messages.ts";
+import { resolveReseedTorrentId } from "@/shared/reseedTorrent.ts";
 import { formatDate } from "@/options/utils.ts";
 import { useConfigStore } from "@/options/stores/config.ts";
 import { useRuntimeStore } from "@/options/stores/runtime.ts";
@@ -129,13 +130,22 @@ async function clearAllDownloadHistory() {
 const showDownloadDetailDialog = ref<boolean>(false);
 const downloadDetail = ref<ITorrentDownloadMetadata | null>(null);
 
+const downloadDetailHint = computed(() => {
+  const history = downloadDetail.value;
+  if (history?.downloadStatus === "duplicate") return t("DownloadHistory.duplicateDetail");
+  if (history?.downloadStatus === "failed" && history.errorMessage === "Downloader rejected the torrent") {
+    return t("DownloadHistory.unknownFailureDetail");
+  }
+  return "";
+});
+
 const safeDownloadDetail = computed(() => {
   const history = downloadDetail.value;
   if (!history) return {};
 
   return {
     siteId: history.siteId,
-    torrentId: history.torrentId,
+    torrentId: resolveReseedTorrentId(history.torrentId, history.url ?? history.torrent?.url) ?? history.torrentId,
     title: history.title || history.torrent?.title || "",
     downloaderId: history.downloaderId,
     downloadAt: formatDate(history.downloadAt ?? 0),
@@ -321,6 +331,7 @@ watch([tableSelected, tableWaitFilterRef, tablePage, () => configStore.tableBeha
         </template>
       </v-toolbar>
       <v-card-text>
+        <v-alert v-if="downloadDetailHint" type="info" class="mb-3" :text="downloadDetailHint" />
         <!-- Never render the raw request object here. Torrent URLs and request
              headers may contain passkeys, cookies, or authorization tokens. -->
         <pre>{{ JSON.stringify(safeDownloadDetail, null, 2) }}</pre>

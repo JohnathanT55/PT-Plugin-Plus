@@ -106,15 +106,11 @@ interface TransmissionStatsResponse extends TransmissionBaseResponse {
   };
 }
 
-interface AddTorrentResponse extends TransmissionBaseResponse {
-  arguments: {
-    "torrent-added": {
-      id: number;
-      hashString: string;
-      name: string;
-    };
-  };
-}
+type AddedTorrent = Pick<rawTorrent, "id" | "hashString" | "name">;
+type AddTorrentResponse = TransmissionBaseResponse<{
+  "torrent-added"?: AddedTorrent;
+  "torrent-duplicate"?: AddedTorrent;
+}>;
 
 type TransmissionTorrentIds = number | Array<number | string> | "recently-active";
 
@@ -323,14 +319,12 @@ export default class Transmission extends AbstractBittorrentClient<TorrentClient
   }
 
   async addTorrent(url: string, options: Partial<CAddTorrentOptions> = {}): Promise<CAddTorrentResult> {
-    const addResult = { success: false } as CAddTorrentResult;
-
     const addTorrentOptions: Partial<TransmissionAddTorrentOptions> = {
       paused: options.addAtPaused ?? false,
     };
 
     const clientVersion = await this.getClientVersion();
-    let supportLabelAtAdd = parseInt(clientVersion.match(/RPC (\d+)/)?.[1] || "0", 10) >= 17;
+    const supportLabelAtAdd = parseInt(clientVersion.match(/RPC (\d+)/)?.[1] || "0", 10) >= 17;
 
     // 处理链接
     if (url.startsWith("magnet:") || !options.localDownload) {
@@ -357,39 +351,34 @@ export default class Transmission extends AbstractBittorrentClient<TorrentClient
       addTorrentOptions.labels = labels;
     }
 
-    try {
-      const { data } = await this.request<AddTorrentResponse>("torrent-add", addTorrentOptions);
+    const { data } = await this.request<AddTorrentResponse>("torrent-add", addTorrentOptions);
+    if (data?.result !== "success") {
+      // The transfer layer sanitizes exceptions before writing download history.
+      const reason = typeof data?.result === "string" && data.result.trim() ? data.result : "Invalid torrent-add response";
+      throw new Error(`Transmission: ${reason}`);
+    }
 
-      const torrentId = data.arguments["torrent-added"].id;
+    // Both outcomes have result="success". Never reconfigure a pre-existing task.
+    const added = data.arguments?.["torrent-added"];
+    const duplicate = data.arguments?.["torrent-duplicate"];
+    const torrentId = (duplicate ?? added)?.id;
+    if ((added && duplicate) || typeof torrentId !== "number" || !Number.isSafeInteger(torrentId) || torrentId < 0) {
+      throw new Error("Transmission: Invalid torrent-add response");
+    }
+    if (duplicate) return { success: false, duplicate: true };
 
-      // Transmission 3.0 以上才支持label
-      if (!supportLabelAtAdd && labels) {
-        try {
-          await this.request("torrent-set", {
-            ids: torrentId,
-            labels: labels,
-          });
-        } catch (e) {}
-      }
-
-      // 设置上传速度限制 - 必须在添加后使用 torrent-set
-      if (options.uploadSpeedLimit && options.uploadSpeedLimit > 0) {
-        try {
-          await this.request("torrent-set", {
-            ids: torrentId,
-            uploadLimit: options.uploadSpeedLimit * 1024, // KB/s
-            uploadLimited: true,
-          });
-        } catch (e) {}
-      }
-
-      addResult.success = data.result === "success";
-      if (!addResult.success) {
-        addResult.message = data;
-      }
-    } catch (e) {}
-
-    return addResult;
+    // 添加成功后，旧版本的标签和上传限速需要单独设置。
+    if (!supportLabelAtAdd && labels) {
+      await this.request("torrent-set", { ids: torrentId, labels }).catch(() => undefined);
+    }
+    if (options.uploadSpeedLimit && options.uploadSpeedLimit > 0) {
+      await this.request("torrent-set", {
+        ids: torrentId,
+        uploadLimit: options.uploadSpeedLimit * 1024, // KB/s
+        uploadLimited: true,
+      }).catch(() => undefined);
+    }
+    return { success: true, id: String(torrentId) };
   }
 
   async getAllTorrents(): Promise<CTorrent[]> {
